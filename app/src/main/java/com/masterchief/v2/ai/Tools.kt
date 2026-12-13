@@ -231,6 +231,15 @@ object PhoneTools {
                 "and music taste (top artists and songs, when they listen).",
             schema(Triple("kind", "string", "apps, music or all (default all)"), Triple("days", "integer", "Look back this many days (default 7)")), "habits"
         ),
+        ToolSpec(
+            "set_listening",
+            "Turn the always-on wake word (\"Cortana\"/\"Chief\" listening) off, pause it for some minutes, or back on.",
+            schema(
+                Triple("mode", "string", "off, pause or on"),
+                Triple("minutes", "integer", "For pause: how long (default 60)"),
+                required = listOf("mode"),
+            ), "listening"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -382,6 +391,11 @@ object PhoneTools {
                         "music" -> Habits.music(context, days)
                         else -> Habits.apps(context, days) + "\n\n" + Habits.music(context, days)
                     }
+                }
+                "set_listening" -> when (str("mode")?.lowercase()) {
+                    "on", "start", "resume" -> com.masterchief.v2.voice.Listening.start(context)
+                    "pause" -> com.masterchief.v2.voice.Listening.stop(context, int("minutes", 60))
+                    else -> com.masterchief.v2.voice.Listening.stop(context, null)
                 }
                 "list_apps" -> Apps.list(context, str("query"))
                 "open_app" -> withContext(Dispatchers.Main) { Apps.open(context, str("name") ?: "") }

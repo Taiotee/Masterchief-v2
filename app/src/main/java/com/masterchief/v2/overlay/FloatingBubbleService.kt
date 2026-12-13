@@ -38,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -75,16 +76,32 @@ class FloatingBubbleService : Service() {
                 settings = s
                 applyBubbles()
                 applyWake()
-                if (!wantBubbles() && !wantWake()) stopSelf()
+                if (!wantBubbles() && !wantWake() && !com.masterchief.v2.voice.Listening.isPaused()) stopSelf()
             }
         }
         scope.launch { PortraitStore.version.collect { if (bubbles.isNotEmpty()) rebuildBubbles() } }
+        com.masterchief.v2.voice.Listening.load(this)
+        scope.launch {
+            com.masterchief.v2.voice.Listening.pausedUntil.collectLatest { until ->
+                applyWake()
+                refreshNotification()
+                val wait = until - System.currentTimeMillis()
+                if (wait > 0) {
+                    delay(wait + 500)
+                    applyWake()
+                    refreshNotification()
+                    if (!wantBubbles() && !wantWake()) stopSelf()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_HIDE -> hideIcons()
             ACTION_TALK -> scope.launch { converse(Persona.CORTANA) }
+            ACTION_PAUSE -> scope.launch { app.sounds.play(Sfx.TICK); com.masterchief.v2.voice.Listening.stop(this@FloatingBubbleService, 60) }
+            ACTION_RESUME -> scope.launch { app.sounds.play(Sfx.WAKE); com.masterchief.v2.voice.Listening.start(this@FloatingBubbleService) }
         }
         return START_STICKY
     }
@@ -104,7 +121,7 @@ class FloatingBubbleService : Service() {
     private fun canOverlay() = Settings.canDrawOverlays(this)
     private fun hasMic() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     private fun wantBubbles() = settings.overlayOn && canOverlay()
-    private fun wantWake() = settings.voice.wakeWord && hasMic()
+    private fun wantWake() = settings.voice.wakeWord && hasMic() && !com.masterchief.v2.voice.Listening.isPaused()
 
     private fun applyBubbles() {
         if (wantBubbles() && bubbles.isEmpty()) rebuildBubbles()
@@ -169,6 +186,19 @@ class FloatingBubbleService : Service() {
                             hideCaptionLater(1500)
                             return
                         }
+                    }
+                    com.masterchief.v2.voice.Listening.parse(r.text)?.let { cmd ->
+                        val say = when (cmd) {
+                            is com.masterchief.v2.voice.Listening.Command.Stop -> com.masterchief.v2.voice.Listening.stop(this, cmd.minutes)
+                            com.masterchief.v2.voice.Listening.Command.Start -> com.masterchief.v2.voice.Listening.start(this)
+                        }
+                        app.conversation.note(p, say)
+                        showCaption(p, "STANDING BY", say)
+                        app.conversation.setHolo(p, HoloState.SPEAKING)
+                        app.voice.speak(p, say.substringBefore(" Long-press"), settings.voice)
+                        app.conversation.setHolo(p, HoloState.IDLE)
+                        hideCaptionLater(3500)
+                        return
                     }
                     showCaption(p, "PROCESSING", "“${r.text}”")
                     val reply = app.conversation.ask(p, r.text, speak = false)
@@ -242,6 +272,8 @@ class FloatingBubbleService : Service() {
 
     // ---------------- foreground notification ----------------
 
+    private fun refreshNotification() = startInForeground(withMic = WakeWord.isListening)
+
     private fun startInForeground(withMic: Boolean) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
@@ -254,12 +286,22 @@ class FloatingBubbleService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Spartan OS online")
-            .setContentText(if (withMic) "Say “Cortana” or “Chief”" else "Cortana and Master Chief are standing by")
+            .setContentText(
+                when {
+                    withMic -> "Listening for “Cortana” or “Chief”"
+                    com.masterchief.v2.voice.Listening.isPaused() -> "Listening paused until ${com.masterchief.v2.voice.Listening.untilText()}"
+                    else -> "Cortana and Master Chief are standing by"
+                }
+            )
             .setOngoing(true)
             .setContentIntent(open)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .addAction(0, "Talk", PendingIntent.getService(this, 2, Intent(this, FloatingBubbleService::class.java).setAction(ACTION_TALK), PendingIntent.FLAG_IMMUTABLE))
             .addAction(0, "Hide icons", PendingIntent.getService(this, 1, Intent(this, FloatingBubbleService::class.java).setAction(ACTION_HIDE), PendingIntent.FLAG_IMMUTABLE))
+            .apply {
+                if (withMic) addAction(0, "Pause 1 h", PendingIntent.getService(this@FloatingBubbleService, 3, Intent(this@FloatingBubbleService, FloatingBubbleService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE))
+                else if (com.masterchief.v2.voice.Listening.isPaused()) addAction(0, "Resume listening", PendingIntent.getService(this@FloatingBubbleService, 4, Intent(this@FloatingBubbleService, FloatingBubbleService::class.java).setAction(ACTION_RESUME), PendingIntent.FLAG_IMMUTABLE))
+            }
         val notification: Notification = builder.build()
         var type = 0
         if (Build.VERSION.SDK_INT >= 34) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -397,6 +439,8 @@ class FloatingBubbleService : Service() {
         private const val NOTIFICATION_ID = 117
         const val ACTION_HIDE = "com.masterchief.v2.HIDE_ICONS"
         const val ACTION_TALK = "com.masterchief.v2.TALK"
+        const val ACTION_PAUSE = "com.masterchief.v2.PAUSE_LISTENING"
+        const val ACTION_RESUME = "com.masterchief.v2.RESUME_LISTENING"
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, FloatingBubbleService::class.java))
