@@ -20,6 +20,13 @@ Personal, sideloaded APK — not for the Play Store.
 ## 2. Interface & theme
 
 - Halo-style HUD interface (original artwork — no official Halo art, logos, audio or music).
+- **Design language — highly developed, futuristic HUD:**
+  - Dark "visor" base with layered translucent glass panels, holographic blue (Cortana) and armour green/gold (Master Chief) accents, thin glowing line-work, angular cut-corner frames, subtle scan-lines and grain.
+  - Living interface: animated boot sequence, Cortana as a reactive holographic presence (form and glow respond to her voice and state), Master Chief status as a tactical readout (shield bar = battery, motion-tracker radar for alerts, mission objectives panel).
+  - Motion everywhere, but purposeful: panels assemble/disassemble, numbers count up, voice waveform rings, parallax with phone tilt, haptic ticks on key actions.
+  - Data shown as instruments: radial gauges, sparklines (SOL, spending, battery), timeline of the day, threat indicators from the scam shield.
+  - Custom futuristic display typeface + monospaced readouts; dense but readable, large touch targets.
+  - Smooth 60 fps on the A74 (GPU shaders kept light; reduced-motion switch for battery saver).
 - **Floating icons** for Cortana and Master Chief over every app (draggable; glow states: idle / listening / thinking / acting).
   - Tap Cortana → talk or chat. Tap Master Chief → current missions, give commands.
 - Home-screen **HUD widget** (day, battery, missions, alerts, SOL price) and a **Quick Settings tile**.
