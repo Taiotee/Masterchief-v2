@@ -28,9 +28,13 @@ object Mission {
     private var bio: CompletableDeferred<Boolean>? = null
 
     /** Called at the start of every request. */
-    fun begin() { stopped = false; lastTyped = "" }
+    fun begin() { stopped = false; lastTyped = ""; steps = 0 }
+
+    private var steps = 0
 
     fun step(text: String) {
+        SpartanApp.instance.sounds.play(if (steps == 0) com.masterchief.v2.sound.Sfx.MISSION_START else com.masterchief.v2.sound.Sfx.STEP, if (steps == 0) 0.7f else 0.4f)
+        steps++
         active = true
         hideJob?.cancel()
         ScreenControl.overlay?.showStep(text) {
@@ -46,7 +50,7 @@ object Mission {
         val d = CompletableDeferred<Boolean>()
         pending = d
         overlay.showApproval(title, body, onApprove = { d.complete(true) }, onCancel = { d.complete(false) })
-        SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.ALERT)
+        SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.APPROVE)
         val yes = withTimeoutOrNull(180_000) { d.await() } ?: false
         pending = null
         if (!yes) return false
@@ -71,6 +75,9 @@ object Mission {
     fun end(reply: String) {
         if (!active) return
         active = false
+        SpartanApp.instance.sounds.play(
+            if (stopped || reply.startsWith("⚠")) com.masterchief.v2.sound.Sfx.SESSION_END else com.masterchief.v2.sound.Sfx.MISSION_DONE
+        )
         val overlay = ScreenControl.overlay ?: return
         val ctx = SpartanApp.instance
         overlay.showResult(reply) {

@@ -95,7 +95,10 @@ class Conversation(
         com.masterchief.v2.screen.Mission.begin()
         com.masterchief.v2.docs.ShownPhotos.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
-            AiRouter.ToolKit(specs, exec) { name -> used += PhoneTools.labelFor(name) }
+            AiRouter.ToolKit(specs, exec) { name ->
+                used += PhoneTools.labelFor(name)
+                sounds.play(Sfx.SCAN, 0.3f)
+            }
         }
         return try {
             val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, clean) }.getOrDefault("") }

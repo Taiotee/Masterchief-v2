@@ -153,6 +153,27 @@ fun SystemsScreen(
             ToggleRow("Floating icons", "Over every app. Drag an icon onto ✕ to close" + if (!overlayGranted) " (needs permission)" else "", settings.overlayOn && overlayGranted, onOverlay)
             ToggleRow("Sound effects", "Futuristic interface sounds", settings.soundsOn, onSounds)
             ToggleRow("Boot sequence", "Animated start-up", settings.bootAnimationOn, onBoot)
+            if (settings.soundsOn) {
+                Spacer(Modifier.height(6.dp))
+                Text("THEME TONES — tap to hear", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                Spacer(Modifier.height(4.dp))
+                val tones = listOf(
+                    "Done" to com.masterchief.v2.sound.Sfx.DONE, "Sent" to com.masterchief.v2.sound.Sfx.SENT,
+                    "Approve?" to com.masterchief.v2.sound.Sfx.APPROVE, "Nudge" to com.masterchief.v2.sound.Sfx.NUDGE,
+                    "Reminder" to com.masterchief.v2.sound.Sfx.REMINDER, "Briefing" to com.masterchief.v2.sound.Sfx.BRIEFING,
+                    "Mission" to com.masterchief.v2.sound.Sfx.MISSION_START, "Complete" to com.masterchief.v2.sound.Sfx.MISSION_DONE,
+                    "Clean-up" to com.masterchief.v2.sound.Sfx.CLEAN, "Interrupt" to com.masterchief.v2.sound.Sfx.INTERRUPT,
+                    "Wake" to com.masterchief.v2.sound.Sfx.WAKE, "Standby" to com.masterchief.v2.sound.Sfx.SESSION_END,
+                )
+                tones.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { (label, sfx) ->
+                            HoloButton(label, Modifier.weight(1f), accent = Spartan.Armor) { com.masterchief.v2.SpartanApp.instance.sounds.play(sfx, 0.8f) }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Readout("Background protection", if (batteryExempt) "ACTIVE" else "OFF", valueColor = if (batteryExempt) Spartan.Ok else Spartan.Visorgold)
             if (!batteryExempt) {

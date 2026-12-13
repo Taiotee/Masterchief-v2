@@ -51,6 +51,7 @@ object Approvals {
     fun request(context: Context, icon: String, title: String, body: String, run: suspend () -> String): Long {
         val id = ids.getAndIncrement()
         _items.update { it + Action(id, icon, title, body, run) }
+        runCatching { com.masterchief.v2.SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.APPROVE) }
         notify(context.applicationContext, id, title, body)
         return id
     }
@@ -63,6 +64,15 @@ object Approvals {
             val out = runCatching { a.run() }.getOrElse { "Failed: ${it.message}" }
             val ok = !(out.startsWith("Not sent") || out.startsWith("Failed") || out.startsWith("Couldn't"))
             set(id) { it.copy(state = if (ok) State.DONE else State.FAILED, result = out) }
+            runCatching {
+                com.masterchief.v2.SpartanApp.instance.sounds.play(
+                    when {
+                        !ok -> com.masterchief.v2.sound.Sfx.ERROR
+                        a.icon == "DELETE" -> com.masterchief.v2.sound.Sfx.CLEAN
+                        else -> com.masterchief.v2.sound.Sfx.SENT
+                    }
+                )
+            }
             _items.value.firstOrNull { it.id == id }?.let { onFinished?.invoke(it) }
             delay(6000)
             if (ok) _items.update { list -> list.filterNot { it.id == id } }
@@ -85,7 +95,7 @@ object Approvals {
     private fun notify(context: Context, id: Long, title: String, body: String) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Approvals (ask first)", NotificationManager.IMPORTANCE_HIGH))
+        val ch = com.masterchief.v2.sound.Tones.channel(context, CHANNEL, "Approvals (ask first)", NotificationManager.IMPORTANCE_HIGH, com.masterchief.v2.sound.Sfx.APPROVE)
         val open = PendingIntent.getActivity(
             context, id.toInt(),
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -93,7 +103,7 @@ object Approvals {
         )
         nm.notify(
             NOTICE_BASE + id.toInt(),
-            NotificationCompat.Builder(context, CHANNEL)
+            NotificationCompat.Builder(context, ch)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Approve: $title")
                 .setContentText(body)

@@ -88,7 +88,7 @@ class ChatViewModel : ViewModel() {
                     conv.setHolo(persona, HoloState.IDLE)
                     when (result) {
                         is VoiceIn.Result.Heard -> {
-                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text)) { app.sounds.play(Sfx.TICK); break }
+                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
                             // the live transcript was shown while speaking; send straight away
                             val reply = conv.ask(persona, result.text, speak = false)
                             if (reply.isBlank()) break
@@ -104,7 +104,7 @@ class ChatViewModel : ViewModel() {
                             conv.setHolo(persona, HoloState.IDLE)
                             turn++
                             if (out is com.masterchief.v2.voice.BargeIn.Outcome.Interrupted || tappedToInterrupt) {
-                                app.sounds.play(Sfx.TICK)
+                                app.sounds.play(Sfx.INTERRUPT)
                                 followUntil = System.currentTimeMillis() + 10_000L
                                 continue
                             }
@@ -113,6 +113,7 @@ class ChatViewModel : ViewModel() {
                         }
                         VoiceIn.Result.Nothing -> {
                             if (turn > 0 && System.currentTimeMillis() < followUntil) continue
+                            if (turn > 0) app.sounds.play(Sfx.SESSION_END, 0.5f)
                             if (turn == 0) _notice.value = "Didn't catch that"
                             break
                         }

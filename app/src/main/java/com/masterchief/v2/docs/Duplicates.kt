@@ -232,6 +232,7 @@ object Duplicates {
             else "Removed ${removed.size} duplicate files and freed ${PhoneData.size(freed)}. One copy of each was kept." +
                 (if (failed > 0) " $failed couldn't be removed." else "") +
                 "\nExamples: " + removed.take(8).joinToString(", ") { rel(File(it)) }
+            if (!auto && removed.isNotEmpty()) runCatching { com.masterchief.v2.SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.CLEAN) }
             if (auto && removed.isNotEmpty()) notifyCleaned(context, "Duplicates removed", "${removed.size} duplicate files removed · ${PhoneData.size(freed)} freed")
             return summary
         } catch (e: Exception) {
@@ -265,14 +266,14 @@ object Duplicates {
     fun notifyCleaned(context: Context, title: String, text: String) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("spartan_cleanup", "Storage clean-up", NotificationManager.IMPORTANCE_LOW))
+        val ch = com.masterchief.v2.sound.Tones.channel(context, "spartan_cleanup", "Spartan OS updates", NotificationManager.IMPORTANCE_DEFAULT, com.masterchief.v2.sound.Sfx.CLEAN)
         val open = PendingIntent.getActivity(
             context, 7900, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         nm.notify(
             7900,
-            NotificationCompat.Builder(context, "spartan_cleanup")
+            NotificationCompat.Builder(context, ch)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title)
                 .setContentText(text)

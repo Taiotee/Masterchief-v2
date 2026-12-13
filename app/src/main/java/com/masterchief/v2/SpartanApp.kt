@@ -44,7 +44,7 @@ class SpartanApp : Application() {
             sounds = sounds,
             speaker = { p, text -> WakeWord.pausedWhile { voice.speak(p, text, settings.current().voice) } },
             speakReplies = { settings.current().voice.speakReplies },
-            tools = { PhoneTools.specs to PhoneTools.executor(this) },
+            tools = { PhoneTools.specs to withDoneTone(PhoneTools.executor(this)) },
         )
         com.masterchief.v2.actions.Approvals.onFinished = { a ->
             conversation.note(
@@ -52,6 +52,24 @@ class SpartanApp : Application() {
                 (if (a.state == com.masterchief.v2.actions.Approvals.State.DONE) "✓ " else "⚠ ") + (a.result ?: "")
             )
         }
+    }
+
+    /** Tools that change something: a short "done" tone when one succeeds. */
+    private val ACTION_TOOLS = setOf(
+        "set_reminder", "cancel_reminder", "set_alarm", "run_routine", "set_brightness", "do_not_disturb", "clear_notifications",
+        "mute_notifications", "open_app", "open_file", "open_app_info", "remember", "forget", "set_listening", "set_voice_match",
+        "tap", "type_text", "press", "show_photos",
+    )
+
+    private fun withDoneTone(base: com.masterchief.v2.ai.ToolExecutor): com.masterchief.v2.ai.ToolExecutor = { name, args ->
+        val r = base(name, args)
+        val failed = Regex("^(NO ACCESS|NO EMAIL|STOPPED|USER DID NOT|Couldn't|Could not|No |None |Unknown|File not found|That time|Give the time|Failed|⚠)", RegexOption.IGNORE_CASE)
+            .containsMatchIn(r.trimStart())
+        when {
+            name == "delete_duplicates" && r.startsWith("Removed") -> Unit   // the clean-up plays its own sweep
+            name in ACTION_TOOLS && !failed -> sounds.play(com.masterchief.v2.sound.Sfx.DONE, 0.55f)
+        }
+        r
     }
 
     companion object {

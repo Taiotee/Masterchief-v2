@@ -100,14 +100,14 @@ object Briefing {
     private fun notify(context: Context, text: String) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Morning briefing", NotificationManager.IMPORTANCE_DEFAULT))
+        val ch = com.masterchief.v2.sound.Tones.channel(context, CHANNEL, "Morning briefing", NotificationManager.IMPORTANCE_DEFAULT, com.masterchief.v2.sound.Sfx.BRIEFING)
         val open = PendingIntent.getActivity(
             context, 7950, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         nm.notify(
             7950,
-            NotificationCompat.Builder(context, CHANNEL)
+            NotificationCompat.Builder(context, ch)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("☀ Morning briefing")
                 .setContentText(text.lineSequence().firstOrNull { it.isNotBlank() } ?: text)

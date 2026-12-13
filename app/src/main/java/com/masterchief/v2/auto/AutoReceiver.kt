@@ -72,14 +72,17 @@ class AutoReceiver : BroadcastReceiver() {
     private fun show(ctx: Context, id: Int, title: String, text: String, channel: String, channelName: String, importance: Int) {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(channel, channelName, importance))
+        val cid = com.masterchief.v2.sound.Tones.channel(
+            ctx, channel, channelName, importance,
+            if (channel == "spartan_reminders") com.masterchief.v2.sound.Sfx.REMINDER else com.masterchief.v2.sound.Sfx.SESSION_END
+        )
         val open = PendingIntent.getActivity(
             ctx, id, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         nm.notify(
             id,
-            NotificationCompat.Builder(ctx, channel)
+            NotificationCompat.Builder(ctx, cid)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title).setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))

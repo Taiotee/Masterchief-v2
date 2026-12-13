@@ -158,7 +158,7 @@ object NotificationTidy {
     private fun suggest(context: Context, text: String, at: Long, item: NotificationItem) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("spartan_suggest", "Reminder suggestions", NotificationManager.IMPORTANCE_DEFAULT))
+        val ch = com.masterchief.v2.sound.Tones.channel(context, "spartan_suggest", "Reminder suggestions", NotificationManager.IMPORTANCE_DEFAULT, com.masterchief.v2.sound.Sfx.NUDGE)
         val id = (at / 1000 % 100000).toInt() + 20000
         val add = PendingIntent.getBroadcast(
             context, id,
@@ -169,7 +169,7 @@ object NotificationTidy {
         val whenText = SimpleDateFormat("EEE d MMM HH:mm", Locale.getDefault()).format(Date(at))
         nm.notify(
             id,
-            NotificationCompat.Builder(context, "spartan_suggest")
+            NotificationCompat.Builder(context, ch)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Set a reminder? · $whenText")
                 .setContentText("$text — from ${item.title} (${item.app})")

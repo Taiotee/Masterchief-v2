@@ -188,6 +188,7 @@ class FloatingBubbleService : Service() {
                     VoiceIn.Result.Nothing -> {
                         if (following && System.currentTimeMillis() < followUntil) continue@session
                         app.conversation.setHolo(p, HoloState.IDLE)
+                        if (following) app.sounds.play(Sfx.SESSION_END, 0.5f)
                         showCaption(p, "STANDING BY", if (following) "Say “$name” when you need me." else "Didn't catch that.")
                         hideCaptionLater(1800)
                         break@session
@@ -203,7 +204,7 @@ class FloatingBubbleService : Service() {
                     is VoiceIn.Result.Heard -> {
                         if (following && com.masterchief.v2.voice.BargeIn.isGoodbye(r.text)) {
                             app.conversation.setHolo(p, HoloState.IDLE)
-                            app.sounds.play(Sfx.TICK)
+                            app.sounds.play(Sfx.SESSION_END, 0.6f)
                             showCaption(p, "STANDING BY", "Say “$name” when you need me.")
                             hideCaptionLater(1800)
                             break@session
@@ -250,7 +251,7 @@ class FloatingBubbleService : Service() {
                         app.conversation.setHolo(p, HoloState.IDLE)
                         turn++
                         if (out is com.masterchief.v2.voice.BargeIn.Outcome.Interrupted) {
-                            app.sounds.play(Sfx.TICK)
+                            app.sounds.play(Sfx.INTERRUPT)
                             followUntil = System.currentTimeMillis() + 10_000L
                             continue@session
                         }

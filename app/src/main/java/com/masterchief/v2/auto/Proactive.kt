@@ -329,8 +329,8 @@ object Proactive {
         runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "💡 ${n.title} — ${n.text}") }
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             val nm = c.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Cortana: things that need attention", NotificationManager.IMPORTANCE_DEFAULT))
-            nm.createNotificationChannel(NotificationChannel("$CHANNEL-urgent", "Cortana: urgent", NotificationManager.IMPORTANCE_HIGH))
+            val normalCh = com.masterchief.v2.sound.Tones.channel(c, CHANNEL, "Cortana: things that need attention", NotificationManager.IMPORTANCE_DEFAULT, com.masterchief.v2.sound.Sfx.NUDGE)
+            val urgentCh = com.masterchief.v2.sound.Tones.channel(c, "$CHANNEL-urgent", "Cortana: urgent", NotificationManager.IMPORTANCE_HIGH, com.masterchief.v2.sound.Sfx.REMINDER)
             val id = 40000 + (n.key.hashCode() and 0xFFFF)
             fun action(act: String, value: String, code: Int) = PendingIntent.getBroadcast(
                 c, id * 4 + code,
@@ -345,11 +345,11 @@ object Proactive {
                     .putExtra(MainActivity.EXTRA_NUDGE, n.key),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            val public = NotificationCompat.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_launcher_foreground)
+            val public = NotificationCompat.Builder(c, normalCh).setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Cortana").setContentText("Something may need your attention").build()
             nm.notify(
                 id,
-                NotificationCompat.Builder(c, if (n.urgency >= 3) "$CHANNEL-urgent" else CHANNEL)
+                NotificationCompat.Builder(c, if (n.urgency >= 3) urgentCh else normalCh)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
                     .setContentTitle("💡 ${n.title}")
                     .setContentText(n.text)
