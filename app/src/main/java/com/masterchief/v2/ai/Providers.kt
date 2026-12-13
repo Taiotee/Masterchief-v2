@@ -53,7 +53,7 @@ private suspend fun openAiVision(url: String, headers: Map<String, String>, mode
     return openAiReplyText(Http.post(url, body, headers).jsonObject)
 }
 
-private const val MAX_TOOL_ROUNDS = 6
+private const val MAX_TOOL_ROUNDS = 40 // missions can take many steps; the model stops when done
 
 /** OpenAI-compatible tool loop (OpenRouter, Ollama, LM Studio …). */
 private suspend fun openAiToolLoop(
@@ -97,7 +97,7 @@ private suspend fun openAiToolLoop(
             }
         }
     }
-    throw AiException("The model kept asking for more data; try a simpler question")
+    throw AiException("Stopped after 40 steps — the task may be too long. Try breaking it into smaller steps.")
 }
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -301,7 +301,7 @@ class GeminiProvider(private val apiKey: String) : AiProvider {
                 })
             }
         }
-        throw AiException("The model kept asking for more data; try a simpler question")
+        throw AiException("Stopped after 40 steps — the task may be too long. Try breaking it into smaller steps.")
     }
 }
 

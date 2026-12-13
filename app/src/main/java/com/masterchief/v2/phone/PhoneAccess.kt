@@ -20,12 +20,17 @@ enum class Capability(val label: String, val description: String, val permission
     CALL_LOG("Call log", "Recent and missed calls", listOf(Manifest.permission.READ_CALL_LOG)),
     FILES("All files", "Find and read your documents and photos; needed for duplicate cleanup later", emptyList()),
     PHOTO_PLACES("Photo places", "Know where photos were taken, e.g. “photos from Lagos”", listOf(Manifest.permission.ACCESS_MEDIA_LOCATION)),
-    USAGE("App usage", "Learn your routines from which apps you use and when", emptyList());
+    USAGE("App usage", "Learn your routines from which apps you use and when", emptyList()),
+    SCREEN("Screen control", "Read your screen and let Master Chief tap, type and scroll in apps for you (Accessibility)", emptyList());
 
     fun granted(context: Context): Boolean = when (this) {
         NOTIFICATIONS -> NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
         FILES -> Environment.isExternalStorageManager()
         USAGE -> com.masterchief.v2.memory.Habits.usageGranted(context)
+        SCREEN -> com.masterchief.v2.screen.ScreenControl.instance != null || run {
+            val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            enabled.contains(context.packageName + "/")
+        }
         else -> permissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
     }
 
@@ -38,6 +43,7 @@ enum class Capability(val label: String, val description: String, val permission
             )
         FILES -> Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
         USAGE -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        SCREEN -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         else -> null
     }
 

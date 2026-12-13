@@ -92,6 +92,7 @@ class Conversation(
         sounds.play(Sfx.SEND)
         val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
         val used = linkedSetOf<String>()
+        com.masterchief.v2.screen.Mission.begin()
         com.masterchief.v2.docs.ShownPhotos.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
             AiRouter.ToolKit(specs, exec) { name -> used += PhoneTools.labelFor(name) }
@@ -109,6 +110,7 @@ class Conversation(
             val answer = ChatMessage(false, reply.text, tag, photos)
             f.update { it.copy(messages = it.messages + answer, busy = false, holo = HoloState.SPEAKING) }
             persist(p, answer)
+            com.masterchief.v2.screen.Mission.end(reply.text)
             Learner.learn(appContext, clean, reply.text)
             sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
             when {
@@ -121,6 +123,7 @@ class Conversation(
         } catch (e: Exception) {
             val msg = e.message ?: "Something went wrong"
             f.update { it.copy(messages = it.messages + ChatMessage(false, msg, ERROR), busy = false, holo = HoloState.IDLE) }
+            com.masterchief.v2.screen.Mission.end("⚠ $msg")
             sounds.play(Sfx.ERROR)
             msg
         }

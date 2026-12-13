@@ -69,6 +69,7 @@ fun PhoneAccessPanel() {
                 when (c) {
                     Capability.NOTIFICATIONS -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     Capability.USAGE -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                    Capability.SCREEN -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                     else -> Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                 }
             )
@@ -106,6 +107,14 @@ fun PhoneAccessPanel() {
             }
         }
         Spacer(Modifier.height(12.dp))
+        if (status[Capability.SCREEN] != true) {
+            Text(
+                "SCREEN CONTROL — tap Grant → Downloaded apps (or Installed services) → Spartan OS → turn it on. " +
+                    "Android will warn that the app can see and control the screen: that's what lets Master Chief act for you.",
+                style = MaterialTheme.typography.bodySmall, color = Spartan.Holo
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         if (status[Capability.NOTIFICATIONS] != true) {
             Text(
                 "ANDROID 13 — if Notification access is greyed out: 1) tap Grant, then tap the greyed-out Spartan OS switch so the " +

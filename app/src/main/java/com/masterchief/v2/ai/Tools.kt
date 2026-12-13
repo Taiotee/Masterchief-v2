@@ -45,7 +45,9 @@ object PhoneTools {
         if (required.isNotEmpty()) put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
     }
 
-    val specs: List<ToolSpec> = listOf(
+    val specs: List<ToolSpec> get() = baseSpecs + com.masterchief.v2.screen.ScreenTools.specs
+
+    private val baseSpecs: List<ToolSpec> = listOf(
         ToolSpec(
             "get_notifications",
             "Recent notifications on the user's phone (WhatsApp, email, bank, social…), newest first.",
@@ -320,6 +322,7 @@ object PhoneTools {
         fun str(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         fun bool(k: String) = (args[k] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull == "true") } ?: false
         try {
+            if (com.masterchief.v2.screen.ScreenTools.handles(name)) return@executor com.masterchief.v2.screen.ScreenTools.run(context, name, args)
             when (name) {
                 "get_notifications" -> PhoneData.notifications(context, int("limit", 25), str("app"), (args["since_hours"] as? JsonPrimitive)?.intOrNull)
                 "get_text_messages" -> PhoneData.messages(context, int("limit", 20), str("query"), str("from"), bool("include_sent"))
@@ -398,7 +401,12 @@ object PhoneTools {
                     else -> com.masterchief.v2.voice.Listening.stop(context, null)
                 }
                 "list_apps" -> Apps.list(context, str("query"))
-                "open_app" -> withContext(Dispatchers.Main) { Apps.open(context, str("name") ?: "") }
+                "open_app" -> withContext(Dispatchers.Main) {
+                    com.masterchief.v2.screen.Mission.step("Opening ${str("name") ?: "app"}")
+                    val r = Apps.open(context, str("name") ?: "")
+                    val sc = com.masterchief.v2.screen.ScreenControl.instance
+                    if (sc != null && r.startsWith("Opened")) { sc.settle(3500, 700); r + "\n\n" + sc.describe() } else r
+                }
                 "storage_summary" -> PhoneData.storage(context)
                 "device_status" -> PhoneData.device(context)
                 else -> "Unknown tool $name"

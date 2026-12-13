@@ -167,7 +167,7 @@ fun SystemsScreen(
         HudPanel(title = "About", accent = Spartan.TextDim) {
             Readout("Build", "v${BuildConfig.VERSION_NAME}")
             Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "4 — Memory & learning")
+            Readout("Phase", "5 — Master Chief's hands")
         }
         Spacer(Modifier.height(8.dp))
     }
