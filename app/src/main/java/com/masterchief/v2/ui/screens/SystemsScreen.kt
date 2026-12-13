@@ -133,6 +133,8 @@ fun SystemsScreen(
             }
         }
 
+        PhoneAccessPanel()
+
         voicePanel()
 
         PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait)
@@ -157,7 +159,7 @@ fun SystemsScreen(
         HudPanel(title = "About", accent = Spartan.TextDim) {
             Readout("Build", "v${BuildConfig.VERSION_NAME}")
             Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "2 — Voice")
+            Readout("Phase", "3 — Phone access")
         }
         Spacer(Modifier.height(8.dp))
     }

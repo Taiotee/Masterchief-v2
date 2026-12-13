@@ -16,12 +16,68 @@ import kotlinx.serialization.json.put
 interface AiProvider {
     suspend fun listModels(): List<ModelInfo>
     suspend fun chat(modelId: String, system: String, history: List<ChatMessage>): String
+
+    /**
+     * Chat where the model may call [tools] (looked up on the phone by [exec]) before
+     * answering. [onTool] is told each tool used. Default: plain chat.
+     */
+    suspend fun chatWithTools(
+        modelId: String, system: String, history: List<ChatMessage>,
+        tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
+    ): String = chat(modelId, system, history)
+}
+
+private const val MAX_TOOL_ROUNDS = 6
+
+/** OpenAI-compatible tool loop (OpenRouter, Ollama, LM Studio …). */
+private suspend fun openAiToolLoop(
+    url: String, headers: Map<String, String>, modelId: String, system: String, history: List<ChatMessage>,
+    tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
+): String {
+    val messages = openAiMessages(system, history).toMutableList()
+    val toolsJson = buildJsonArray {
+        tools.forEach { t ->
+            add(buildJsonObject {
+                put("type", "function")
+                put("function", buildJsonObject {
+                    put("name", t.name); put("description", t.description); put("parameters", t.parameters)
+                })
+            })
+        }
+    }
+    repeat(MAX_TOOL_ROUNDS) {
+        val body = buildJsonObject {
+            put("model", modelId)
+            put("messages", JsonArray(messages))
+            put("tools", toolsJson)
+        }
+        val reply = Http.post(url, body, headers).jsonObject
+        val msg = reply["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message") as? JsonObject
+            ?: throw AiException("The model returned no answer")
+        val calls = msg["tool_calls"] as? JsonArray
+        if (calls.isNullOrEmpty()) return openAiReplyText(reply)
+        messages += msg
+        calls.forEach { call ->
+            val c = call as? JsonObject ?: return@forEach
+            val fn = c["function"] as? JsonObject ?: return@forEach
+            val name = fn.str("name") ?: return@forEach
+            val args = runCatching { Http.json.parseToJsonElement(fn.str("arguments") ?: "{}").jsonObject }.getOrDefault(JsonObject(emptyMap()))
+            onTool(name)
+            val result = exec(name, args)
+            messages += buildJsonObject {
+                put("role", "tool")
+                put("tool_call_id", c.str("id") ?: name)
+                put("content", result.take(12_000))
+            }
+        }
+    }
+    throw AiException("The model kept asking for more data; try a simpler question")
 }
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
 /** OpenAI-style chat API, shared by OpenRouter and local servers (Ollama, LM Studio). */
-private fun openAiMessages(system: String, history: List<ChatMessage>) = buildJsonArray {
+private fun openAiMessages(system: String, history: List<ChatMessage>): JsonArray = buildJsonArray {
     add(buildJsonObject { put("role", "system"); put("content", system) })
     history.forEach { m ->
         add(buildJsonObject { put("role", if (m.fromUser) "user" else "assistant"); put("content", m.text) })
@@ -75,6 +131,11 @@ class OpenRouterProvider(private val apiKey: String) : AiProvider {
         }
         return openAiReplyText(Http.post("$base/chat/completions", body, headers).jsonObject)
     }
+
+    override suspend fun chatWithTools(
+        modelId: String, system: String, history: List<ChatMessage>,
+        tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
+    ): String = openAiToolLoop("$base/chat/completions", headers, modelId, system, history, tools, exec, onTool)
 }
 
 class GeminiProvider(private val apiKey: String) : AiProvider {
@@ -126,6 +187,73 @@ class GeminiProvider(private val apiKey: String) : AiProvider {
         }?.joinToString("")?.trim()
         return text.takeUnless { it.isNullOrEmpty() } ?: throw AiException("Gemini returned an empty answer")
     }
+
+    override suspend fun chatWithTools(
+        modelId: String, system: String, history: List<ChatMessage>,
+        tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
+    ): String {
+        val contents = history.map { m ->
+            buildJsonObject {
+                put("role", if (m.fromUser) "user" else "model")
+                put("parts", buildJsonArray { add(buildJsonObject { put("text", m.text) }) })
+            }
+        }.toMutableList<kotlinx.serialization.json.JsonElement>()
+        val toolsJson = buildJsonArray {
+            add(buildJsonObject {
+                put("functionDeclarations", buildJsonArray {
+                    tools.forEach { t ->
+                        add(buildJsonObject {
+                            put("name", t.name); put("description", t.description)
+                            val props = t.parameters["properties"] as? JsonObject
+                            if (props != null && props.isNotEmpty()) put("parameters", t.parameters)
+                        })
+                    }
+                })
+            })
+        }
+        repeat(MAX_TOOL_ROUNDS) {
+            val body = buildJsonObject {
+                put("systemInstruction", buildJsonObject {
+                    put("parts", buildJsonArray { add(buildJsonObject { put("text", system) }) })
+                })
+                put("contents", JsonArray(contents))
+                put("tools", toolsJson)
+            }
+            val reply = Http.post("$base/models/$modelId:generateContent", body, headers).jsonObject
+            val candidate = reply["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?: throw AiException("Gemini returned no answer")
+            val content = candidate["content"] as? JsonObject ?: throw AiException("Gemini returned an empty answer")
+            val parts = (content["parts"] as? JsonArray).orEmpty()
+            val calls = parts.mapNotNull { (it as? JsonObject)?.get("functionCall") as? JsonObject }
+            if (calls.isEmpty()) {
+                val text = parts.mapNotNull { p ->
+                    val po = p as? JsonObject ?: return@mapNotNull null
+                    if ((po["thought"] as? JsonPrimitive)?.contentOrNull == "true") null else po.str("text")
+                }.joinToString("").trim()
+                return text.ifEmpty { throw AiException("Gemini returned an empty answer") }
+            }
+            // Echo the model turn verbatim (keeps thought signatures), then answer each call.
+            contents += buildJsonObject { put("role", "model"); put("parts", JsonArray(parts)) }
+            contents += buildJsonObject {
+                put("role", "user")
+                put("parts", buildJsonArray {
+                    calls.forEach { call ->
+                        val name = call.str("name") ?: return@forEach
+                        val args = call["args"] as? JsonObject ?: JsonObject(emptyMap())
+                        onTool(name)
+                        val result = exec(name, args)
+                        add(buildJsonObject {
+                            put("functionResponse", buildJsonObject {
+                                put("name", name)
+                                put("response", buildJsonObject { put("result", result.take(12_000)) })
+                            })
+                        })
+                    }
+                })
+            }
+        }
+        throw AiException("The model kept asking for more data; try a simpler question")
+    }
 }
 
 /**
@@ -153,6 +281,11 @@ class LocalServerProvider(rawUrl: String) : AiProvider {
         }
         return openAiReplyText(Http.post("$base/chat/completions", body).jsonObject)
     }
+
+    override suspend fun chatWithTools(
+        modelId: String, system: String, history: List<ChatMessage>,
+        tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
+    ): String = openAiToolLoop("$base/chat/completions", emptyMap(), modelId, system, history, tools, exec, onTool)
 }
 
 @Suppress("unused")

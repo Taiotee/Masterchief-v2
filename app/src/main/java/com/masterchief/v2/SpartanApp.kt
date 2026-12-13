@@ -4,6 +4,7 @@ import android.app.Application
 import com.masterchief.v2.ai.AiRouter
 import com.masterchief.v2.data.SecureStore
 import com.masterchief.v2.data.SettingsRepository
+import com.masterchief.v2.ai.PhoneTools
 import com.masterchief.v2.conversation.Conversation
 import com.masterchief.v2.sound.SoundFx
 import com.masterchief.v2.voice.VoiceOut
@@ -26,6 +27,7 @@ class SpartanApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.masterchief.v2.phone.NotificationStore.load(this)
         settings = SettingsRepository(this, SecureStore())
         router = AiRouter(settings)
         sounds = SoundFx(this, settings)
@@ -35,6 +37,7 @@ class SpartanApp : Application() {
             sounds = sounds,
             speaker = { p, text -> WakeWord.pausedWhile { voice.speak(p, text, settings.current().voice) } },
             speakReplies = { settings.current().voice.speakReplies },
+            tools = { PhoneTools.specs to PhoneTools.executor(this) },
         )
     }
 

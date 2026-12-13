@@ -1,0 +1,44 @@
+package com.masterchief.v2.phone
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Environment
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
+/** Each kind of phone data Spartan OS can read, and how to grant it. */
+enum class Capability(val label: String, val description: String, val permissions: List<String>) {
+    NOTIFICATIONS("Notifications", "Read and summarise incoming notifications (WhatsApp, email, bank alerts…)", emptyList()),
+    SMS("Text messages", "Read SMS, e.g. bank debit/credit alerts and messages from people", listOf(Manifest.permission.READ_SMS)),
+    CALENDAR("Calendar", "See your schedule and upcoming events", listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)),
+    CONTACTS("Contacts", "Know who people are by name", listOf(Manifest.permission.READ_CONTACTS)),
+    CALL_LOG("Call log", "Recent and missed calls", listOf(Manifest.permission.READ_CALL_LOG)),
+    FILES("All files", "Search files and photos; needed for duplicate cleanup later", emptyList());
+
+    fun granted(context: Context): Boolean = when (this) {
+        NOTIFICATIONS -> NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        FILES -> Environment.isExternalStorageManager()
+        else -> permissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    /** Settings screen for special accesses (null = use the runtime permission dialog). */
+    fun settingsIntent(context: Context): Intent? = when (this) {
+        NOTIFICATIONS -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                ComponentName(context, SpartanNotificationListener::class.java).flattenToString()
+            )
+        FILES -> Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+        else -> null
+    }
+
+    companion object {
+        fun appInfoIntent(context: Context) =
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+    }
+}

@@ -60,12 +60,16 @@ fun CommandScreen(
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(1000) } }
 
+    val resume = rememberResumeTick()
+    val intelOn = remember(resume) { com.masterchief.v2.phone.Capability.entries.count { it.granted(context) } >= 3 }
+
     val objectives = listOf(
         Objective("Link an AI provider (OpenRouter, Gemini or Local)", Provider.entries.any { settings.isConfigured(it) }),
         Objective("Assign Cortana's mind model", settings.choices[Role.CORTANA] != null),
         Objective("Assign Master Chief's operator model", settings.choices[Role.CHIEF] != null),
         Objective("Set a backup model", settings.choices[Role.BACKUP] != null),
         Objective("Deploy floating icons", settings.overlayOn && overlayGranted),
+        Objective("Grant phone intel (Systems → Phone Access)", intelOn),
     )
     val pending = objectives.count { !it.done }
 
@@ -94,6 +98,8 @@ fun CommandScreen(
                 SegmentBar(battery.percent / 100f, Modifier.weight(1f), shieldColor(battery.percent))
             }
         }
+
+        IntelPanel(onSetup = onSystems)
 
         // Cortana
         HudPanel(title = "Cortana", trailing = statusText(holo)) {

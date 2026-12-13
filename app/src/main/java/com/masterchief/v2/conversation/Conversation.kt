@@ -3,7 +3,10 @@ package com.masterchief.v2.conversation
 import com.masterchief.v2.ai.AiRouter
 import com.masterchief.v2.ai.ChatMessage
 import com.masterchief.v2.ai.Personas
+import com.masterchief.v2.ai.PhoneTools
 import com.masterchief.v2.ai.Role
+import com.masterchief.v2.ai.ToolExecutor
+import com.masterchief.v2.ai.ToolSpec
 import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.sound.SoundFx
 import com.masterchief.v2.ui.components.HoloState
@@ -35,6 +38,7 @@ class Conversation(
     private val sounds: SoundFx,
     private val speaker: suspend (Persona, String) -> Unit,
     private val speakReplies: suspend () -> Boolean,
+    private val tools: (() -> Pair<List<ToolSpec>, ToolExecutor>)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val flows = Persona.entries.associateWith { MutableStateFlow(ChatUi()) }
@@ -62,13 +66,18 @@ class Conversation(
         f.update { it.copy(messages = it.messages + ChatMessage(true, clean), busy = true, holo = HoloState.THINKING) }
         sounds.play(Sfx.SEND)
         val history = f.value.messages.filter { it.meta != ERROR }.takeLast(24)
+        val used = linkedSetOf<String>()
+        val kit = tools?.invoke()?.let { (specs, exec) ->
+            AiRouter.ToolKit(specs, exec) { name -> used += PhoneTools.labelFor(name) }
+        }
         return try {
             val reply = if (p == Persona.CORTANA) {
-                router.chat(Role.CORTANA, Personas.cortana(), history)
+                router.chat(Role.CORTANA, Personas.cortana(), history, kit)
             } else {
-                router.chat(Role.CHIEF, Personas.chief(), history)
+                router.chat(Role.CHIEF, Personas.chief(), history, kit)
             }
-            val tag = reply.model.label + if (reply.usedBackup) " · backup" else ""
+            val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") +
+                (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
             f.update { it.copy(messages = it.messages + ChatMessage(false, reply.text, tag), busy = false, holo = HoloState.SPEAKING) }
             sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
             when {
