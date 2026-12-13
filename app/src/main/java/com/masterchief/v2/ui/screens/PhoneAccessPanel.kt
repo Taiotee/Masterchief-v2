@@ -105,8 +105,9 @@ fun PhoneAccessPanel() {
         Spacer(Modifier.height(12.dp))
         if (status[Capability.NOTIFICATIONS] != true) {
             Text(
-                "ANDROID 13 NOTE — If Notification access is greyed out or says “restricted setting”: tap App info below → " +
-                    "⋮ (top-right) → “Allow restricted settings” → confirm with your PIN, then come back and tap Grant again.",
+                "ANDROID 13 — if Notification access is greyed out: 1) tap Grant, then tap the greyed-out Spartan OS switch so the " +
+                    "“Restricted setting” message appears, tap OK. 2) Only now tap App info below → ⋮ (top-right) → " +
+                    "“Allow restricted settings” → confirm. 3) Come back and tap Grant again. The ⋮ option stays hidden until step 1 is done.",
                 style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold
             )
             Spacer(Modifier.height(8.dp))
