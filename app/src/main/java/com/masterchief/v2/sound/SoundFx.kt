@@ -54,7 +54,8 @@ class SoundFx(context: Context, settings: SettingsRepository) {
     private val vibrator = (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
 
     @Volatile
-    private var enabled = true
+    var enabled = true
+        private set
 
     init {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {

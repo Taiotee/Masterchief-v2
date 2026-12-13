@@ -49,7 +49,7 @@ fun BootScreen(onDone: () -> Unit) {
     val progress = remember { Animatable(0f) }
     var shown by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        SpartanApp.instance.sounds.play(Sfx.BOOT)
+        com.masterchief.v2.sound.BootMusic.play(SpartanApp.instance)
         for (i in bootLines.indices) {
             delay(330)
             shown = i + 1

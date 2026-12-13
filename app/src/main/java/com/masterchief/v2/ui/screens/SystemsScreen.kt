@@ -154,6 +154,43 @@ fun SystemsScreen(
             ToggleRow("Sound effects", "Futuristic interface sounds", settings.soundsOn, onSounds)
             ToggleRow("Boot sequence", "Animated start-up", settings.bootAnimationOn, onBoot)
             if (settings.soundsOn) {
+                val bctx = androidx.compose.ui.platform.LocalContext.current
+                var bootMode by remember { mutableStateOf(com.masterchief.v2.sound.BootMusic.mode(bctx)) }
+                var trackName by remember { mutableStateOf(com.masterchief.v2.sound.BootMusic.trackName(bctx)) }
+                val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null && com.masterchief.v2.sound.BootMusic.setTrack(bctx, uri)) {
+                        bootMode = com.masterchief.v2.sound.BootMusic.Mode.CUSTOM
+                        trackName = com.masterchief.v2.sound.BootMusic.trackName(bctx)
+                        com.masterchief.v2.sound.BootMusic.play(bctx)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("BOOT MUSIC", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                Text(
+                    if (bootMode == com.masterchief.v2.sound.BootMusic.Mode.CUSTOM && trackName.isNotBlank()) "Playing the opening of “$trackName” at start-up."
+                    else "Spartan theme: an original choir-and-drums cue timed to the boot sequence. Or pick any song on your phone.",
+                    style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.masterchief.v2.sound.BootMusic.Mode.entries.forEach { m ->
+                        HoloButton(m.label, Modifier.weight(1f), accent = Spartan.Armor, filled = bootMode == m) {
+                            if (m == com.masterchief.v2.sound.BootMusic.Mode.CUSTOM && !com.masterchief.v2.sound.BootMusic.hasTrack(bctx)) {
+                                pick.launch(arrayOf("audio/*"))
+                            } else {
+                                bootMode = m
+                                com.masterchief.v2.sound.BootMusic.setMode(bctx, m)
+                                com.masterchief.v2.sound.BootMusic.play(bctx)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HoloButton("▶ Preview", Modifier.weight(1f), accent = Spartan.Armor) { com.masterchief.v2.sound.BootMusic.play(bctx) }
+                    HoloButton("Choose a song…", Modifier.weight(1f), accent = Spartan.Armor) { pick.launch(arrayOf("audio/*")) }
+                    HoloButton("■", accent = Spartan.TextDim) { com.masterchief.v2.sound.BootMusic.stop() }
+                }
                 Spacer(Modifier.height(6.dp))
                 Text("THEME TONES — tap to hear", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
                 Spacer(Modifier.height(4.dp))

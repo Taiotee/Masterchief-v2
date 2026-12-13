@@ -228,3 +228,110 @@ save("sfx_clean", reverb(clean, 0.25, 1.0, 0.4))
 # Scan / data blip while she's looking things up (tool use): tiny and soft.
 scan = bell(2637, 0.09, ratio=1.5, index=0.8, decay=0.025) * 0.8
 save("sfx_scan", scan, 0.45)
+
+
+# ---------------------------------------------------------------- boot theme
+# An original ~6 s cue timed to the boot screen (six status lines, one every 0.63 s, final line ≈ 3.8 s):
+# a synthesised choir swells through Em – C – D – B, a holographic lead sings the motif, taiko-style
+# drums push it on, a riser lifts into a bright E-major hit as "MASTER CHIEF … STANDING BY" appears.
+
+def biquad_bandpass(x, f0, q):
+    w0 = 2 * np.pi * f0 / SR
+    alpha = np.sin(w0) / (2 * q)
+    b0, b1, b2 = alpha, 0.0, -alpha
+    a0, a1, a2 = 1 + alpha, -2 * np.cos(w0), 1 - alpha
+    b0, b1, b2, a1, a2 = b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    y = np.zeros_like(x)
+    x1 = x2 = y1 = y2 = 0.0
+    for i in range(len(x)):
+        xi = x[i]
+        yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1, y2, y1 = x1, xi, y1, yi
+        y[i] = yi
+    return y
+
+
+def choir(notes, dur, vowel="ah", swell=0.5, release=0.4):
+    """Several voices per note (detuned, with slow vibrato) shaped by vowel formants."""
+    t = t_(dur)
+    src = np.zeros_like(t)
+    for f in notes:
+        for k in range(4):
+            det = 1 + 0.004 * (k - 1.5) + 0.002 * np.sin(2 * np.pi * (4.8 + k * 0.4) * t + k)
+            ph = np.cumsum(f * det) / SR
+            src += 2 * ((ph + rng.random()) % 1.0) - 1
+    src /= (len(notes) * 4)
+    formants = {"ah": [(800, 6, 1.0), (1150, 8, 0.6), (2900, 10, 0.25)], "oo": [(400, 5, 1.0), (800, 7, 0.5), (2600, 10, 0.1)]}[vowel]
+    out = sum(biquad_bandpass(src, f, q) * g for f, q, g in formants)
+    env = np.minimum(1, t / swell) * np.minimum(1, (dur - t) / release).clip(0, 1)
+    return out * env
+
+
+def taiko(dur=0.9, pitch=70, amp=1.0):
+    t = t_(dur)
+    f = pitch * (1 + 1.2 * np.exp(-t / 0.03))
+    body = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.28)
+    skin = lowpass(noise(dur), 1800) * np.exp(-t / 0.04) * 0.5
+    return (body + skin) * amp
+
+
+def lead(f, dur, amp=1.0):
+    """Holographic lead: soft sine with a glassy bell strike and gentle vibrato."""
+    t = t_(dur)
+    vib = 1 + 0.006 * np.sin(2 * np.pi * 5.5 * t) * np.minimum(1, t / 0.25)
+    body = np.sin(2 * np.pi * np.cumsum(f * vib) / SR) * adsr(len(t), 0.04, 0.1, 0.8, min(0.25, dur * 0.4))
+    return (body * 0.8 + bell(f, dur, ratio=2.0, index=1.0, decay=0.25) * 0.35) * amp
+
+
+C3, D3, FS3, A3, G3 = 130.81, 146.83, 185.00, 220.00, 196.00
+C4, D4, A4, G4, FS4, DS4 = 261.63, 293.66, 440.00, 392.00, 369.99, 311.13
+B2, C5, D5 = 123.47, 523.25, 587.33
+
+L = 6.4
+song = np.zeros(int(SR * L))
+
+
+def put(at, sig, gain=1.0):
+    i = int(at * SR)
+    j = min(len(song), i + len(sig))
+    song[i:j] += sig[: j - i] * gain
+
+
+# choir through the progression (male "oo" low, "ah" above)
+prog = [(0.00, 1.36, [E3, G3, B3, E4]), (1.26, 1.36, [C3, E3, G3, C4]), (2.52, 0.98, [D3, FS3, A3, D4]), (3.40, 0.45, [B2, FS3, B3, DS4])]
+for at, d, notes in prog:
+    put(at, choir(notes, d, "ah", swell=0.5 if at == 0 else 0.12, release=0.12), 0.55)
+    put(at, choir([notes[0] / 2, notes[0]], d, "oo", swell=0.4 if at == 0 else 0.1, release=0.12), 0.35)
+# final E major, held and fading
+put(3.78, choir([E3, GS3 := 207.65, B3, E4, GS4], 2.6, "ah", swell=0.05, release=1.6), 0.75)
+put(3.78, choir([E2, E3], 2.6, "oo", swell=0.05, release=1.6), 0.45)
+
+# lead motif (original): B4 . E5 D5 | C5 B4 | A4 B4 | — E5 (with B5 above)
+for at, f, d in [(0.30, B4, 0.55), (0.88, E5, 0.32), (1.12, D5, 0.2), (1.30, C5, 0.6), (1.92, B4, 0.55), (2.55, A4, 0.4), (2.98, B4, 0.42),
+                 (3.42, FS4, 0.32)]:
+    put(at, lead(f, d), 0.32)
+put(3.78, lead(E5, 2.0), 0.42)
+put(3.78, bell(B5, 2.0, ratio=2.0, index=1.2, decay=0.7), 0.22)
+put(3.80, bell(E6, 1.6, decay=0.5), 0.12)
+
+# drums
+for at, p, a in [(0.0, 55, 1.0), (1.26, 65, 0.7), (2.52, 65, 0.7), (3.15, 80, 0.45), (3.40, 70, 0.6), (3.55, 75, 0.5), (3.66, 80, 0.55), (3.78, 50, 1.1)]:
+    put(at, taiko(0.9, p, a), 0.55)
+# deep sub boom on the first and last hits
+put(0.0, np.sin(2 * np.pi * 41 * t_(1.6)) * np.exp(-t_(1.6) / 0.5), 0.45)
+put(3.78, np.sin(2 * np.pi * 41 * t_(2.0)) * np.exp(-t_(2.0) / 0.6), 0.5)
+
+# riser into the final hit
+rz = noise(1.0) * np.linspace(0, 1, int(SR * 1.0)) ** 2
+put(2.78, lowpass2(rz, np.geomspace(300, 7000, len(rz))), 0.22)
+
+# a data blip on each boot line
+for i in range(6):
+    put(0.33 + i * 0.63, bell(2637, 0.09, ratio=1.5, index=0.8, decay=0.025), 0.12)
+
+theme = reverb(song, 0.3, 1.4, 1.2)
+# gentle master glue: soft-clip
+theme = np.tanh(theme / (np.max(np.abs(theme)) + 1e-9) * 1.6)
+theme = theme[: int(SR * 6.2)]
+theme[-int(SR * 0.6):] *= np.linspace(1, 0, int(SR * 0.6))
+save("sfx_boot_theme", theme, 0.9)
