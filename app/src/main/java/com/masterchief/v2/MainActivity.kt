@@ -146,6 +146,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val listening by chat.listening.collectAsState()
                 val partial by chat.partial.collectAsState()
                 val notice by chat.notice.collectAsState()
+                val draft by chat.draft.collectAsState()
                 val micGranted by micGrantedState
                 val cortanaUi by chat.cortana.collectAsState()
                 val chiefUi by chat.chief.collectAsState()
@@ -208,11 +209,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                             Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it) }, { chat.clear(Persona.CORTANA) },
                                             listening = listening == Persona.CORTANA, partial = partial,
                                             onMic = { withMic { chat.listen(Persona.CORTANA) } }, onStopVoice = chat::stopSpeaking,
+                                            draft = draft?.takeIf { it.first == Persona.CORTANA }?.second, onDraftTaken = chat::draftTaken,
                                         )
                                         Tab.CHIEF -> ChatScreen(
                                             Persona.CHIEF, chiefUi, { chat.send(Persona.CHIEF, it) }, { chat.clear(Persona.CHIEF) },
                                             listening = listening == Persona.CHIEF, partial = partial,
                                             onMic = { withMic { chat.listen(Persona.CHIEF) } }, onStopVoice = chat::stopSpeaking,
+                                            draft = draft?.takeIf { it.first == Persona.CHIEF }?.second, onDraftTaken = chat::draftTaken,
                                         )
                                         Tab.SYSTEMS -> SystemsScreen(
                                             settings = settings,

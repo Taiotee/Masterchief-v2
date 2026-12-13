@@ -59,6 +59,8 @@ class FloatingBubbleService : Service() {
 
     private var settings = SpartanSettings()
     private var busy = false
+    @Volatile private var confirming = false
+    @Volatile private var cancelled = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -150,6 +152,24 @@ class FloatingBubbleService : Service() {
         try {
             when (val r = VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) })) {
                 is VoiceIn.Result.Heard -> {
+                    if (settings.voice.confirmHandsFree) {
+                        // Show exactly what was heard, with a moment to cancel it.
+                        cancelled = false
+                        confirming = true
+                        app.sounds.play(Sfx.TICK)
+                        for (left in 3 downTo 1) {
+                            showCaption(p, "HEARD · TAP TO CANCEL ($left)", "“${r.text}”")
+                            delay(800)
+                            if (cancelled) break
+                        }
+                        confirming = false
+                        if (cancelled) {
+                            app.conversation.setHolo(p, HoloState.IDLE)
+                            showCaption(p, "CANCELLED", "“${r.text}”")
+                            hideCaptionLater(1500)
+                            return
+                        }
+                    }
                     showCaption(p, "PROCESSING", "“${r.text}”")
                     val reply = app.conversation.ask(p, r.text, speak = false)
                     showCaption(p, "TRANSMITTING", reply)
@@ -192,7 +212,10 @@ class FloatingBubbleService : Service() {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = (dm.density * 40).toInt()
             }
-            v.setOnClickListener { app.voice.stop(); hideCaption(); openApp(p) }
+            v.setOnClickListener {
+                if (confirming) { cancelled = true; return@setOnClickListener }
+                app.voice.stop(); hideCaption(); openApp(p)
+            }
             wm.addView(v, params)
             caption = v
         }

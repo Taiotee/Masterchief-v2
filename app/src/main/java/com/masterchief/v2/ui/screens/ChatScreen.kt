@@ -64,11 +64,17 @@ fun ChatScreen(
     partial: String = "",
     onMic: () -> Unit = {},
     onStopVoice: () -> Unit = {},
+    draft: String? = null,
+    onDraftTaken: () -> Unit = {},
 ) {
     val isCortana = persona == Persona.CORTANA
     val accent = if (isCortana) Spartan.Holo else Spartan.Armor
     val name = if (isCortana) "CORTANA" else "MASTER CHIEF"
     var input by rememberSaveable(persona) { mutableStateOf("") }
+    var reviewing by rememberSaveable(persona) { mutableStateOf(false) }
+    LaunchedEffect(draft) {
+        if (draft != null) { input = draft; reviewing = true; onDraftTaken() }
+    }
     val list = rememberLazyListState()
     val pendingApprovals by com.masterchief.v2.actions.Approvals.items.collectAsState()
     LaunchedEffect(ui.messages.size, ui.busy, pendingApprovals.size) {
@@ -116,9 +122,17 @@ fun ChatScreen(
         }
 
         if (listening) {
+            // Live transcript: see exactly what's being written as you speak.
+            HudPanel(Modifier.fillMaxWidth().padding(top = 8.dp), accent = Spartan.Ok, title = "● Transcribing", contentPadding = 12.dp, cut = 10.dp) {
+                Text(
+                    if (partial.isBlank()) "Listening… speak now" else partial,
+                    style = MaterialTheme.typography.titleMedium, color = if (partial.isBlank()) Spartan.TextDim else Spartan.Text
+                )
+            }
+        } else if (reviewing && input.isNotBlank()) {
             Text(
-                if (partial.isBlank()) "● Listening… speak now" else "● $partial",
-                style = MaterialTheme.typography.bodyLarge, color = Spartan.Ok,
+                "▲ CHECK WHAT I HEARD — edit if needed, then Send. Tap Mic again to re-record.",
+                style = MaterialTheme.typography.labelMedium, color = Spartan.Visorgold,
                 modifier = Modifier.padding(top = 8.dp)
             )
         }
@@ -133,7 +147,7 @@ fun ChatScreen(
                     cursorBrush = SolidColor(accent),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 140.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend(input); input = "" }),
+                    keyboardActions = KeyboardActions(onSend = { onSend(input); input = ""; reviewing = false }),
                     decorationBox = { inner ->
                         if (input.isEmpty()) {
                             Text(
@@ -149,8 +163,13 @@ fun ChatScreen(
             if (input.isBlank()) {
                 HoloButton(if (listening) "…" else "Mic", accent = if (listening) Spartan.Ok else accent, filled = true, enabled = !ui.busy && !listening, onClick = onMic)
             } else {
-                HoloButton("Send", accent = accent, filled = true, enabled = !ui.busy) {
-                    onSend(input); input = ""
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HoloButton("Send", accent = accent, filled = true, enabled = !ui.busy) {
+                        onSend(input); input = ""; reviewing = false
+                    }
+                    if (reviewing) HoloButton("Mic", accent = Spartan.TextDim, enabled = !ui.busy && !listening) {
+                        input = ""; reviewing = false; onMic()
+                    }
                 }
             }
         }

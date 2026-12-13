@@ -58,6 +58,10 @@ data class SecuritySettings(
 
 data class VoiceSettings(
     val speakReplies: Boolean = true,
+    /** Mic in chat: put the transcript in the message box to check before sending. */
+    val reviewVoice: Boolean = true,
+    /** Wake word / floating icons: show the transcript with a short tap-to-cancel window. */
+    val confirmHandsFree: Boolean = true,
     val effects: Boolean = true,
     val wakeWord: Boolean = false,
     val cortanaVoice: String = "",
@@ -79,6 +83,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val boot = booleanPreferencesKey("boot_animation_on")
         fun choice(role: Role) = stringPreferencesKey("model_${role.name.lowercase()}")
         val speak = booleanPreferencesKey("voice_speak")
+        val review = booleanPreferencesKey("voice_review")
+        val confirmHf = booleanPreferencesKey("voice_confirm_hf")
         val fx = booleanPreferencesKey("voice_fx")
         val wake = booleanPreferencesKey("voice_wake")
         val cVoice = stringPreferencesKey("voice_cortana")
@@ -134,6 +140,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         voice = VoiceSettings().let { d ->
             VoiceSettings(
                 speakReplies = this[Keys.speak] ?: d.speakReplies,
+                reviewVoice = this[Keys.review] ?: d.reviewVoice,
+                confirmHandsFree = this[Keys.confirmHf] ?: d.confirmHandsFree,
                 effects = this[Keys.fx] ?: d.effects,
                 wakeWord = this[Keys.wake] ?: d.wakeWord,
                 cortanaVoice = this[Keys.cVoice] ?: d.cortanaVoice,
@@ -169,6 +177,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
     suspend fun setVoice(v: VoiceSettings) {
         context.dataStore.edit {
             it[Keys.speak] = v.speakReplies
+            it[Keys.review] = v.reviewVoice
+            it[Keys.confirmHf] = v.confirmHandsFree
             it[Keys.fx] = v.effects
             it[Keys.wake] = v.wakeWord
             it[Keys.cVoice] = v.cortanaVoice

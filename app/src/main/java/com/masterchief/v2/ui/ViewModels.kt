@@ -43,7 +43,18 @@ class ChatViewModel : ViewModel() {
     val notice: StateFlow<String?> = _notice.asStateFlow()
     fun noticeShown() { _notice.value = null }
 
-    fun send(persona: Persona, text: String) = conv.send(persona, text)
+    /** A voice transcript waiting in the message box for the user to check. */
+    private val _draft = MutableStateFlow<Pair<Persona, String>?>(null)
+    val draft: StateFlow<Pair<Persona, String>?> = _draft.asStateFlow()
+    fun draftTaken() { _draft.value = null }
+    private var lastVoiceDraft: String? = null
+
+    fun send(persona: Persona, text: String) {
+        // A checked voice command still gets a spoken reply.
+        val fromVoice = lastVoiceDraft != null && text.trim() == lastVoiceDraft
+        lastVoiceDraft = null
+        if (fromVoice) viewModelScope.launch { conv.ask(persona, text, speak = true) } else conv.send(persona, text)
+    }
     fun clear(persona: Persona) = conv.clear(persona)
     fun stopSpeaking() = app.voice.stop()
 
@@ -62,7 +73,13 @@ class ChatViewModel : ViewModel() {
             _partial.value = ""
             conv.setHolo(persona, HoloState.IDLE)
             when (result) {
-                is VoiceIn.Result.Heard -> conv.ask(persona, result.text, speak = true)
+                is VoiceIn.Result.Heard -> {
+                    if (app.settings.current().voice.reviewVoice) {
+                        lastVoiceDraft = result.text.trim()
+                        _draft.value = persona to result.text.trim()
+                        app.sounds.play(Sfx.TICK)
+                    } else conv.ask(persona, result.text, speak = true)
+                }
                 VoiceIn.Result.Nothing -> _notice.value = "Didn't catch that"
                 is VoiceIn.Result.Failed -> { _notice.value = result.reason; app.sounds.play(Sfx.ERROR) }
             }
