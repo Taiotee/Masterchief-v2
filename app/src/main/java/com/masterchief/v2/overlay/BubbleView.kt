@@ -8,6 +8,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -15,6 +17,8 @@ import android.graphics.Shader
 import android.view.View
 import android.view.animation.LinearInterpolator
 import com.masterchief.v2.R
+import com.masterchief.v2.data.PortraitOwner
+import com.masterchief.v2.data.PortraitStore
 import kotlin.math.sin
 
 /**
@@ -25,8 +29,9 @@ import kotlin.math.sin
 class BubbleView(context: Context, private val chief: Boolean) : View(context) {
 
     private val accent = if (chief) Color.parseColor("#7FA650") else Color.parseColor("#4FD8FF")
-    private val portrait: Bitmap = BitmapFactory.decodeResource(
-        resources, if (chief) R.drawable.portrait_chief else R.drawable.portrait_cortana
+    private val portrait: Bitmap = circular(
+        PortraitStore.load(context, if (chief) PortraitOwner.CHIEF else PortraitOwner.CORTANA)
+            ?: BitmapFactory.decodeResource(resources, if (chief) R.drawable.portrait_chief else R.drawable.portrait_cortana)
     )
     private val src = Rect(0, 0, portrait.width, portrait.height)
     private val dst = RectF()
@@ -77,6 +82,19 @@ class BubbleView(context: Context, private val chief: Boolean) : View(context) {
         ring.color = withAlpha(accent, 120)
         arc.set(cx - r * 0.97f, cy - r * 0.97f, cx + r * 0.97f, cy + r * 0.97f)
         for (i in 0 until 12) canvas.drawArc(arc, -rot * 0.5f + i * 30f, 14f, false, ring)
+    }
+
+    /** Crops any portrait into a circle so photos and AI images sit cleanly inside the ring. */
+    private fun circular(src: Bitmap): Bitmap {
+        val size = minOf(src.width, src.height, 384)
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        c.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        val side = minOf(src.width, src.height)
+        c.drawBitmap(src, Rect((src.width - side) / 2, (src.height - side) / 2, (src.width + side) / 2, (src.height + side) / 2), Rect(0, 0, size, size), p)
+        return out
     }
 
     private fun withAlpha(color: Int, alpha: Int) =

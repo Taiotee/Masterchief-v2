@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                 val settings by systems.settings.collectAsState()
                 val models by systems.models.collectAsState()
                 val toast by systems.toast.collectAsState()
+                val portraitStatus by systems.portraitStatus.collectAsState()
                 val cortanaUi by chat.cortana.collectAsState()
                 val chiefUi by chat.chief.collectAsState()
 
@@ -153,6 +154,10 @@ class MainActivity : ComponentActivity() {
                                             onBoot = { systems.setBoot(it) },
                                             onOverlay = { on -> toggleOverlay(on, overlayGranted) },
                                             onBatteryExempt = ::requestBatteryExemption,
+                                            portraitStatus = portraitStatus,
+                                            onGeneratePortrait = systems::generatePortrait,
+                                            onGalleryPortrait = systems::portraitFromGallery,
+                                            onResetPortrait = systems::resetPortrait,
                                         )
                                     }
                                 }

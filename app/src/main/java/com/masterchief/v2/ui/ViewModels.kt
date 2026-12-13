@@ -2,7 +2,11 @@ package com.masterchief.v2.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
 import com.masterchief.v2.SpartanApp
+import com.masterchief.v2.ai.ImageGen
+import com.masterchief.v2.data.PortraitOwner
+import com.masterchief.v2.data.PortraitStore
 import com.masterchief.v2.ai.ChatMessage
 import com.masterchief.v2.ai.ModelChoice
 import com.masterchief.v2.ai.ModelInfo
@@ -120,6 +124,47 @@ class SettingsViewModel : ViewModel() {
 
     fun choose(role: Role, choice: ModelChoice?) = viewModelScope.launch {
         app.settings.setChoice(role, choice)
+        app.sounds.play(Sfx.TICK)
+    }
+
+    // ---- Portrait Studio ----
+    private val _portraitBusy = MutableStateFlow<Map<PortraitOwner, String?>>(emptyMap())
+    /** Per portrait: null = idle, otherwise a status line ("Generating…" or an error starting with ⚠). */
+    val portraitStatus: StateFlow<Map<PortraitOwner, String?>> = _portraitBusy.asStateFlow()
+
+    private fun status(owner: PortraitOwner, text: String?) = _portraitBusy.update { it + (owner to text) }
+
+    fun generatePortrait(owner: PortraitOwner, prompt: String, provider: Provider, model: String) {
+        status(owner, "Generating… this can take up to a minute")
+        viewModelScope.launch {
+            try {
+                val bytes = ImageGen.generate(settings.value, provider, model.trim(), prompt.trim())
+                PortraitStore.saveBytes(app, owner, bytes)
+                status(owner, null)
+                app.sounds.play(Sfx.REPLY)
+            } catch (e: Exception) {
+                status(owner, "⚠ ${e.message ?: "Generation failed"}")
+                app.sounds.play(Sfx.ERROR)
+            }
+        }
+    }
+
+    fun portraitFromGallery(owner: PortraitOwner, uri: Uri) {
+        status(owner, "Importing…")
+        viewModelScope.launch {
+            try {
+                PortraitStore.saveFromUri(app, owner, uri)
+                status(owner, null)
+                app.sounds.play(Sfx.TICK)
+            } catch (e: Exception) {
+                status(owner, "⚠ ${e.message ?: "Could not use that image"}")
+            }
+        }
+    }
+
+    fun resetPortrait(owner: PortraitOwner) {
+        PortraitStore.reset(app, owner)
+        status(owner, null)
         app.sounds.play(Sfx.TICK)
     }
 

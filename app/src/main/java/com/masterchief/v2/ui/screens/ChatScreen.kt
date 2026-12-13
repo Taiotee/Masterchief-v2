@@ -5,12 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
-import com.masterchief.v2.R
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,6 +49,8 @@ import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.components.HoloState
 import com.masterchief.v2.ui.components.HudPanel
 import com.masterchief.v2.ui.components.MotionTracker
+import com.masterchief.v2.ui.components.PortraitImage
+import com.masterchief.v2.data.PortraitOwner
 import com.masterchief.v2.ui.theme.Spartan
 
 @Composable
@@ -74,11 +71,7 @@ fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: 
             Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
                 if (isCortana) CortanaHologram(ui.holo, Modifier.fillMaxSize())
                 else MotionTracker(if (ui.busy) 3 else 0, Modifier.fillMaxSize())
-                Image(
-                    painterResource(if (isCortana) R.drawable.portrait_cortana else R.drawable.portrait_chief),
-                    contentDescription = name,
-                    modifier = Modifier.size(52.dp).clip(CircleShape),
-                )
+                PortraitImage(if (isCortana) PortraitOwner.CORTANA else PortraitOwner.CHIEF, Modifier.size(52.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

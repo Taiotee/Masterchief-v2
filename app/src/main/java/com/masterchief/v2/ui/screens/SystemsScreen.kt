@@ -39,6 +39,7 @@ import com.masterchief.v2.ai.ModelChoice
 import com.masterchief.v2.ai.ModelInfo
 import com.masterchief.v2.ai.Provider
 import com.masterchief.v2.ai.Role
+import com.masterchief.v2.data.PortraitOwner
 import com.masterchief.v2.data.SpartanSettings
 import com.masterchief.v2.ui.ModelListUi
 import com.masterchief.v2.ui.components.HoloButton
@@ -59,6 +60,10 @@ fun SystemsScreen(
     onBoot: (Boolean) -> Unit,
     onOverlay: (Boolean) -> Unit,
     onBatteryExempt: () -> Unit,
+    portraitStatus: Map<PortraitOwner, String?> = emptyMap(),
+    onGeneratePortrait: (PortraitOwner, String, Provider, String) -> Unit = { _, _, _, _ -> },
+    onGalleryPortrait: (PortraitOwner, android.net.Uri) -> Unit = { _, _ -> },
+    onResetPortrait: (PortraitOwner) -> Unit = {},
 ) {
     var picking by remember { mutableStateOf<Role?>(null) }
 
@@ -119,8 +124,10 @@ fun SystemsScreen(
             }
         }
 
+        PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait)
+
         HudPanel(title = "Interface", accent = Spartan.Armor) {
-            ToggleRow("Floating icons", "Cortana and Master Chief over every app" + if (!overlayGranted) " (needs permission)" else "", settings.overlayOn && overlayGranted, onOverlay)
+            ToggleRow("Floating icons", "Over every app. Drag an icon onto ✕ to close" + if (!overlayGranted) " (needs permission)" else "", settings.overlayOn && overlayGranted, onOverlay)
             ToggleRow("Sound effects", "Futuristic interface sounds", settings.soundsOn, onSounds)
             ToggleRow("Boot sequence", "Animated start-up", settings.bootAnimationOn, onBoot)
             Spacer(Modifier.height(8.dp))
