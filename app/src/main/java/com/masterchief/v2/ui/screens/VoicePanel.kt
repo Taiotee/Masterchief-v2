@@ -29,6 +29,8 @@ import com.masterchief.v2.data.VoiceSettings
 import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.components.HudPanel
 import com.masterchief.v2.ui.components.Readout
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.launch
 import com.masterchief.v2.ui.components.SegmentBar
 import com.masterchief.v2.ui.theme.Spartan
 import com.masterchief.v2.voice.WakeWord
@@ -60,6 +62,22 @@ fun VoicePanel(
         when (wakeModel) {
             WakeWord.ModelState.Ready -> {
                 Toggle("Wake word", if (micGranted) "Listening engine installed" else "Needs microphone permission", voice.wakeWord && micGranted, onWakeToggle)
+                if (voice.wakeWord) {
+                    val st by WakeWord.status.collectAsState()
+                    val heard by WakeWord.lastHeard.collectAsState()
+                    val paused by com.masterchief.v2.voice.Listening.pausedUntil.collectAsState()
+                    val isPaused = paused > System.currentTimeMillis()
+                    Readout("Status", if (isPaused) "PAUSED UNTIL " + com.masterchief.v2.voice.Listening.untilText() else st.uppercase())
+                    if (heard.isNotBlank()) Text(heard, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                    if (isPaused) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val sc = androidx.compose.runtime.rememberCoroutineScope()
+                        Spacer(Modifier.height(6.dp))
+                        HoloButton("Resume listening now", Modifier.fillMaxWidth()) {
+                            sc.launch { com.masterchief.v2.voice.Listening.start(ctx.applicationContext) }
+                        }
+                    }
+                }
             }
             is WakeWord.ModelState.Downloading -> {
                 Readout("Downloading engine", "${(wakeModel.progress * 100).toInt()}%")

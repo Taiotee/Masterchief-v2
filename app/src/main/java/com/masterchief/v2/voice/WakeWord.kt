@@ -62,6 +62,12 @@ object WakeWord {
 
     val isListening: Boolean get() = service != null || locked != null
 
+    /** What the wake word is doing, for the Voice panel ("Listening…", last check, errors). */
+    private val _status = MutableStateFlow("Off")
+    val status: StateFlow<String> = _status.asStateFlow()
+    private val _lastHeard = MutableStateFlow("")
+    val lastHeard: StateFlow<String> = _lastHeard.asStateFlow()
+
     /** The voice lock the current listener was started with (to restart when it changes). */
     @Volatile var activeLockKey: String? = null
         private set
@@ -94,7 +100,7 @@ object WakeWord {
         onWake: (Persona) -> Unit,
         onError: (String) -> Unit,
         lock: VoicePrint.Lock? = null,
-        onRejected: (Double) -> Unit = {},
+        onRejected: (Double, Double) -> Unit = { _, _ -> },
     ): Boolean {
         if (isListening) return true
         return try {
@@ -110,6 +116,7 @@ object WakeWord {
                 // With a voice lock: our own listener keeps the audio so the whole phrase can be checked.
                 locked = LockedListener(context.applicationContext, m, lock, ::fire, onRejected, onError).also { it.start() }
                 activeLockKey = lock.key
+                _status.value = "Listening — your voice only"
                 return true
             }
             val rec = Recognizer(m, 16000f, GRAMMAR)
@@ -121,13 +128,20 @@ object WakeWord {
                 }
                 override fun onResult(hypothesis: String?) {}
                 override fun onFinalResult(hypothesis: String?) {}
-                override fun onError(exception: Exception?) { onError(exception?.message ?: "Wake word error") }
+                override fun onError(exception: Exception?) {
+                    _status.value = "⚠ " + (exception?.message ?: "Wake word error") + " — retrying"
+                    runCatching { s.stop(); s.shutdown() }
+                    if (service === s) service = null
+                    onError(exception?.message ?: "Wake word error")
+                }
                 override fun onTimeout() {}
             })
             service = s
             activeLockKey = null
+            _status.value = "Listening — any voice"
             true
         } catch (e: Exception) {
+            _status.value = "⚠ " + (e.message ?: "Could not start the wake word")
             onError(e.message ?: "Could not start the wake word")
             false
         }
@@ -142,7 +156,7 @@ object WakeWord {
         private val model: Model,
         private val lock: VoicePrint.Lock,
         private val onWake: (Persona) -> Unit,
-        private val onRejected: (Double) -> Unit,
+        private val onRejected: (Double, Double) -> Unit,
         private val onError: (String) -> Unit,
     ) {
         @Volatile private var running = true
@@ -158,7 +172,7 @@ object WakeWord {
 
         @android.annotation.SuppressLint("MissingPermission")
         private fun loop() {
-            val rec = runCatching { Recognizer(model, 16000f, GRAMMAR) }.getOrElse { e -> main.post { onError(e.message ?: "Wake word error") }; return }
+            val rec = runCatching { Recognizer(model, 16000f, GRAMMAR) }.getOrElse { e -> failed(e.message ?: "Wake word error"); return }
             val minBuf = android.media.AudioRecord.getMinBufferSize(16000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
             val ar = android.media.AudioRecord(
                 android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
@@ -166,7 +180,7 @@ object WakeWord {
             )
             val segment = ArrayDeque<ShortArray>()   // audio since the last finished phrase (max 5 s)
             try {
-                if (ar.state != android.media.AudioRecord.STATE_INITIALIZED) { main.post { onError("Microphone is busy") }; return }
+                if (ar.state != android.media.AudioRecord.STATE_INITIALIZED) { failed("Microphone is busy"); return }
                 ar.startRecording()
                 while (running) {
                     val buf = ShortArray(1600)
@@ -187,7 +201,7 @@ object WakeWord {
                     }
                 }
             } catch (e: Exception) {
-                main.post { onError(e.message ?: "Wake word error") }
+                failed(e.message ?: "Wake word error")
             } finally {
                 runCatching { ar.stop() }
                 ar.release()
@@ -195,10 +209,26 @@ object WakeWord {
             }
         }
 
+        /** The listener stopped by itself: free the slot so it can be restarted, and tell the service. */
+        private fun failed(msg: String) {
+            main.post {
+                if (locked === this) { locked = null; activeLockKey = null }
+                _status.value = "⚠ $msg — retrying"
+                if (running) onError(msg)
+            }
+        }
+
         private fun verify(clip: ShortArray, who: Persona) {
-            val v = runCatching { VoicePrint.embed(context, clip, clip.size) }.getOrNull()
+            val speech = VoicePrint.trimSpeech(clip)
+            val v = runCatching { VoicePrint.embed(context, speech, speech.size) }.getOrNull()
             val (d, lim) = if (v == null) 1.0 to 0.0 else lock.check(v)
-            main.post { if (running) { if (v != null && d <= lim) onWake(who) else onRejected(d) } }
+            val ok = v != null && d <= lim
+            val pct = ((1 - d) * 100).toInt().coerceIn(0, 100)
+            val need = ((1 - lim) * 100).toInt().coerceIn(0, 100)
+            val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+            _lastHeard.value = "$time heard “${if (who == Persona.CORTANA) "Cortana" else "Chief"}” — " +
+                (if (v == null) "too little speech to check" else "voice match $pct% (needs $need%)") + if (ok) " → answered" else " → ignored"
+            main.post { if (running) { if (ok) onWake(who) else onRejected(d, lim) } }
         }
     }
 
@@ -208,6 +238,7 @@ object WakeWord {
         service = null
         locked?.stop()
         locked = null
+        _status.value = "Off"
     }
 
     /** Set by the presence service: restarts wake listening when it should be running. */

@@ -60,6 +60,7 @@ class FloatingBubbleService : Service() {
 
     private var settings = SpartanSettings()
     private var busy = false
+    private var rejects = listOf<Long>()
     @Volatile private var confirming = false
     @Volatile private var cancelled = false
 
@@ -142,9 +143,19 @@ class FloatingBubbleService : Service() {
                 WakeWord.start(
                     this,
                     onWake = { p -> scope.launch { converse(p) } },
-                    onError = { },
+                    onError = { scope.launch { delay(8000); applyWake() } },   // e.g. mic briefly busy: try again
                     lock = lock,
-                    onRejected = { app.sounds.play(Sfx.TICK) },
+                    onRejected = { d, lim ->
+                        app.sounds.play(Sfx.TICK)
+                        val now = System.currentTimeMillis()
+                        rejects = rejects.filter { now - it < 90_000L } + now
+                        if (rejects.size >= 2) {
+                            val pct = ((1 - d) * 100).toInt().coerceIn(0, 100)
+                            val need = ((1 - lim) * 100).toInt().coerceIn(0, 100)
+                            showCaption(Persona.CORTANA, "VOICE NOT RECOGNISED", "Match $pct% — needs $need%. Tap to open, then set Strictness lower (Systems → Identity & Security) or re-record.")
+                            hideCaptionLater(6000)
+                        }
+                    },
                 )
             }
         } else if (WakeWord.isListening) {

@@ -373,6 +373,24 @@ object VoicePrint {
         Capture.Ok(text, vec, WakeWord.personaIn(text))
     }
 
+    /** Cuts a clip down to the stretch with speech in it (as enrolment does), so room noise doesn't count. */
+    fun trimSpeech(clip: ShortArray): ShortArray {
+        val n = clip.size / 1600
+        if (n < 4) return clip
+        val rms = DoubleArray(n) { c ->
+            var sum = 0.0
+            for (i in c * 1600 until (c + 1) * 1600) sum += clip[i] * clip[i].toDouble()
+            sqrt(sum / 1600)
+        }
+        val noise = rms.sorted()[n / 5]
+        val threshold = maxOf(noise * 2.5, 300.0)
+        val loud = rms.indices.filter { rms[it] > threshold }
+        if (loud.isEmpty()) return clip
+        val from = maxOf(0, loud.first() - 3) * 1600
+        val to = minOf(n, loud.last() + 4) * 1600
+        return clip.copyOfRange(from, to)
+    }
+
     /** Which wake phrase was said in a clip ("" if unsure). */
     private fun phrase(context: Context, clip: ShortArray): String {
         val m = WakeWord.loadModel(context) ?: return ""
