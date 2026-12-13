@@ -1,5 +1,6 @@
 package com.masterchief.v2.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,8 +34,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.masterchief.v2.BuildConfig
 import com.masterchief.v2.ai.ModelChoice
 import com.masterchief.v2.ai.ModelInfo
@@ -43,7 +42,6 @@ import com.masterchief.v2.ai.Role
 import com.masterchief.v2.data.SpartanSettings
 import com.masterchief.v2.ui.ModelListUi
 import com.masterchief.v2.ui.components.HoloButton
-import com.masterchief.v2.ui.components.HudBackground
 import com.masterchief.v2.ui.components.HudPanel
 import com.masterchief.v2.ui.components.Readout
 import com.masterchief.v2.ui.theme.Spartan
@@ -63,6 +61,20 @@ fun SystemsScreen(
     onBatteryExempt: () -> Unit,
 ) {
     var picking by remember { mutableStateOf<Role?>(null) }
+
+    val role = picking
+    if (role != null) {
+        BackHandler { picking = null }
+        ModelPicker(
+            role = role,
+            settings = settings,
+            models = models,
+            onFetch = onFetch,
+            onPick = { onChoose(role, it); picking = null },
+            onDismiss = { picking = null },
+        )
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -84,18 +96,25 @@ fun SystemsScreen(
         }
 
         HudPanel(title = "AI Core — model per role", accent = Spartan.Holo) {
-            Role.entries.forEach { role ->
-                val c = settings.choices[role]
+            Role.entries.forEach { r ->
+                val c = settings.choices[r]
                 Column(
-                    Modifier.fillMaxWidth().clickable { picking = role }.padding(vertical = 8.dp)
+                    Modifier.fillMaxWidth().clickable { picking = r }.padding(vertical = 8.dp)
                 ) {
-                    Text(role.label.uppercase(), style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
-                    Text(role.description, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                    Text(r.label.uppercase(), style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+                    Text(r.description, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
                     Text(
-                        c?.let { "▸ ${it.provider.label} · ${it.label}" } ?: "▸ Tap to assign a model",
+                        c?.let { "▸ ${it.provider.label} · ${it.label}" } ?: "▸ No model assigned",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (c == null) Spartan.Visorgold else Spartan.Text
                     )
+                    Spacer(Modifier.height(8.dp))
+                    HoloButton(
+                        if (c == null) "Choose model" else "Change model",
+                        Modifier.fillMaxWidth(),
+                        accent = if (c == null) Spartan.Visorgold else Spartan.Holo,
+                        filled = c == null,
+                    ) { picking = r }
                 }
             }
         }
@@ -125,16 +144,6 @@ fun SystemsScreen(
         Spacer(Modifier.height(8.dp))
     }
 
-    picking?.let { role ->
-        ModelPicker(
-            role = role,
-            settings = settings,
-            models = models,
-            onFetch = onFetch,
-            onPick = { onChoose(role, it); picking = null },
-            onDismiss = { picking = null },
-        )
-    }
 }
 
 @Composable
@@ -172,7 +181,7 @@ private fun ProviderRow(
     val status = when {
         state.loading -> "Scanning model list…"
         state.error != null -> "⚠ ${state.error}"
-        state.models.isNotEmpty() -> "${state.models.size} models available"
+        state.models.isNotEmpty() -> "${state.models.size} models available — assign them under AI CORE below"
         else -> null
     }
     if (status != null) {
@@ -232,68 +241,64 @@ private fun ModelPicker(
     var query by remember { mutableStateOf("") }
     var freeOnly by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        HudBackground {
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("SELECT MODEL", style = MaterialTheme.typography.titleLarge, color = Spartan.Holo)
-                        Text(role.label, style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
-                    }
-                    HoloButton("Close", accent = Spartan.TextDim, onClick = onDismiss)
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("SELECT MODEL", style = MaterialTheme.typography.titleLarge, color = Spartan.Holo)
+                Text(role.label, style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
+            }
+            HoloButton("Close", accent = Spartan.TextDim, onClick = onDismiss)
+        }
+        Spacer(Modifier.height(12.dp))
+        if (linked.isEmpty()) {
+            Text("Link a provider first: add an OpenRouter or Gemini key, or a local server address.", style = MaterialTheme.typography.bodyLarge, color = Spartan.Visorgold)
+            return@Column
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            linked.forEach { p ->
+                HoloButton(
+                    p.label.substringBefore(" ").let { if (p == Provider.GEMINI) "Gemini" else it },
+                    Modifier.weight(1f),
+                    accent = if (p == provider) Spartan.Holo else Spartan.TextDim,
+                    filled = p == provider,
+                ) {
+                    provider = p
+                    if (models[p]?.models.isNullOrEmpty()) onFetch(p)
                 }
-                Spacer(Modifier.height(12.dp))
-                if (linked.isEmpty()) {
-                    Text("Link a provider first: add an OpenRouter or Gemini key, or a local server address.", style = MaterialTheme.typography.bodyLarge, color = Spartan.Visorgold)
-                    return@Column
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Field(query, { query = it }, "Search models…", false)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (provider == Provider.OPENROUTER) {
+                Text("FREE ONLY", style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
+                Spacer(Modifier.width(8.dp))
+                Switch(freeOnly, { freeOnly = it }, colors = SwitchDefaults.colors(checkedTrackColor = Spartan.Ok))
+            }
+            Spacer(Modifier.weight(1f))
+            HoloButton("Unassign", accent = Spartan.Danger) { onPick(null) }
+        }
+        Spacer(Modifier.height(8.dp))
+        val p = provider
+        val state = p?.let { models[it] } ?: ModelListUi()
+        when {
+            p == null -> Unit
+            state.loading -> Text("Scanning ${p.label}…", style = MaterialTheme.typography.labelMedium, color = Spartan.Holo)
+            state.error != null -> Text("⚠ ${state.error}", style = MaterialTheme.typography.bodyMedium, color = Spartan.Danger)
+            state.models.isEmpty() -> HoloButton("Get ${p.label} models", Modifier.fillMaxWidth()) { onFetch(p) }
+            else -> {
+                val q = query.trim().lowercase()
+                val filtered = state.models.filter {
+                    (q.isEmpty() || it.name.lowercase().contains(q) || it.id.lowercase().contains(q)) &&
+                        (!freeOnly || it.isFree)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    linked.forEach { p ->
-                        HoloButton(
-                            p.label.substringBefore(" ").let { if (p == Provider.GEMINI) "Gemini" else it },
-                            Modifier.weight(1f),
-                            accent = if (p == provider) Spartan.Holo else Spartan.TextDim,
-                            filled = p == provider,
-                        ) {
-                            provider = p
-                            if (models[p]?.models.isNullOrEmpty()) onFetch(p)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Field(query, { query = it }, "Search models…", false)
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (provider == Provider.OPENROUTER) {
-                        Text("FREE ONLY", style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
-                        Spacer(Modifier.width(8.dp))
-                        Switch(freeOnly, { freeOnly = it }, colors = SwitchDefaults.colors(checkedTrackColor = Spartan.Ok))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    HoloButton("Unassign", accent = Spartan.Danger) { onPick(null) }
-                }
-                Spacer(Modifier.height(8.dp))
-                val p = provider
-                val state = p?.let { models[it] } ?: ModelListUi()
-                when {
-                    p == null -> Unit
-                    state.loading -> Text("Scanning ${p.label}…", style = MaterialTheme.typography.labelMedium, color = Spartan.Holo)
-                    state.error != null -> Text("⚠ ${state.error}", style = MaterialTheme.typography.bodyMedium, color = Spartan.Danger)
-                    state.models.isEmpty() -> HoloButton("Get ${p.label} models", Modifier.fillMaxWidth()) { onFetch(p) }
-                    else -> {
-                        val q = query.trim().lowercase()
-                        val filtered = state.models.filter {
-                            (q.isEmpty() || it.name.lowercase().contains(q) || it.id.lowercase().contains(q)) &&
-                                (!freeOnly || it.isFree)
-                        }
-                        Text("${filtered.size} MODELS", style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim)
-                        Spacer(Modifier.height(6.dp))
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(filtered, key = { it.id }) { m ->
-                                ModelRow(m, selected = settings.choices[role]?.let { it.provider == m.provider && it.modelId == m.id } == true) {
-                                    onPick(m.toChoice())
-                                }
-                            }
+                Text("${filtered.size} MODELS", style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim)
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(filtered, key = { it.id }) { m ->
+                        ModelRow(m, selected = settings.choices[role]?.let { it.provider == m.provider && it.modelId == m.id } == true) {
+                            onPick(m.toChoice())
                         }
                     }
                 }
