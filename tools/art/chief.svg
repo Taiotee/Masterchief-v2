@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="60%">
+      <stop offset="0" stop-color="#22341c"/><stop offset="0.6" stop-color="#080d09"/><stop offset="1" stop-color="#020302"/>
+    </radialGradient>
+    <linearGradient id="shell" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#93ad62"/><stop offset="0.3" stop-color="#6a8440"/>
+      <stop offset="0.65" stop-color="#465d2a"/><stop offset="1" stop-color="#1b2611"/>
+    </linearGradient>
+    <radialGradient id="hi" cx="40%" cy="18%" r="40%">
+      <stop offset="0" stop-color="#f2ffd8" stop-opacity="0.6"/><stop offset="1" stop-color="#f2ffd8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sides" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000" stop-opacity="0.7"/><stop offset="0.2" stop-color="#000" stop-opacity="0.05"/>
+      <stop offset="0.5" stop-color="#000" stop-opacity="0"/><stop offset="0.8" stop-color="#000" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.75"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="0.55" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.55"/>
+    </linearGradient>
+    <!-- visor: sky / horizon / ground environment reflection -->
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff4c4"/><stop offset="0.12" stop-color="#ffd468"/>
+      <stop offset="0.38" stop-color="#e79a2a"/><stop offset="0.52" stop-color="#ffcf6a"/>
+      <stop offset="0.56" stop-color="#b8661a"/><stop offset="0.8" stop-color="#5c2a07"/><stop offset="1" stop-color="#1c0a02"/>
+    </linearGradient>
+    <radialGradient id="visorDepth" cx="50%" cy="40%" r="60%">
+      <stop offset="0.55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.75"/>
+    </radialGradient>
+    <linearGradient id="streak" x1="0" y1="0" x2="1" y2="0.3">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.4" stop-color="#fff" stop-opacity="0.95"/>
+      <stop offset="0.7" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1c2022"/><stop offset="0.45" stop-color="#6a7276"/><stop offset="1" stop-color="#202426"/>
+    </linearGradient>
+    <linearGradient id="metalV" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4b5154"/><stop offset="1" stop-color="#0f1213"/>
+    </linearGradient>
+    <linearGradient id="jaw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5c7638"/><stop offset="1" stop-color="#1e2a12"/>
+    </linearGradient>
+    <clipPath id="visorClip"><path d="M146,210 L196,196 Q256,188 316,196 L366,210 L360,276 Q346,312 290,326 L256,334 L222,326 Q166,312 152,276 Z"/></clipPath>
+  </defs>
+
+  <circle cx="256" cy="256" r="256" fill="url(#bg)"/>
+
+  <!-- body suit / collar -->
+  <path d="M168,392 L344,392 L392,512 L120,512 Z" fill="url(#metalV)"/>
+  <path d="M150,470 L362,470" stroke="#0a0c0d" stroke-width="6"/>
+  <path d="M180,416 L332,416 M172,442 L340,442" stroke="#0a0c0d" stroke-width="4" opacity="0.9"/>
+  <path d="M168,392 L344,392" stroke="#7d868a" stroke-width="2" opacity="0.6"/>
+
+  <!-- ear modules -->
+  <path d="M100,198 L142,186 L146,320 L108,332 Q92,266 100,198 Z" fill="url(#metal)"/>
+  <path d="M412,198 L370,186 L366,320 L404,332 Q420,266 412,198 Z" fill="url(#metal)"/>
+  <g stroke="#0b0d0e" stroke-width="3">
+    <path d="M104,226 L142,218 M102,250 L143,244 M102,274 L144,270 M104,298 L145,296"/>
+    <path d="M408,226 L370,218 M410,250 L369,244 M410,274 L368,270 M408,298 L367,296"/>
+  </g>
+  <g stroke="#9aa3a7" stroke-width="1.2" opacity="0.5">
+    <path d="M104,223 L142,215 M102,247 L143,241 M102,271 L144,267 M104,295 L145,293"/>
+    <path d="M408,223 L370,215 M410,247 L369,241 M410,271 L368,267 M408,295 L367,293"/>
+  </g>
+
+  <!-- main shell -->
+  <path d="M256,58 C318,58 366,90 380,150 L392,206 L394,270 Q392,318 368,352 L330,398 Q298,430 256,436 Q214,430 182,398 L144,352 Q120,318 118,270 L120,206 L132,150 C146,90 194,58 256,58 Z" fill="url(#shell)"/>
+  <path d="M256,58 C318,58 366,90 380,150 L392,206 L394,270 Q392,318 368,352 L330,398 Q298,430 256,436 Q214,430 182,398 L144,352 Q120,318 118,270 L120,206 L132,150 C146,90 194,58 256,58 Z" fill="url(#sides)"/>
+  <path d="M256,58 C318,58 366,90 380,150 L392,206 L394,270 Q392,318 368,352 L330,398 Q298,430 256,436 Q214,430 182,398 L144,352 Q120,318 118,270 L120,206 L132,150 C146,90 194,58 256,58 Z" fill="url(#lower)"/>
+  <path d="M256,58 C318,58 366,90 380,150 L392,206 L394,270 Q392,318 368,352 L330,398 Q298,430 256,436 Q214,430 182,398 L144,352 Q120,318 118,270 L120,206 L132,150 C146,90 194,58 256,58 Z" fill="url(#hi)"/>
+
+  <!-- dome crest with bevel -->
+  <path d="M236,62 L276,62 L286,168 L256,182 L226,168 Z" fill="#6f8a45"/>
+  <path d="M236,62 L256,62 L256,182 L226,168 Z" fill="#c3d996" opacity="0.35"/>
+  <path d="M276,62 L286,168 L256,182 L256,62 Z" fill="#000" opacity="0.3"/>
+  <path d="M226,168 L256,182 L286,168" fill="none" stroke="#141c0c" stroke-width="3"/>
+
+  <!-- brow plates (angular bevels above visor) -->
+  <path d="M132,168 L226,168 L256,182 L286,168 L380,168 L384,196 L316,186 Q256,178 196,186 L128,196 Z" fill="#53693220" />
+  <path d="M132,168 L226,168 L256,182 L286,168 L380,168" fill="none" stroke="#d6eaa8" stroke-width="1.6" opacity="0.45"/>
+  <path d="M130,172 L226,172 L256,186 L286,172 L382,172" fill="none" stroke="#141c0c" stroke-width="2.5" opacity="0.8"/>
+
+  <!-- cheek seams -->
+  <g fill="none" stroke="#121a0b" stroke-width="3">
+    <path d="M124,286 L170,320 L190,392"/><path d="M388,286 L342,320 L322,392"/>
+  </g>
+  <g fill="none" stroke="#cfe3a0" stroke-width="1.3" opacity="0.35">
+    <path d="M124,282 L171,316 L192,388"/>
+  </g>
+
+  <!-- visor seal -->
+  <path d="M138,204 L194,188 Q256,180 318,188 L374,204 L368,280 Q352,320 292,334 L256,344 L220,334 Q160,320 144,280 Z" fill="#070807"/>
+  <!-- visor -->
+  <g clip-path="url(#visorClip)">
+    <rect x="140" y="180" width="232" height="160" fill="url(#visor)"/>
+    <!-- distant landscape silhouette reflected (curved) -->
+    <path d="M140,262 Q180,252 210,258 L232,248 L254,256 L286,246 Q330,252 372,262 L372,340 L140,340 Z" fill="#3a1a04" opacity="0.55"/>
+    <rect x="140" y="180" width="232" height="160" fill="url(#visorDepth)"/>
+    <!-- main specular streak -->
+    <path d="M168,214 Q228,192 300,196 Q236,206 182,236 Z" fill="url(#streak)"/>
+    <path d="M314,202 Q342,208 362,222 L360,238 Q338,222 316,214 Z" fill="#fff" opacity="0.45"/>
+    <ellipse cx="216" cy="208" rx="22" ry="4.5" fill="#fff" opacity="0.9"/>
+    <path d="M156,284 Q256,300 356,284" fill="none" stroke="#ffcf7a" stroke-width="2" opacity="0.35"/>
+  </g>
+  <path d="M146,210 L196,196 Q256,188 316,196 L366,210" fill="none" stroke="#fff3c0" stroke-width="1.2" opacity="0.5"/>
+
+  <!-- jaw / breather -->
+  <path d="M206,334 L256,344 L306,334 L300,392 Q282,420 256,428 Q230,420 212,392 Z" fill="url(#jaw)"/>
+  <path d="M206,334 L256,344 L306,334 L300,392 Q282,420 256,428 Q230,420 212,392 Z" fill="url(#sides)"/>
+  <g stroke="#0c1207" stroke-width="3.5" stroke-linecap="round">
+    <path d="M226,358 L236,404"/><path d="M240,360 L246,412"/>
+    <path d="M286,358 L276,404"/><path d="M272,360 L266,412"/>
+  </g>
+  <path d="M256,346 L256,426" stroke="#0c1207" stroke-width="2"/>
+  <path d="M210,338 L256,348 L302,338" fill="none" stroke="#d2e6a2" stroke-width="1.5" opacity="0.45"/>
+
+  <!-- rim light -->
+  <path d="M132,150 C146,90 194,58 256,58" fill="none" stroke="#f0ffd6" stroke-width="2.5" opacity="0.55"/>
+  <path d="M380,150 L392,206 L394,270" fill="none" stroke="#a6c4ff" stroke-width="2" opacity="0.25"/>
+</svg>

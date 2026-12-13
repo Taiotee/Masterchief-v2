@@ -78,7 +78,7 @@ class FloatingBubbleService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun addBubble(chief: Boolean, startY: Int) {
-        val sizePx = (resources.displayMetrics.density * 64).toInt()
+        val sizePx = (resources.displayMetrics.density * 72).toInt()
         val view = BubbleView(this, chief)
         val params = WindowManager.LayoutParams(
             sizePx, sizePx,
