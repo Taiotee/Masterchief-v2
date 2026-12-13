@@ -42,7 +42,7 @@ data class ModelInfo(
     fun toChoice() = ModelChoice(provider, id, name)
 }
 
-data class ChatMessage(val fromUser: Boolean, val text: String, val meta: String? = null)
+data class ChatMessage(val fromUser: Boolean, val text: String, val meta: String? = null, val images: List<String> = emptyList())
 
 data class AiReply(val text: String, val model: ModelChoice, val usedBackup: Boolean)
 

@@ -4,6 +4,8 @@ import android.content.Context
 import com.masterchief.v2.SpartanApp
 import com.masterchief.v2.actions.Approvals
 import com.masterchief.v2.docs.Docs
+import com.masterchief.v2.docs.PhotoIndex
+import com.masterchief.v2.docs.ShownPhotos
 import com.masterchief.v2.email.Mail
 import com.masterchief.v2.email.MailConfig
 import kotlinx.coroutines.async
@@ -102,6 +104,32 @@ object PhoneTools {
                 Triple("part", "integer", "Which part to read for long files (default 1)"),
                 required = listOf("path"),
             ), "documents"
+        ),
+        ToolSpec(
+            "find_photos",
+            "Find photos by what's in them (car, beach, food, dog, document, receipt, selfie…), text in them " +
+                "(a plate number, a sign), where they were taken, and/or a date range. Use show_photos to display results.",
+            schema(
+                Triple("query", "string", "What's in the photo / text / place, e.g. 'car', 'passport', 'beach Lagos'. Empty for any photo in the date range."),
+                Triple("date_from", "string", "Taken on or after this date, YYYY-MM-DD"),
+                Triple("date_to", "string", "Taken on or before this date, YYYY-MM-DD"),
+                Triple("limit", "integer", "How many (default 12)"),
+            ), "photos"
+        ),
+        ToolSpec(
+            "show_photos",
+            "Show photos to the user as thumbnails in the chat (they tap one to open it). Up to 12.",
+            schema(Triple("paths", "string", "Photo paths from find_photos, one per line"), required = listOf("paths")), "photos"
+        ),
+        ToolSpec(
+            "look_at_photo",
+            "Look closely at one photo or image to answer a question about it (who/what/where, read details, compare). " +
+                "Use to confirm the right photo when labels are not enough.",
+            schema(
+                Triple("path", "string", "The photo's path"),
+                Triple("question", "string", "What to find out"),
+                required = listOf("path", "question"),
+            ), "photos"
         ),
         ToolSpec(
             "open_file",
@@ -258,6 +286,33 @@ object PhoneTools {
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }
+                "find_photos" -> withContext(Dispatchers.IO) {
+                    if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@withContext "NO ACCESS: All files permission is off (Systems → Phone Access)."
+                    val hits = PhotoIndex.search(
+                        context, str("query"), PhotoIndex.parseDay(str("date_from"), false), PhotoIndex.parseDay(str("date_to"), true),
+                        int("limit", 12).coerceIn(1, 40)
+                    )
+                    val n = PhotoIndex.count(context)
+                    when {
+                        n == 0 -> "The photo index is empty — it builds in the background after All files access is granted (Systems → Documents → Index now)."
+                        hits.isEmpty() -> "No photos matched. Try other words (e.g. vehicle instead of car), a wider date range, or no query with just dates. ($n photos indexed)"
+                        else -> hits.joinToString("\n") { PhotoIndex.describe(it) } + "\n($n photos indexed; show the best ones with show_photos)"
+                    }
+                }
+                "show_photos" -> {
+                    val files = (str("paths") ?: "").split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }
+                        .mapNotNull { Docs.resolve(context, it)?.path }.take(12)
+                    if (files.isEmpty()) "None of those paths exist." else { ShownPhotos.add(files); "Showing ${files.size} photo(s) in the chat." }
+                }
+                "look_at_photo" -> withContext(Dispatchers.IO) {
+                    val f = Docs.resolve(context, str("path") ?: "") ?: return@withContext "Photo not found."
+                    val jpeg = PhotoIndex.jpeg(f.path) ?: return@withContext "Couldn't open that image."
+                    try {
+                        SpartanApp.instance.router.vision(str("question") ?: "Describe this image in detail.", jpeg)
+                    } catch (e: Exception) {
+                        e.message ?: "Couldn't look at the photo."
+                    }
+                }
                 "get_emails", "read_email", "send_email", "reply_email" -> email(context, name, args, ::int, ::str, ::bool)
                 "reply_to_notification" -> {
                     val ref = str("ref") ?: return@executor "Missing ref."

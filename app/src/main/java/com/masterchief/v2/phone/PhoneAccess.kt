@@ -18,7 +18,8 @@ enum class Capability(val label: String, val description: String, val permission
     CALENDAR("Calendar", "See your schedule and upcoming events", listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)),
     CONTACTS("Contacts", "Know who people are by name", listOf(Manifest.permission.READ_CONTACTS)),
     CALL_LOG("Call log", "Recent and missed calls", listOf(Manifest.permission.READ_CALL_LOG)),
-    FILES("All files", "Search files and photos; needed for duplicate cleanup later", emptyList());
+    FILES("All files", "Find and read your documents and photos; needed for duplicate cleanup later", emptyList()),
+    PHOTO_PLACES("Photo places", "Know where photos were taken, e.g. “photos from Lagos”", listOf(Manifest.permission.ACCESS_MEDIA_LOCATION));
 
     fun granted(context: Context): Boolean = when (this) {
         NOTIFICATIONS -> NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)

@@ -196,6 +196,10 @@ private fun Bubble(m: ChatMessage, accent: Color, name: String) {
             SelectionContainer {
                 Text(m.text, style = MaterialTheme.typography.bodyLarge, color = Spartan.Text)
             }
+            if (m.images.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                com.masterchief.v2.ui.components.PhotoStrip(m.images)
+            }
         }
     }
 }

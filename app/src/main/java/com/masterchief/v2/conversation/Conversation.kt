@@ -72,6 +72,7 @@ class Conversation(
         sounds.play(Sfx.SEND)
         val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
         val used = linkedSetOf<String>()
+        com.masterchief.v2.docs.ShownPhotos.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
             AiRouter.ToolKit(specs, exec) { name -> used += PhoneTools.labelFor(name) }
         }
@@ -83,7 +84,8 @@ class Conversation(
             }
             val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") +
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
-            f.update { it.copy(messages = it.messages + ChatMessage(false, reply.text, tag), busy = false, holo = HoloState.SPEAKING) }
+            val photos = com.masterchief.v2.docs.ShownPhotos.take()
+            f.update { it.copy(messages = it.messages + ChatMessage(false, reply.text, tag, photos), busy = false, holo = HoloState.SPEAKING) }
             sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
             when {
                 speak == true || (speak == null && speakReplies()) -> speaker(p, reply.text)

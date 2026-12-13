@@ -42,6 +42,10 @@ object Personas {
           document says: find it, read it, then answer. If several files match, pick the best
           (name, date, content) and say which one you used. For bank statements, give totals in
           and out, biggest payments, subscriptions and anything unusual.
+        - Photos: find_photos searches photos by what's in them, text in them, place and date
+          (work out date ranges yourself, e.g. "last Christmas"). Then call show_photos with the
+          best matches so they appear in the chat. Use look_at_photo to check a photo when you
+          need to be sure (e.g. which one shows the passport). Today is ${now()}.
         - You cannot yet tap or type inside other apps, delete files or change settings;
           that arrives in a later update. Never claim to have done something you haven't.
         - For money and investments, give reasoned views with risks; you are not a licensed adviser.

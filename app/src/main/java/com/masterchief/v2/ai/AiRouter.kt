@@ -38,6 +38,18 @@ class AiRouter(private val settings: SettingsRepository) {
         }
     }
 
+    /** Asks the Cortana model (then the backup) to look at an image. */
+    suspend fun vision(prompt: String, jpeg: ByteArray): String {
+        val s = settings.current()
+        val tries = listOfNotNull(s.choices[Role.CORTANA], s.choices[Role.BACKUP]).distinct()
+        if (tries.isEmpty()) throw AiException("No AI model selected yet")
+        var last: Exception? = null
+        for (c in tries) {
+            try { return providerFor(c.provider, s).vision(c.modelId, prompt, jpeg) } catch (e: Exception) { last = e }
+        }
+        throw AiException("Couldn't look at the image (${last?.message}). Pick a model that can see images, e.g. a Gemini or GPT-4o model.")
+    }
+
     suspend fun chat(role: Role, system: String, history: List<ChatMessage>, kit: ToolKit? = null): AiReply {
         val s = settings.current()
         val primary = s.choices[role] ?: s.choices[Role.CORTANA]

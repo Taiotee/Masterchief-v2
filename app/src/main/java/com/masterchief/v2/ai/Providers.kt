@@ -25,6 +25,32 @@ interface AiProvider {
         modelId: String, system: String, history: List<ChatMessage>,
         tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
     ): String = chat(modelId, system, history)
+
+    /** Looks at a JPEG image and answers [prompt] about it. */
+    suspend fun vision(modelId: String, prompt: String, jpeg: ByteArray): String =
+        throw AiException("This provider can't look at images")
+}
+
+private fun b64(bytes: ByteArray) = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+
+/** OpenAI-style image question (OpenRouter, Ollama, LM Studio). */
+private suspend fun openAiVision(url: String, headers: Map<String, String>, modelId: String, prompt: String, jpeg: ByteArray): String {
+    val body = buildJsonObject {
+        put("model", modelId)
+        put("messages", buildJsonArray {
+            add(buildJsonObject {
+                put("role", "user")
+                put("content", buildJsonArray {
+                    add(buildJsonObject { put("type", "text"); put("text", prompt) })
+                    add(buildJsonObject {
+                        put("type", "image_url")
+                        put("image_url", buildJsonObject { put("url", "data:image/jpeg;base64," + b64(jpeg)) })
+                    })
+                })
+            })
+        })
+    }
+    return openAiReplyText(Http.post(url, body, headers).jsonObject)
 }
 
 private const val MAX_TOOL_ROUNDS = 6
@@ -136,6 +162,9 @@ class OpenRouterProvider(private val apiKey: String) : AiProvider {
         modelId: String, system: String, history: List<ChatMessage>,
         tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
     ): String = openAiToolLoop("$base/chat/completions", headers, modelId, system, history, tools, exec, onTool)
+
+    override suspend fun vision(modelId: String, prompt: String, jpeg: ByteArray): String =
+        openAiVision("$base/chat/completions", headers, modelId, prompt, jpeg)
 }
 
 class GeminiProvider(private val apiKey: String) : AiProvider {
@@ -186,6 +215,26 @@ class GeminiProvider(private val apiKey: String) : AiProvider {
             if ((po["thought"] as? JsonPrimitive)?.contentOrNull == "true") null else po.str("text")
         }?.joinToString("")?.trim()
         return text.takeUnless { it.isNullOrEmpty() } ?: throw AiException("Gemini returned an empty answer")
+    }
+
+    override suspend fun vision(modelId: String, prompt: String, jpeg: ByteArray): String {
+        val body = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", prompt) })
+                        add(buildJsonObject {
+                            put("inlineData", buildJsonObject { put("mimeType", "image/jpeg"); put("data", b64(jpeg)) })
+                        })
+                    })
+                })
+            })
+        }
+        val reply = Http.post("$base/models/$modelId:generateContent", body, headers).jsonObject
+        val parts = reply["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts") as? JsonArray
+        return parts.orEmpty().mapNotNull { (it as? JsonObject)?.str("text") }.joinToString("").trim()
+            .ifEmpty { throw AiException("Gemini returned an empty answer") }
     }
 
     override suspend fun chatWithTools(
@@ -286,6 +335,9 @@ class LocalServerProvider(rawUrl: String) : AiProvider {
         modelId: String, system: String, history: List<ChatMessage>,
         tools: List<ToolSpec>, exec: ToolExecutor, onTool: (String) -> Unit,
     ): String = openAiToolLoop("$base/chat/completions", emptyMap(), modelId, system, history, tools, exec, onTool)
+
+    override suspend fun vision(modelId: String, prompt: String, jpeg: ByteArray): String =
+        openAiVision("$base/chat/completions", emptyMap(), modelId, prompt, jpeg)
 }
 
 @Suppress("unused")

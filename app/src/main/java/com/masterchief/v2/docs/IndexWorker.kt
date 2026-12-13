@@ -16,6 +16,7 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     override suspend fun doWork(): Result {
         DocIndex.update(applicationContext)
+        PhotoIndex.update(applicationContext)
         return Result.success()
     }
 
