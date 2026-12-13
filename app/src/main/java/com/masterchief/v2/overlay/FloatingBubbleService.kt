@@ -174,62 +174,90 @@ class FloatingBubbleService : Service() {
         bubbles[p]?.active = true
         app.sounds.play(Sfx.WAKE)
         app.sounds.haptic()
-        app.conversation.setHolo(p, HoloState.LISTENING)
-        showCaption(p, "LISTENING", "")
-        delay(300) // let the chime finish before the mic opens
+        val name = if (p == Persona.CORTANA) "Cortana" else "Chief"
+        var turn = 0
+        var followUntil = 0L
         try {
-            when (val r = VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) })) {
-                is VoiceIn.Result.Heard -> {
-                    if (settings.voice.confirmHandsFree) {
-                        // Show exactly what was heard, with a moment to cancel it.
-                        cancelled = false
-                        confirming = true
-                        app.sounds.play(Sfx.TICK)
-                        for (left in 3 downTo 1) {
-                            showCaption(p, "HEARD · TAP TO CANCEL ($left)", "“${r.text}”")
-                            delay(800)
-                            if (cancelled) break
-                        }
-                        confirming = false
-                        if (cancelled) {
-                            app.conversation.setHolo(p, HoloState.IDLE)
-                            showCaption(p, "CANCELLED", "“${r.text}”")
-                            hideCaptionLater(1500)
-                            return
-                        }
-                    }
-                    com.masterchief.v2.voice.Listening.parse(r.text)?.let { cmd ->
-                        val say = when (cmd) {
-                            is com.masterchief.v2.voice.Listening.Command.Stop -> com.masterchief.v2.voice.Listening.stop(this, cmd.minutes)
-                            com.masterchief.v2.voice.Listening.Command.Start -> com.masterchief.v2.voice.Listening.start(this)
-                            is com.masterchief.v2.voice.Listening.Command.VoiceMatch -> com.masterchief.v2.voice.Listening.setVoiceMatch(this, cmd.on)
-                        }
-                        app.conversation.note(p, say)
-                        showCaption(p, "STANDING BY", say)
-                        app.conversation.setHolo(p, HoloState.SPEAKING)
-                        app.voice.speak(p, say.substringBefore(" Long-press"), settings.voice)
+            // One wake word opens a conversation: keep listening after each reply until the user goes quiet.
+            session@ while (true) {
+                val following = turn > 0
+                app.conversation.setHolo(p, HoloState.LISTENING)
+                showCaption(p, if (following) "LISTENING · OR STAY QUIET TO END" else "LISTENING", "")
+                delay(if (following) 150 else 300) // let the chime finish before the mic opens
+                when (val r = VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) })) {
+                    VoiceIn.Result.Nothing -> {
+                        if (following && System.currentTimeMillis() < followUntil) continue@session
                         app.conversation.setHolo(p, HoloState.IDLE)
-                        hideCaptionLater(3500)
-                        return
+                        showCaption(p, "STANDING BY", if (following) "Say “$name” when you need me." else "Didn't catch that.")
+                        hideCaptionLater(1800)
+                        break@session
                     }
-                    showCaption(p, "PROCESSING", "“${r.text}”")
-                    val reply = app.conversation.ask(p, r.text, speak = false)
-                    showCaption(p, "TRANSMITTING", reply)
-                    app.conversation.setHolo(p, HoloState.SPEAKING)
-                    app.voice.speak(p, reply, settings.voice)
-                    app.conversation.setHolo(p, HoloState.IDLE)
-                    hideCaptionLater(4000)
-                }
-                VoiceIn.Result.Nothing -> {
-                    app.conversation.setHolo(p, HoloState.IDLE)
-                    showCaption(p, "STANDING BY", "Didn't catch that.")
-                    hideCaptionLater(1800)
-                }
-                is VoiceIn.Result.Failed -> {
-                    app.conversation.setHolo(p, HoloState.IDLE)
-                    app.sounds.play(Sfx.ERROR)
-                    showCaption(p, "ERROR", r.reason)
-                    hideCaptionLater(3500)
+                    is VoiceIn.Result.Failed -> {
+                        app.conversation.setHolo(p, HoloState.IDLE)
+                        if (following) { hideCaption(); break@session }
+                        app.sounds.play(Sfx.ERROR)
+                        showCaption(p, "ERROR", r.reason)
+                        hideCaptionLater(3500)
+                        break@session
+                    }
+                    is VoiceIn.Result.Heard -> {
+                        if (following && com.masterchief.v2.voice.BargeIn.isGoodbye(r.text)) {
+                            app.conversation.setHolo(p, HoloState.IDLE)
+                            app.sounds.play(Sfx.TICK)
+                            showCaption(p, "STANDING BY", "Say “$name” when you need me.")
+                            hideCaptionLater(1800)
+                            break@session
+                        }
+                        if (!following && settings.voice.confirmHandsFree) {
+                            // Show exactly what was heard, with a moment to cancel it.
+                            cancelled = false
+                            confirming = true
+                            app.sounds.play(Sfx.TICK)
+                            for (left in 3 downTo 1) {
+                                showCaption(p, "HEARD · TAP TO CANCEL ($left)", "“${r.text}”")
+                                delay(800)
+                                if (cancelled) break
+                            }
+                            confirming = false
+                            if (cancelled) {
+                                app.conversation.setHolo(p, HoloState.IDLE)
+                                showCaption(p, "CANCELLED", "“${r.text}”")
+                                hideCaptionLater(1500)
+                                break@session
+                            }
+                        }
+                        val cmd = com.masterchief.v2.voice.Listening.parse(r.text)
+                        if (cmd != null) {
+                            val say = when (cmd) {
+                                is com.masterchief.v2.voice.Listening.Command.Stop -> com.masterchief.v2.voice.Listening.stop(this, cmd.minutes)
+                                com.masterchief.v2.voice.Listening.Command.Start -> com.masterchief.v2.voice.Listening.start(this)
+                                is com.masterchief.v2.voice.Listening.Command.VoiceMatch -> com.masterchief.v2.voice.Listening.setVoiceMatch(this, cmd.on)
+                            }
+                            app.conversation.note(p, say)
+                            showCaption(p, "STANDING BY", say)
+                            app.conversation.setHolo(p, HoloState.SPEAKING)
+                            app.voice.speak(p, say.substringBefore(" Long-press"), settings.voice)
+                            app.conversation.setHolo(p, HoloState.IDLE)
+                            hideCaptionLater(3500)
+                            break@session
+                        }
+                        showCaption(p, "PROCESSING", "“${r.text}”")
+                        val reply = app.conversation.ask(p, r.text, speak = false)
+                        if (reply.isBlank()) break@session
+                        showCaption(p, "TRANSMITTING · TALK TO INTERRUPT", reply)
+                        app.conversation.setHolo(p, HoloState.SPEAKING)
+                        val out = com.masterchief.v2.voice.BargeIn.speak(this, app.voice, p, reply, settings.voice)
+                        app.conversation.setHolo(p, HoloState.IDLE)
+                        turn++
+                        if (out is com.masterchief.v2.voice.BargeIn.Outcome.Interrupted) {
+                            app.sounds.play(Sfx.TICK)
+                            followUntil = System.currentTimeMillis() + 10_000L
+                            continue@session
+                        }
+                        val follow = settings.voice.followUpSeconds
+                        if (follow <= 0) { hideCaptionLater(4000); break@session }
+                        followUntil = System.currentTimeMillis() + follow * 1000L
+                    }
                 }
             }
         } finally {

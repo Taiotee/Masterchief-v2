@@ -62,6 +62,10 @@ data class VoiceSettings(
     val reviewVoice: Boolean = true,
     /** Wake word / floating icons: show the transcript with a short tap-to-cancel window. */
     val confirmHandsFree: Boolean = true,
+    /** Talk over Cortana/Chief to stop them and say something new. */
+    val bargeIn: Boolean = true,
+    /** After a reply, keep listening this long for a follow-up without the wake word (0 = off). */
+    val followUpSeconds: Int = 15,
     val effects: Boolean = true,
     val wakeWord: Boolean = false,
     val cortanaVoice: String = "",
@@ -85,6 +89,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val speak = booleanPreferencesKey("voice_speak")
         val review = booleanPreferencesKey("voice_review")
         val confirmHf = booleanPreferencesKey("voice_confirm_hf")
+        val bargeIn = booleanPreferencesKey("voice_barge_in")
+        val followUp = androidx.datastore.preferences.core.intPreferencesKey("voice_follow_up")
         val fx = booleanPreferencesKey("voice_fx")
         val wake = booleanPreferencesKey("voice_wake")
         val cVoice = stringPreferencesKey("voice_cortana")
@@ -142,6 +148,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 speakReplies = this[Keys.speak] ?: d.speakReplies,
                 reviewVoice = this[Keys.review] ?: d.reviewVoice,
                 confirmHandsFree = this[Keys.confirmHf] ?: d.confirmHandsFree,
+                bargeIn = this[Keys.bargeIn] ?: d.bargeIn,
+                followUpSeconds = this[Keys.followUp] ?: d.followUpSeconds,
                 effects = this[Keys.fx] ?: d.effects,
                 wakeWord = this[Keys.wake] ?: d.wakeWord,
                 cortanaVoice = this[Keys.cVoice] ?: d.cortanaVoice,
@@ -179,6 +187,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.speak] = v.speakReplies
             it[Keys.review] = v.reviewVoice
             it[Keys.confirmHf] = v.confirmHandsFree
+            it[Keys.bargeIn] = v.bargeIn
+            it[Keys.followUp] = v.followUpSeconds
             it[Keys.fx] = v.effects
             it[Keys.wake] = v.wakeWord
             it[Keys.cVoice] = v.cortanaVoice

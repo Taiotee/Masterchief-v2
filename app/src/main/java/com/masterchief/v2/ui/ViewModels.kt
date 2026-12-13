@@ -58,27 +58,80 @@ class ChatViewModel : ViewModel() {
     fun clear(persona: Persona) = conv.clear(persona)
     fun stopSpeaking() = app.voice.stop()
 
-    /** Mic button: listen once, then send what was heard and speak the reply. */
+    /** The current voice conversation, and whether she is speaking in it right now. */
+    private var session: kotlinx.coroutines.Job? = null
+    @Volatile private var speakingNow = false
+    @Volatile private var tappedToInterrupt = false
+
+    /**
+     * Mic button: a voice conversation. Listens, sends what was heard, speaks the reply (talk over her —
+     * or tap the mic — to interrupt), then keeps listening for a follow-up until you go quiet.
+     */
     fun listen(persona: Persona) {
-        if (_listening.value != null) return
-        viewModelScope.launch {
-            _listening.value = persona
-            conv.setHolo(persona, HoloState.LISTENING)
-            app.sounds.play(Sfx.WAKE)
-            val result = WakeWord.pausedWhile {
-                kotlinx.coroutines.delay(250)
-                VoiceIn.listen(app, onPartial = { _partial.value = it })
-            }
-            _listening.value = null
-            _partial.value = ""
-            conv.setHolo(persona, HoloState.IDLE)
-            when (result) {
-                // the live transcript was shown while speaking; send straight away
-                is VoiceIn.Result.Heard -> conv.ask(persona, result.text, speak = true)
-                VoiceIn.Result.Nothing -> _notice.value = "Didn't catch that"
-                is VoiceIn.Result.Failed -> { _notice.value = result.reason; app.sounds.play(Sfx.ERROR) }
+        if (session?.isActive == true) {
+            // tapping the mic while she talks interrupts her and listens again
+            if (speakingNow) { tappedToInterrupt = true; app.voice.stop() }
+            return
+        }
+        session = viewModelScope.launch {
+            WakeWord.pausedWhile {
+                var turn = 0
+                var followUntil = 0L
+                while (true) {
+                    _listening.value = persona
+                    conv.setHolo(persona, HoloState.LISTENING)
+                    if (turn == 0) app.sounds.play(Sfx.WAKE)
+                    kotlinx.coroutines.delay(250)
+                    val result = VoiceIn.listen(app, onPartial = { _partial.value = it })
+                    _listening.value = null
+                    _partial.value = ""
+                    conv.setHolo(persona, HoloState.IDLE)
+                    when (result) {
+                        is VoiceIn.Result.Heard -> {
+                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text)) { app.sounds.play(Sfx.TICK); break }
+                            // the live transcript was shown while speaking; send straight away
+                            val reply = conv.ask(persona, result.text, speak = false)
+                            if (reply.isBlank()) break
+                            val vs = app.settings.current().voice
+                            conv.setHolo(persona, HoloState.SPEAKING)
+                            tappedToInterrupt = false
+                            speakingNow = true
+                            val out = try {
+                                com.masterchief.v2.voice.BargeIn.speak(app, app.voice, persona, reply, vs)
+                            } finally {
+                                speakingNow = false
+                            }
+                            conv.setHolo(persona, HoloState.IDLE)
+                            turn++
+                            if (out is com.masterchief.v2.voice.BargeIn.Outcome.Interrupted || tappedToInterrupt) {
+                                app.sounds.play(Sfx.TICK)
+                                followUntil = System.currentTimeMillis() + 10_000L
+                                continue
+                            }
+                            if (vs.followUpSeconds <= 0) break
+                            followUntil = System.currentTimeMillis() + vs.followUpSeconds * 1000L
+                        }
+                        VoiceIn.Result.Nothing -> {
+                            if (turn > 0 && System.currentTimeMillis() < followUntil) continue
+                            if (turn == 0) _notice.value = "Didn't catch that"
+                            break
+                        }
+                        is VoiceIn.Result.Failed -> {
+                            if (turn == 0) { _notice.value = result.reason; app.sounds.play(Sfx.ERROR) }
+                            break
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /** Ends a voice conversation (e.g. the user typed instead). */
+    fun endVoice() {
+        session?.cancel()
+        app.voice.stop()
+        _listening.value = null
+        _partial.value = ""
     }
 }
 

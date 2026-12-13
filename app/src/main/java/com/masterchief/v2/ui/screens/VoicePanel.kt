@@ -48,7 +48,22 @@ fun VoicePanel(
 ) {
     HudPanel(title = "Voice", accent = Spartan.Holo) {
         Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
-        Toggle("Confirm hands-free", "Wake word & icons: shows what it heard for 2 seconds — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
+        Toggle("Confirm hands-free", "Wake word: shows what it heard for 2 seconds at the start of a conversation — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
+        Toggle("Talk over to interrupt", "Speak while Cortana or Chief is talking and they stop and listen — for corrections. (Or tap Mic.) Needs the wake word engine.", voice.bargeIn) { onChange(voice.copy(bargeIn = it)) }
+        Spacer(Modifier.height(4.dp))
+        Text("KEEP LISTENING AFTER A REPLY", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+        Text(
+            "One “Cortana” starts a conversation: after each reply she keeps listening for a follow-up without the wake word, " +
+                "until you're quiet this long (or say “that's all” / “thanks”).",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Off", 8 to "8 s", 15 to "15 s", 30 to "30 s").forEach { (sec, label) ->
+                HoloButton(label, Modifier.weight(1f), filled = voice.followUpSeconds == sec) { onChange(voice.copy(followUpSeconds = sec)) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         Toggle("Character effects", "Holographic shimmer (Cortana) · helmet radio (Chief)", voice.effects) { onChange(voice.copy(effects = it)) }
 
         Spacer(Modifier.height(10.dp))
