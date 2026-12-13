@@ -64,8 +64,16 @@ fun SystemsScreen(
     onGeneratePortrait: (PortraitOwner, String, Provider, String) -> Unit = { _, _, _, _ -> },
     onGalleryPortrait: (PortraitOwner, android.net.Uri) -> Unit = { _, _ -> },
     onResetPortrait: (PortraitOwner) -> Unit = {},
+    cropping: Pair<PortraitOwner, android.graphics.Bitmap>? = null,
+    onCropSave: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onCropCancel: () -> Unit = {},
 ) {
     var picking by remember { mutableStateOf<Role?>(null) }
+
+    if (cropping != null) {
+        CropScreen(cropping.first, cropping.second, onCropSave, onCropCancel)
+        return
+    }
 
     val role = picking
     if (role != null) {

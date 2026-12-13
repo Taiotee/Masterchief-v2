@@ -42,6 +42,30 @@ object PortraitStore {
         saveBitmap(context, owner, bmp)
     }
 
+    /** Decodes a gallery image (downscaled to at most 1600 px) for the crop screen. */
+    suspend fun decode(context: Context, uri: Uri): Bitmap = withContext(Dispatchers.IO) {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            val longest = maxOf(info.size.width, info.size.height)
+            if (longest > 1600) {
+                val scale = 1600f / longest
+                decoder.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
+            }
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+
+    /** Saves the square region the user framed on the crop screen. */
+    suspend fun saveCropped(context: Context, owner: PortraitOwner, src: Bitmap, left: Int, top: Int, size: Int) =
+        withContext(Dispatchers.IO) {
+            val side = size.coerceIn(1, minOf(src.width, src.height))
+            val x = left.coerceIn(0, src.width - side)
+            val y = top.coerceIn(0, src.height - side)
+            val region = Bitmap.createBitmap(src, x, y, side, side)
+            val out = if (side == SIZE) region else Bitmap.createScaledBitmap(region, SIZE, SIZE, true)
+            file(context, owner).outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            _version.value++
+        }
+
     suspend fun saveFromUri(context: Context, owner: PortraitOwner, uri: Uri) {
         val bmp = withContext(Dispatchers.IO) {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->

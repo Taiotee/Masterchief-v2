@@ -162,6 +162,37 @@ class SettingsViewModel : ViewModel() {
         }
     }
 
+    /** Gallery image waiting to be framed on the crop screen. */
+    private val _cropping = MutableStateFlow<Pair<PortraitOwner, android.graphics.Bitmap>?>(null)
+    val cropping: StateFlow<Pair<PortraitOwner, android.graphics.Bitmap>?> = _cropping.asStateFlow()
+
+    fun startCrop(owner: PortraitOwner, uri: Uri) {
+        status(owner, "Opening image…")
+        viewModelScope.launch {
+            try {
+                _cropping.value = owner to PortraitStore.decode(app, uri)
+                status(owner, null)
+            } catch (e: Exception) {
+                status(owner, "⚠ ${e.message ?: "Could not open that image"}")
+            }
+        }
+    }
+
+    fun cancelCrop() { _cropping.value = null }
+
+    fun saveCrop(left: Int, top: Int, size: Int) {
+        val (owner, bitmap) = _cropping.value ?: return
+        _cropping.value = null
+        viewModelScope.launch {
+            try {
+                PortraitStore.saveCropped(app, owner, bitmap, left, top, size)
+                app.sounds.play(Sfx.REPLY, 0.5f)
+            } catch (e: Exception) {
+                status(owner, "⚠ ${e.message ?: "Could not save"}")
+            }
+        }
+    }
+
     fun resetPortrait(owner: PortraitOwner) {
         PortraitStore.reset(app, owner)
         status(owner, null)
