@@ -45,11 +45,26 @@ object ScreenTools {
         ),
         ToolSpec(
             "type_text",
-            "Type text into a field (by number, or the focused field). submit=true presses Enter/Search/Send on the keyboard. Returns the new screen.",
+            "Type text into a field (by number, or the focused field). submit=true runs a search, or — in a message box — sends the " +
+                "message exactly like send_in_app (finds and taps Send, then verifies). Returns the new screen.",
             schema(
                 Triple("text", "string", "What to type (replaces the field's content)"),
                 Triple("element", "integer", "Field number from the latest screen (optional)"),
                 Triple("submit", "boolean", "Press Enter after typing"),
+            ), "screen"
+        ),
+        ToolSpec(
+            "send_in_app",
+            "SEND a message in the app on screen (chat, DM, comment box…). Types `text` into the box if it isn't there yet, then " +
+                "finds the Send button itself (accessibility label, its name in the app, or the icon beside the text box — never mic/emoji/attach), " +
+                "taps it, and verifies delivery (box cleared or message now in the conversation). Returns SENT ✓ with the proof, or tells you " +
+                "if it genuinely couldn't find Send. Set sensitive=true for messages the user should check first.",
+            schema(
+                Triple("text", "string", "The message (optional if already typed in the box)"),
+                Triple("element", "integer", "The message box number from read_screen (optional)"),
+                Triple("send_button", "integer", "The Send button number from read_screen, if you already see it (optional)"),
+                Triple("sensitive", "boolean", "true for money, passwords/codes, ID/health/legal details, emotionally charged or important messages (apologies, complaints, resignations, breakups), messages to a boss, a group or someone new"),
+                Triple("sensitive_reason", "string", "Why it's sensitive, in a few words"),
             ), "screen"
         ),
         ToolSpec(
@@ -72,11 +87,8 @@ object ScreenTools {
     private val names = specs.map { it.name }.toSet()
     fun handles(name: String) = name in names
 
-    private const val NO_ACCESS =
-        "NO ACCESS: Screen control is off. Tell the user to switch on Spartan OS in Systems → Phone Access → Screen control " +
-            "(Android Accessibility settings)."
-
-    private const val STOPPED = "MISSION STOPPED BY THE USER. Do not continue; tell the user you stopped and what was done so far."
+    private const val NO_ACCESS = SendFlow.NO_ACCESS
+    private const val STOPPED = SendFlow.STOPPED
 
     /** Words on a button that mean the step acts for the user, so it needs their approval first. */
     private val risky = Regex(
@@ -113,6 +125,10 @@ object ScreenTools {
                 val n = int(args, "element") ?: str(args, "text")?.let { s.findByText(it) }
                     ?: return "No element matches. Call read_screen and use an element number."
                 val label = s.labelOf(n) ?: return "Element $n isn't on the screen any more. Call read_screen."
+                // Send in a chat with a message waiting in the box: tap it and verify, like send_in_app.
+                if (SendFlow.sendWords.containsMatchIn(label) && !s.isSensitivePackage() && !s.messageFieldText().isNullOrBlank()) {
+                    return SendFlow.send(context, null, preferred = n)
+                }
                 val needsOk = risky.containsMatchIn(label) || s.isSensitivePackage()
                 if (needsOk) {
                     val ok = Mission.approve(context, "Tap “${label.take(60)}”", Mission.lastTyped)
@@ -136,14 +152,17 @@ object ScreenTools {
                 val field = s.fieldLabel(n)
                 Mission.lastTyped = text
                 if (submit && !Regex("search|find|url|address|where|to\\b|from\\b", RegexOption.IGNORE_CASE).containsMatchIn(field)) {
-                    // Enter in a chat, comment or post box sends it: ask first.
-                    val ok = Mission.approve(context, "Type and send", text)
-                    if (Mission.stopped) return STOPPED
-                    if (!ok) return "USER DID NOT APPROVE sending this. Don't send it."
+                    // A chat, comment or post box: send it properly (tap Send, verify; sensitive ones ask first).
+                    return SendFlow.send(context, text, n, flagged = bool(args, "sensitive"), why = str(args, "sensitive_reason"))
                 }
                 Mission.step("Typing “${text.take(40)}”")
                 after(s, s.type(n, text, submit))
             }
+
+            "send_in_app" -> SendFlow.send(
+                context, str(args, "text"), int(args, "element"), int(args, "send_button"),
+                bool(args, "sensitive"), str(args, "sensitive_reason"),
+            )
 
             "scroll" -> {
                 val dir = str(args, "direction") ?: "down"

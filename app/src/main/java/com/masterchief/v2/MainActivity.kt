@@ -283,9 +283,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 com.masterchief.v2.auto.Proactive.feedback(this, key, "asked")
                 getSystemService(android.app.NotificationManager::class.java).cancel(40000 + (key.hashCode() and 0xFFFF))
             }
-            intent.removeExtra(EXTRA_ASK); intent.removeExtra(EXTRA_NUDGE)
-            tab.value = Tab.CORTANA; booted.value = true
-            chat.send(Persona.CORTANA, ask)
+            val chief = intent.getStringExtra(EXTRA_PERSONA) == OPEN_CHIEF
+            intent.removeExtra(EXTRA_ASK); intent.removeExtra(EXTRA_NUDGE); intent.removeExtra(EXTRA_PERSONA)
+            tab.value = if (chief) Tab.CHIEF else Tab.CORTANA; booted.value = true
+            chat.send(if (chief) Persona.CHIEF else Persona.CORTANA, ask)
         }
     }
 
@@ -360,6 +361,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         const val OPEN_CHIEF = "chief"
         const val EXTRA_ASK = "spartan_ask"
         const val EXTRA_NUDGE = "spartan_nudge"
+        const val EXTRA_PERSONA = "spartan_persona"
     }
 }
 

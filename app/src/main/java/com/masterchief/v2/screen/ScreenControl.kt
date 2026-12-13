@@ -218,6 +218,7 @@ class ScreenControl : AccessibilityService() {
             ?: elements.firstOrNull { it.node.isEditable }?.node
             ?: return "No text field found. Tap the field first (or give its number)."
         if (node.isPassword) return "REFUSED: that's a password field — the user must type passwords themselves."
+        rememberField(node)
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS); node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
@@ -280,6 +281,144 @@ class ScreenControl : AccessibilityService() {
         } finally {
             overlay?.passThrough(false)
         }
+    }
+
+    // ---------------- sending a message ----------------
+
+    @Volatile private var fieldId: String? = null
+    private val fieldBounds = Rect()
+
+    /** Remembers the box a message was typed into, so Send can be found beside it and checked afterwards. */
+    private fun rememberField(node: AccessibilityNodeInfo) {
+        fieldId = node.viewIdResourceName
+        node.getBoundsInScreen(fieldBounds)
+    }
+
+    fun currentAppLabel(): String = appLabel(currentPackage())
+
+    private fun allNodes(root: AccessibilityNodeInfo, limit: Int = 800): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        stack.add(root to 0)
+        while (stack.isNotEmpty() && out.size < limit) {
+            val (n, d) = stack.removeLast()
+            if (!n.isVisibleToUser) continue
+            out += n
+            if (d < 50) for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.add(it to d + 1) }
+        }
+        return out
+    }
+
+    private fun boundsOf(n: AccessibilityNodeInfo) = Rect().also { n.getBoundsInScreen(it) }
+
+    /** The message box: the one typed into (by id or place), else the focused field, else the lowest text field. */
+    fun messageField(): AccessibilityNodeInfo? {
+        val root = activeRoot() ?: return null
+        fieldId?.let { id ->
+            runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()
+                ?.firstOrNull { it.isEditable && it.isVisibleToUser }?.let { return it }
+        }
+        val editables = allNodes(root).filter { it.isEditable && !it.isPassword }
+        if (!fieldBounds.isEmpty) editables.firstOrNull { Rect.intersects(boundsOf(it), fieldBounds) }?.let { return it }
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }?.let { return it }
+        return editables.maxByOrNull { boundsOf(it).bottom }
+    }
+
+    /** What's in the message box now: "" when empty or only showing its hint, null when there's no box. */
+    fun messageFieldText(): String? {
+        val f = messageField() ?: return null
+        runCatching { f.refresh() }
+        if (f.isShowingHintText) return ""
+        val t = clean(f.text)
+        return if (t.isNotEmpty() && t == clean(f.hintText)) "" else t
+    }
+
+    /** How many non-editable things on screen show [snippet] (to see a sent message appear in the conversation). */
+    fun countOnScreen(snippet: String): Int {
+        val q = SendFlow.norm(snippet)
+        if (q.isEmpty()) return 0
+        val root = activeRoot() ?: return 0
+        return allNodes(root, 2000).count {
+            !it.isEditable && (SendFlow.norm(clean(it.text)).contains(q) || SendFlow.norm(clean(it.contentDescription)).contains(q))
+        }
+    }
+
+    private fun idWords(n: AccessibilityNodeInfo, depth: Int = 0): String {
+        val own = n.viewIdResourceName?.substringAfterLast('/')
+            ?.replace(Regex("([a-z])([A-Z])"), "$1 $2")?.replace('_', ' ')?.lowercase().orEmpty()
+        if (depth >= 2) return own
+        val kids = (0 until minOf(n.childCount, 4)).mapNotNull { n.getChild(it) }.joinToString(" ") { idWords(it, depth + 1) }
+        return "$own $kids".trim()
+    }
+
+    /** A button that might send: where it is, what it's called, why it was picked and how sure we are. */
+    class SendTarget(val node: AccessibilityNodeInfo, val bounds: Rect, val label: String, val why: String, val score: Int)
+
+    /**
+     * Finds the Send button the way a person would: by its accessibility label ("Send", a paper-plane
+     * described as send), by its name in the app, or by being the icon button right beside the text box.
+     * Best first; microphone, emoji, attach, camera and similar buttons are never picked.
+     */
+    fun sendCandidates(): List<SendTarget> {
+        val root = activeRoot() ?: return emptyList()
+        val field = messageField()
+        val fb = field?.let { boundsOf(it) } ?: Rect()
+        val hasField = !fb.isEmpty
+        val out = mutableListOf<SendTarget>()
+        for (n in allNodes(root)) {
+            if (!n.isClickable || n.isEditable || !n.isEnabled) continue
+            val b = boundsOf(n)
+            if (b.width() < 8 || b.height() < 8) continue
+            if (hasField && b.contains(fb)) continue // the whole composer bar, not a button
+            val words = listOf(ownText(n), childText(n)).filter { it.isNotEmpty() }.joinToString(" ").take(80)
+            val ids = idWords(n)
+            if (SendFlow.notSend.containsMatchIn("$words $ids")) continue
+            val byLabel = SendFlow.sendWords.containsMatchIn(words)
+            val byId = !byLabel && SendFlow.sendIds.containsMatchIn(ids)
+            val beside = hasField && b.centerX() > fb.centerX() &&
+                b.centerY() in (fb.top - fb.height() / 2)..(fb.bottom + fb.height() / 2)
+            val icon = words.isEmpty() && b.width() < screenW / 4 && b.height() < screenH / 8
+            var score = 0
+            val why = mutableListOf<String>()
+            if (byLabel) { score += 100; why += "its label “${words.take(30)}”" }
+            if (byId) { score += 80; why += "its name in the app (${ids.take(30)})" }
+            if (beside) { score += 40; why += "its place beside the text box" }
+            else if (hasField && kotlin.math.abs(b.centerY() - fb.centerY()) > screenH / 4) score -= 40
+            if (icon) { score += 10; if (!byLabel && !byId) why += "its icon" }
+            if (score >= 50) out += SendTarget(n, b, words.ifEmpty { ids.ifEmpty { "icon" } }, why.joinToString(" and "), score)
+        }
+        return out.sortedWith(compareByDescending<SendTarget> { it.score }.thenByDescending { it.bounds.right })
+    }
+
+    /** An element from the latest read_screen as a send target (when the AI pointed at it). */
+    fun target(n: Int): SendTarget? = element(n)?.let { e ->
+        SendTarget(clickableAncestor(e.node) ?: e.node, e.bounds, e.label.ifEmpty { "element $n" }, "the button you picked", 1000)
+    }
+
+    suspend fun tapTarget(t: SendTarget): Boolean {
+        val ok = runCatching { t.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+        return ok || gesture(t.bounds.exactCenterX(), t.bounds.exactCenterY(), 60)
+    }
+
+    /** Full display size (screenshots are the whole display). */
+    private fun displaySize(): android.graphics.Point = android.graphics.Point().also {
+        @Suppress("DEPRECATION")
+        getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(it)
+    }
+
+    /** Taps a point given as fractions of a screenshot (from the vision model). */
+    suspend fun tapDisplayFraction(x: Float, y: Float): Boolean {
+        val p = displaySize()
+        return gesture(x * p.x, y * p.y, 60)
+    }
+
+    fun displayPoint(x: Float, y: Float): Pair<Int, Int> = displaySize().let { (x * it.x).toInt() to (y * it.y).toInt() }
+
+    /** The keyboard's Send/Enter key — only for single-line boxes, where Enter can't just add a new line. */
+    fun pressEnterIfSingleLine(): Boolean {
+        val f = messageField() ?: return false
+        if (f.isMultiLine) return false
+        return runCatching { f.performAction(AccessibilityAction.ACTION_IME_ENTER.id) }.getOrDefault(false)
     }
 
     // ---------------- screenshot ----------------
