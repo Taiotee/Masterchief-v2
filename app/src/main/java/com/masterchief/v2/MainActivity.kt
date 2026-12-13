@@ -278,6 +278,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
         }
         if (intent?.action == Intent.ACTION_SEND) handleShare(intent)
+        intent?.getStringExtra(EXTRA_ASK)?.takeIf { it.isNotBlank() }?.let { ask ->
+            intent.getStringExtra(EXTRA_NUDGE)?.let { key ->
+                com.masterchief.v2.auto.Proactive.feedback(this, key, "asked")
+                getSystemService(android.app.NotificationManager::class.java).cancel(40000 + (key.hashCode() and 0xFFFF))
+            }
+            intent.removeExtra(EXTRA_ASK); intent.removeExtra(EXTRA_NUDGE)
+            tab.value = Tab.CORTANA; booted.value = true
+            chat.send(Persona.CORTANA, ask)
+        }
     }
 
     /** A file or text shared from another app: hand it to Cortana. */
@@ -349,6 +358,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         const val EXTRA_OPEN = "spartan_open"
         const val OPEN_CORTANA = "cortana"
         const val OPEN_CHIEF = "chief"
+        const val EXTRA_ASK = "spartan_ask"
+        const val EXTRA_NUDGE = "spartan_nudge"
     }
 }
 

@@ -67,6 +67,10 @@ object NotificationTidy {
             scope.launch { Routines.say("Message from ${item.title} on ${item.app}. ${item.text.take(220)}") }
         }
         if (AutoPrefs.smartReminders(ctx)) spot(ctx, item)
+        val blob = (item.title + " " + item.text).lowercase()
+        if (item.canReply || item.pkg.contains("mms") || item.pkg.contains("messag") || item.pkg.contains("dialer") || item.pkg.contains("telecom") ||
+            Regex("missed call|debit|credit|overdue|due |payment|declined|urgent|asap|emergency|call me").containsMatchIn(blob)
+        ) Proactive.poke(ctx, "${item.app}: ${item.title}")
     }
 
     // ---------------------------------------------------------------- tools

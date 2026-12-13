@@ -48,6 +48,10 @@ class AutoReceiver : BroadcastReceiver() {
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
                 runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "✓ $msg") }
             }
+            ACTION_NUDGE -> {
+                Proactive.feedback(ctx, intent.getStringExtra("key").orEmpty(), intent.getStringExtra("value").orEmpty())
+                ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
+            }
             ACTION_NIGHT -> {
                 val r = Routines.run(ctx, "night")
                 show(ctx, 7960, "🌙 Night mode", r, "spartan_routines", "Routines", NotificationManager.IMPORTANCE_LOW)
@@ -89,6 +93,7 @@ class AutoReceiver : BroadcastReceiver() {
         const val ACTION_REMINDER = "com.masterchief.v2.REMINDER"
         const val ACTION_ADD_SUGGESTED = "com.masterchief.v2.ADD_REMINDER"
         const val ACTION_NIGHT = "com.masterchief.v2.NIGHT"
+        const val ACTION_NUDGE = "com.masterchief.v2.NUDGE"
         const val ACTION_WAKE = "com.masterchief.v2.WAKE"
         const val ACTION_RESCHEDULE = "com.masterchief.v2.RESCHEDULE"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -102,5 +107,6 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { Reminders.rescheduleAll(context.applicationContext) }
         runCatching { Routines.schedule(context.applicationContext) }
         runCatching { CleanupWorker.schedule(context.applicationContext) }
+        runCatching { Proactive.schedule(context.applicationContext) }
     }
 }

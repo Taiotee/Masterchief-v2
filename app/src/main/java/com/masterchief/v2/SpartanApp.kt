@@ -33,6 +33,7 @@ class SpartanApp : Application() {
         runCatching { com.masterchief.v2.auto.CleanupWorker.schedule(this) }
         runCatching { com.masterchief.v2.auto.Reminders.rescheduleAll(this) }
         runCatching { com.masterchief.v2.auto.Routines.schedule(this) }
+        runCatching { com.masterchief.v2.auto.Proactive.schedule(this) }
         settings = SettingsRepository(this, SecureStore())
         router = AiRouter(settings)
         sounds = SoundFx(this, settings)

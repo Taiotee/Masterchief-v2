@@ -57,6 +57,45 @@ fun AutomationsPanel() {
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
         )
 
+        // ---------------- proactive
+        Spacer(Modifier.height(12.dp))
+        Text("CORTANA SPEAKS UP", style = MaterialTheme.typography.titleSmall, color = accent)
+        Text(
+            "She looks over your phone every hour — and soon after a person, a bank or a missed call — and tells you when something " +
+                "needs you: someone waiting on a reply, a call you haven't returned, something coming up, a bill, a birthday. " +
+                "She stays quiet at night and in Do Not Disturb, never repeats herself, and learns from “Not useful”.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        key(change) {
+            AutoToggle("Proactive nudges", "💡 notifications and notes in Cortana's chat.", com.masterchief.v2.auto.Proactive.enabled(context)) {
+                com.masterchief.v2.auto.Proactive.setEnabled(context, it); changed()
+            }
+            AutoToggle("Speak urgent ones", "Say urgent nudges out loud (never in quiet hours).", com.masterchief.v2.auto.Proactive.speakUrgent(context)) {
+                com.masterchief.v2.auto.Proactive.setSpeakUrgent(context, it); changed()
+            }
+        }
+        val level = remember(change) { com.masterchief.v2.auto.Proactive.level(context) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("urgent" to "Urgent only", "balanced" to "Balanced", "chatty" to "More").forEach { (k, label) ->
+                HoloButton(label, Modifier.weight(1f), accent = accent, filled = level == k) { com.masterchief.v2.auto.Proactive.setLevel(context, k); changed() }
+            }
+        }
+        val (lastAt, lastNote) = remember(tick, change) { com.masterchief.v2.auto.Proactive.lastCheck(context) }
+        Readout("Last look", if (lastAt == 0L) "NOT YET" else java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(lastAt)) + " · " + lastNote)
+        val recentNudges = remember(tick, change) { com.masterchief.v2.auto.Proactive.history(context).takeLast(4).reversed() }
+        recentNudges.forEach { n ->
+            Text(
+                "💡 " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(n.time)) + " · " + n.title +
+                    (if (n.feedback.isNotBlank()) " (${n.feedback})" else ""),
+                style = MaterialTheme.typography.bodySmall, color = Spartan.Text
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        HoloButton("Check now", Modifier.fillMaxWidth(), accent = accent) {
+            com.masterchief.v2.auto.Proactive.checkNow(context.applicationContext)
+            android.widget.Toast.makeText(context, "Cortana is looking over your phone…", android.widget.Toast.LENGTH_SHORT).show()
+        }
+
         // ---------------- briefing
         Spacer(Modifier.height(12.dp))
         Text("MORNING BRIEFING", style = MaterialTheme.typography.titleSmall, color = accent)

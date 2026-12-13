@@ -354,6 +354,12 @@ object PhoneTools {
             ), "notifications"
         ),
         ToolSpec("notification_digest", "The quieted (muted) notifications from the last hours.", schema(Triple("hours", "integer", "How far back (default 24)")), "notifications"),
+        ToolSpec(
+            "needs_attention",
+            "Look over everything that might need the user's attention right now: people waiting for replies, unread texts, missed calls " +
+                "not returned, what's coming up, birthdays, money alerts, battery, weather, what you remember. Use for 'anything I should know?', 'what did I miss?'.",
+            schema(), "attention"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -500,6 +506,8 @@ object PhoneTools {
                 "clear_notifications" -> com.masterchief.v2.auto.NotificationTidy.clear(context, str("app"))
                 "mute_notifications" -> com.masterchief.v2.auto.NotificationTidy.mute(context, str("app") ?: "", bool("mute"))
                 "notification_digest" -> com.masterchief.v2.auto.NotificationTidy.digest(context, int("hours", 24)).ifBlank { "No quieted notifications in that time." }
+                "needs_attention" -> com.masterchief.v2.auto.Proactive.signals(context) +
+                    "\n(Pick out only what genuinely matters, most important first, and offer to handle it.)"
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }
