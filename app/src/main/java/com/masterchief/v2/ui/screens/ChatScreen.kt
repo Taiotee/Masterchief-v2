@@ -1,0 +1,182 @@
+package com.masterchief.v2.ui.screens
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.masterchief.v2.ai.ChatMessage
+import com.masterchief.v2.ui.ChatUi
+import com.masterchief.v2.ui.ChatViewModel
+import com.masterchief.v2.ui.Persona
+import com.masterchief.v2.ui.components.CortanaHologram
+import com.masterchief.v2.ui.components.HoloButton
+import com.masterchief.v2.ui.components.HoloState
+import com.masterchief.v2.ui.components.HudPanel
+import com.masterchief.v2.ui.components.MotionTracker
+import com.masterchief.v2.ui.theme.Spartan
+
+@Composable
+fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: () -> Unit) {
+    val isCortana = persona == Persona.CORTANA
+    val accent = if (isCortana) Spartan.Holo else Spartan.Armor
+    val name = if (isCortana) "CORTANA" else "MASTER CHIEF"
+    var input by rememberSaveable(persona) { mutableStateOf("") }
+    val list = rememberLazyListState()
+    LaunchedEffect(ui.messages.size, ui.busy) {
+        val count = ui.messages.size + (if (ui.busy) 1 else 0) + 1
+        list.animateScrollToItem(count - 1)
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        // Header
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(64.dp)) {
+                if (isCortana) CortanaHologram(ui.holo, Modifier.fillMaxSize())
+                else MotionTracker(if (ui.busy) 3 else 0, Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleLarge, color = accent)
+                Text(
+                    when {
+                        ui.busy -> if (isCortana) "PROCESSING…" else "PLANNING…"
+                        isCortana -> "AI MIND // ONLINE"
+                        else -> "OPERATOR // STANDING BY"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim
+                )
+            }
+            if (ui.messages.isNotEmpty()) HoloButton("Clear", accent = Spartan.TextDim, onClick = onClear)
+        }
+
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = list,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Intro(isCortana, accent)
+            }
+            items(ui.messages) { m -> Bubble(m, accent, name) }
+            if (ui.busy) item { Thinking(accent) }
+        }
+
+        // Input
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            HudPanel(Modifier.weight(1f), accent = accent, contentPadding = 12.dp, cut = 10.dp) {
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Spartan.Text),
+                    cursorBrush = SolidColor(accent),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 140.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend(input); input = "" }),
+                    decorationBox = { inner ->
+                        if (input.isEmpty()) {
+                            Text(
+                                if (isCortana) "Speak your mind, Spartan…" else "Give Master Chief an objective…",
+                                style = MaterialTheme.typography.bodyLarge, color = Spartan.TextDim
+                            )
+                        }
+                        inner()
+                    }
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            HoloButton("Send", accent = accent, filled = true, enabled = !ui.busy && input.isNotBlank()) {
+                onSend(input); input = ""
+            }
+        }
+    }
+}
+
+@Composable
+private fun Intro(isCortana: Boolean, accent: Color) {
+    Text(
+        if (isCortana)
+            "// CHANNEL OPEN — Cortana runs on the model you assign in Systems. In this build she can think, plan and advise; phone actions arrive in upcoming updates."
+        else
+            "// OPERATOR CHANNEL — Brief Master Chief with an objective and he'll break it into a mission plan. Hands-on phone actions arrive in upcoming updates.",
+        style = MaterialTheme.typography.labelMedium, color = accent.copy(alpha = 0.7f),
+        modifier = Modifier.padding(vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun Bubble(m: ChatMessage, accent: Color, name: String) {
+    val isError = m.meta == ChatViewModel.ERROR
+    val color = when {
+        isError -> Spartan.Danger
+        m.fromUser -> Spartan.Visorgold
+        else -> accent
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start) {
+        HudPanel(
+            Modifier.widthIn(max = 320.dp),
+            accent = color,
+            title = when {
+                isError -> "System alert"
+                m.fromUser -> "You"
+                else -> name
+            },
+            trailing = if (!m.fromUser && !isError) m.meta else null,
+            contentPadding = 12.dp,
+            cut = 10.dp,
+        ) {
+            SelectionContainer {
+                Text(m.text, style = MaterialTheme.typography.bodyLarge, color = Spartan.Text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Thinking(accent: Color) {
+    val t = rememberInfiniteTransition(label = "think")
+    Row(Modifier.padding(start = 6.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { i ->
+            val a by t.animateFloat(0.2f, 1f, infiniteRepeatable(tween(500, delayMillis = i * 160), RepeatMode.Reverse), label = "d$i")
+            Box(Modifier.size(10.dp).alpha(a)) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawRect(accent) }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}

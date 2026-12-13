@@ -1,0 +1,68 @@
+package com.masterchief.v2.ai
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+internal object Http {
+    val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
+
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): JsonElement =
+        execute(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.get().build())
+
+    suspend fun post(url: String, body: JsonElement, headers: Map<String, String> = emptyMap()): JsonElement =
+        execute(
+            Request.Builder().url(url)
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .post(json.encodeToString(JsonElement.serializer(), body).toRequestBody(JSON_TYPE))
+                .build()
+        )
+
+    private suspend fun execute(request: Request): JsonElement = withContext(Dispatchers.IO) {
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: IOException) {
+            throw AiException("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
+        }
+        response.use {
+            val text = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw AiException("${request.url.host} returned ${it.code}: ${errorMessage(text)}")
+            try {
+                json.parseToJsonElement(text)
+            } catch (e: Exception) {
+                throw AiException("${request.url.host} sent an unreadable reply")
+            }
+        }
+    }
+
+    private fun errorMessage(body: String): String = try {
+        val obj = json.parseToJsonElement(body).jsonObject
+        val err = obj["error"]
+        when (err) {
+            is JsonObject -> err["message"]?.jsonPrimitive?.contentOrNull ?: body.take(200)
+            null -> body.take(200)
+            else -> err.jsonPrimitive.contentOrNull ?: body.take(200)
+        }
+    } catch (e: Exception) {
+        body.take(200).ifBlank { "no details" }
+    }
+}

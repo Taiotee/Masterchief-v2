@@ -1,0 +1,252 @@
+package com.masterchief.v2
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.masterchief.v2.overlay.FloatingBubbleService
+import com.masterchief.v2.sound.Sfx
+import com.masterchief.v2.ui.ChatViewModel
+import com.masterchief.v2.ui.Persona
+import com.masterchief.v2.ui.SettingsViewModel
+import com.masterchief.v2.ui.components.HudBackground
+import com.masterchief.v2.ui.screens.BootScreen
+import com.masterchief.v2.ui.screens.ChatScreen
+import com.masterchief.v2.ui.screens.CommandScreen
+import com.masterchief.v2.ui.screens.SystemsScreen
+import com.masterchief.v2.ui.theme.Spartan
+import com.masterchief.v2.ui.theme.SpartanTheme
+
+enum class Tab(val label: String) { COMMAND("Command"), CORTANA("Cortana"), CHIEF("Chief"), SYSTEMS("Systems") }
+
+class MainActivity : ComponentActivity() {
+
+    private val chat: ChatViewModel by viewModels()
+    private val systems: SettingsViewModel by viewModels()
+
+    private val tab = mutableStateOf(Tab.COMMAND)
+    private var booted = mutableStateOf(false)
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState != null) booted.value = true
+        handleOpen(intent)
+
+        setContent {
+            SpartanTheme {
+                val settings by systems.settings.collectAsState()
+                val models by systems.models.collectAsState()
+                val toast by systems.toast.collectAsState()
+                val cortanaUi by chat.cortana.collectAsState()
+                val chiefUi by chat.chief.collectAsState()
+
+                // Re-check permissions every time we come back to the app.
+                var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
+                var batteryExempt by remember { mutableStateOf(isBatteryExempt()) }
+                val owner = LocalLifecycleOwner.current
+                DisposableEffect(owner) {
+                    val observer = LifecycleEventObserver { _, e ->
+                        if (e == Lifecycle.Event.ON_RESUME) {
+                            overlayGranted = Settings.canDrawOverlays(this@MainActivity)
+                            batteryExempt = isBatteryExempt()
+                        }
+                    }
+                    owner.lifecycle.addObserver(observer)
+                    onDispose { owner.lifecycle.removeObserver(observer) }
+                }
+                LaunchedEffect(settings.overlayOn, overlayGranted) {
+                    if (settings.overlayOn && overlayGranted) FloatingBubbleService.start(this@MainActivity)
+                    else FloatingBubbleService.stop(this@MainActivity)
+                }
+                LaunchedEffect(toast) {
+                    toast?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show(); systems.toastShown() }
+                }
+
+                val showBoot = !booted.value && settings.bootAnimationOn
+                if (showBoot) {
+                    BootScreen { booted.value = true }
+                } else {
+                    HudBackground {
+                        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                            Box(Modifier.weight(1f)) {
+                                AnimatedContent(
+                                    targetState = tab.value,
+                                    transitionSpec = {
+                                        (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 24 }) togetherWith fadeOut(tween(160))
+                                    },
+                                    label = "tabs"
+                                ) { t ->
+                                    when (t) {
+                                        Tab.COMMAND -> CommandScreen(
+                                            settings = settings,
+                                            holo = cortanaUi.holo,
+                                            overlayGranted = overlayGranted,
+                                            onTalk = { go(Tab.CORTANA) },
+                                            onChief = { go(Tab.CHIEF) },
+                                            onSystems = { go(Tab.SYSTEMS) },
+                                        )
+                                        Tab.CORTANA -> ChatScreen(Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it) }, { chat.clear(Persona.CORTANA) })
+                                        Tab.CHIEF -> ChatScreen(Persona.CHIEF, chiefUi, { chat.send(Persona.CHIEF, it) }, { chat.clear(Persona.CHIEF) })
+                                        Tab.SYSTEMS -> SystemsScreen(
+                                            settings = settings,
+                                            models = models,
+                                            overlayGranted = overlayGranted,
+                                            batteryExempt = batteryExempt,
+                                            onSaveKey = systems::saveKey,
+                                            onFetch = systems::fetchModels,
+                                            onChoose = { r, c -> systems.choose(r, c) },
+                                            onSounds = { systems.setSounds(it) },
+                                            onBoot = { systems.setBoot(it) },
+                                            onOverlay = { on -> toggleOverlay(on, overlayGranted) },
+                                            onBatteryExempt = ::requestBatteryExemption,
+                                        )
+                                    }
+                                }
+                            }
+                            TabBar(tab.value) { go(it) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleOpen(intent)
+    }
+
+    private fun handleOpen(intent: Intent?) {
+        when (intent?.getStringExtra(EXTRA_OPEN)) {
+            OPEN_CORTANA -> { tab.value = Tab.CORTANA; booted.value = true }
+            OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
+        }
+    }
+
+    private fun go(t: Tab) {
+        if (t != tab.value) SpartanApp.instance.sounds.play(Sfx.TICK, 0.5f)
+        tab.value = t
+    }
+
+    private fun toggleOverlay(on: Boolean, granted: Boolean) {
+        if (on) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (!granted) {
+                Toast.makeText(this, "Allow Spartan OS to display over other apps", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        }
+        systems.setOverlay(on)
+    }
+
+    private fun isBatteryExempt(): Boolean =
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryExemption() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }.onFailure {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN = "spartan_open"
+        const val OPEN_CORTANA = "cortana"
+        const val OPEN_CHIEF = "chief"
+    }
+}
+
+@Composable
+private fun TabBar(current: Tab, onSelect: (Tab) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawRect(Spartan.Void.copy(alpha = 0.85f))
+                drawLine(Spartan.Holo.copy(alpha = 0.5f), Offset(0f, 0f), Offset(size.width, 0f), 2f)
+            }
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        Tab.entries.forEach { t ->
+            val selected = t == current
+            val color = when {
+                !selected -> Spartan.TextDim
+                t == Tab.CHIEF -> Spartan.Armor
+                t == Tab.SYSTEMS -> Spartan.Visorgold
+                else -> Spartan.Holo
+            }
+            Column(
+                Modifier
+                    .clickable(remember { MutableInteractionSource() }, null) { onSelect(t) }
+                    .padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier.width(if (selected) 28.dp else 10.dp).height(3.dp)
+                        .drawBehind { drawRect(color) }
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(t.label.uppercase(), style = MaterialTheme.typography.labelLarge, color = color)
+            }
+        }
+    }
+}
