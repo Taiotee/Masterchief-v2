@@ -30,9 +30,9 @@ object VoiceIn {
         context: Context,
         onPartial: (String) -> Unit = {},
         onLevel: (Float) -> Unit = {},
-    ): Result = withContext(Dispatchers.Main) {
+    ): Result = withContext<Result>(Dispatchers.Main) {
         if (!available(context)) return@withContext Result.Failed("Speech recognition isn't available. Install or update the Google app.")
-        suspendCancellableCoroutine { cont ->
+        suspendCancellableCoroutine<Result> { cont ->
             val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
             fun finish(r: Result) {
                 if (cont.isActive) cont.resume(r)
