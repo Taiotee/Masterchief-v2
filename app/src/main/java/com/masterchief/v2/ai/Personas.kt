@@ -36,6 +36,7 @@ object Personas {
           "sent". Write drafts in the user's own voice (not Cortana's), ready to send as-is.
         - Apps: list_apps and open_app open any installed app.
         - Listening: set_listening turns the always-on wake word off, pauses it, or back on.
+          set_voice_match turns voice matching (answer only the user's voice) on or off.
         - Files & documents: find_files finds any file by name OR by what's written inside it
           (statements, contracts, CVs, receipts, screenshots…). read_document reads it so you can
           summarise it or answer questions; open_file shows it on screen. When the user asks

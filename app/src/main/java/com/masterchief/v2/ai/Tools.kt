@@ -360,6 +360,11 @@ object PhoneTools {
                 "not returned, what's coming up, birthdays, money alerts, battery, weather, what you remember. Use for 'anything I should know?', 'what did I miss?'.",
             schema(), "attention"
         ),
+        ToolSpec(
+            "set_voice_match",
+            "Turn voice matching (wake word answers only the user's enrolled voice) on or off.",
+            schema(Triple("on", "boolean", "true = only the user's voice, false = anyone"), required = listOf("on")), "listening"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -579,6 +584,7 @@ object PhoneTools {
                     "pause" -> com.masterchief.v2.voice.Listening.stop(context, int("minutes", 60))
                     else -> com.masterchief.v2.voice.Listening.stop(context, null)
                 }
+                "set_voice_match" -> com.masterchief.v2.voice.Listening.setVoiceMatch(context, bool("on"))
                 "list_apps" -> Apps.list(context, str("query"))
                 "open_app" -> withContext(Dispatchers.Main) {
                     com.masterchief.v2.screen.Mission.step("Opening ${str("name") ?: "app"}")

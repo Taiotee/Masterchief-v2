@@ -202,6 +202,7 @@ class FloatingBubbleService : Service() {
                         val say = when (cmd) {
                             is com.masterchief.v2.voice.Listening.Command.Stop -> com.masterchief.v2.voice.Listening.stop(this, cmd.minutes)
                             com.masterchief.v2.voice.Listening.Command.Start -> com.masterchief.v2.voice.Listening.start(this)
+                            is com.masterchief.v2.voice.Listening.Command.VoiceMatch -> com.masterchief.v2.voice.Listening.setVoiceMatch(this, cmd.on)
                         }
                         app.conversation.note(p, say)
                         showCaption(p, "STANDING BY", say)

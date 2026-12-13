@@ -57,6 +57,29 @@ object Listening {
     sealed interface Command {
         data class Stop(val minutes: Int?) : Command
         data object Start : Command
+        data class VoiceMatch(val on: Boolean) : Command
+    }
+
+    private val matchOffRx = Regex(
+        "\\b((turn|switch) off (the )?voice ?(match(ing)?|lock|recognition|id|check)|voice ?(match(ing)?|lock|recognition) off|" +
+            "disable (the )?voice ?(match(ing)?|lock)|answer (anyone|any voice|everyone|everybody)|listen to (anyone|everyone|any voice))\\b"
+    )
+    private val matchOnRx = Regex(
+        "\\b((turn|switch) on (the )?voice ?(match(ing)?|lock|recognition|id|check)|voice ?(match(ing)?|lock|recognition) on|" +
+            "enable (the )?voice ?(match(ing)?|lock)|(only )?(answer|listen to|respond to) only my voice|only (answer|listen to|respond to) me|only my voice)\\b"
+    )
+
+    /** Turns "answer only my voice" on or off. */
+    suspend fun setVoiceMatch(context: Context, on: Boolean): String {
+        val repo = SpartanApp.instance.settings
+        val sec = repo.current().security
+        if (on) {
+            VoicePrint.refresh(context)
+            if (VoicePrint.print.value == null)
+                return "I don't have your voiceprint yet — record it in Systems → Identity & Security (Record my voice), then I can match it."
+        }
+        repo.setSecurity(sec.copy(voiceLock = on))
+        return if (on) "Voice matching on — I'll only answer your voice." else "Voice matching off — I'll answer anyone who says my name."
     }
 
     private val stopRx = Regex(
@@ -77,6 +100,8 @@ object Listening {
     /** Recognises a listening command in what the user said (handled instantly, no AI needed). */
     fun parse(text: String): Command? {
         val t = text.lowercase()
+        if (matchOffRx.containsMatchIn(t)) return Command.VoiceMatch(false)
+        if (matchOnRx.containsMatchIn(t)) return Command.VoiceMatch(true)
         if (startRx.containsMatchIn(t)) return Command.Start
         if (!stopRx.containsMatchIn(t)) return null
         val m = forRx.find(t) ?: return Command.Stop(null)

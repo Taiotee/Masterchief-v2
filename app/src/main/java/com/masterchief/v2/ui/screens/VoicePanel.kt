@@ -68,6 +68,22 @@ fun VoicePanel(
                     val paused by com.masterchief.v2.voice.Listening.pausedUntil.collectAsState()
                     val isPaused = paused > System.currentTimeMillis()
                     Readout("Status", if (isPaused) "PAUSED UNTIL " + com.masterchief.v2.voice.Listening.untilText() else st.uppercase())
+                    val all by com.masterchief.v2.SpartanApp.instance.settings.settings.collectAsState(initial = com.masterchief.v2.data.SpartanSettings())
+                    val vp by com.masterchief.v2.voice.VoicePrint.print.collectAsState()
+                    val vctx = androidx.compose.ui.platform.LocalContext.current
+                    val vscope = androidx.compose.runtime.rememberCoroutineScope()
+                    androidx.compose.runtime.LaunchedEffect(Unit) { com.masterchief.v2.voice.VoicePrint.refresh(vctx) }
+                    Toggle(
+                        "Answer only my voice",
+                        if (vp == null) "Record your voice first: Systems → Identity & Security → Record my voice"
+                        else "Voice matching — or say “Cortana, turn off voice matching” / “turn on voice matching”",
+                        all.security.voiceLock && vp != null,
+                    ) { on ->
+                        vscope.launch {
+                            val msg = com.masterchief.v2.voice.Listening.setVoiceMatch(vctx.applicationContext, on)
+                            android.widget.Toast.makeText(vctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                     if (heard.isNotBlank()) Text(heard, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
                     if (isPaused) {
                         val ctx = androidx.compose.ui.platform.LocalContext.current
