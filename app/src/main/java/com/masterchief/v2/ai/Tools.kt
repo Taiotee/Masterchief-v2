@@ -7,6 +7,8 @@ import com.masterchief.v2.docs.Docs
 import com.masterchief.v2.docs.PhotoIndex
 import com.masterchief.v2.docs.ShownPhotos
 import com.masterchief.v2.email.Mail
+import com.masterchief.v2.memory.Habits
+import com.masterchief.v2.memory.MemoryStore
 import com.masterchief.v2.email.MailConfig
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -197,6 +199,38 @@ object PhoneTools {
             "Open an installed app on the phone by name, e.g. WhatsApp, Spotify, Camera.",
             schema(Triple("name", "string", "The app's name"), required = listOf("name")), "apps"
         ),
+        // ---- memory ----
+        ToolSpec(
+            "remember",
+            "Save a lasting fact about the user to long-term memory (a person, preference, routine, date, goal…). " +
+                "Write it as a standalone sentence about the user.",
+            schema(
+                Triple("fact", "string", "e.g. 'The user's sister is Ada; her birthday is 12 May.'"),
+                Triple("category", "string", "PROFILE, PERSON, PREFERENCE, ROUTINE, DATE, WORK, MONEY, HEALTH or OTHER"),
+                required = listOf("fact"),
+            ), "memory"
+        ),
+        ToolSpec(
+            "recall",
+            "Search everything you remember about the user. Empty query lists the most recent memories.",
+            schema(Triple("query", "string", "What to look for, e.g. 'sister', 'birthday', 'coffee'")), "memory"
+        ),
+        ToolSpec(
+            "forget",
+            "Delete a memory by its #id (from recall) when the user asks you to forget it or it's wrong.",
+            schema(Triple("id", "integer", "The memory id"), required = listOf("id")), "memory"
+        ),
+        ToolSpec(
+            "search_past_chats",
+            "Search earlier conversations with the user for what was said (with dates).",
+            schema(Triple("query", "string", "Keywords"), Triple("limit", "integer", "How many (default 15)"), required = listOf("query")), "past chats"
+        ),
+        ToolSpec(
+            "get_habits",
+            "The user's habits learned on the phone: app routines (screen time, when they use which apps, rough wake/sleep times) " +
+                "and music taste (top artists and songs, when they listen).",
+            schema(Triple("kind", "string", "apps, music or all (default all)"), Triple("days", "integer", "Look back this many days (default 7)")), "habits"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -323,6 +357,31 @@ object PhoneTools {
                         QuickReply.send(context, ref, text)
                     }
                     PENDING
+                }
+                "remember" -> withContext(Dispatchers.IO) {
+                    val fact = str("fact") ?: return@withContext "Nothing to remember."
+                    val id = MemoryStore.add(context, MemoryStore.Category.of(str("category")), fact.take(40), fact, "told")
+                    if (id > 0) "Remembered (#$id)." else "Couldn't save that."
+                }
+                "recall" -> withContext(Dispatchers.IO) {
+                    val q = str("query")
+                    val list = if (q == null) MemoryStore.all(context).take(30) else MemoryStore.search(context, q, 20)
+                    if (list.isEmpty()) (if (q == null) "No memories yet." else "Nothing remembered about \"$q\".")
+                    else list.joinToString("\n") { "#${it.id} [${it.category.label}] ${it.fact}" }
+                }
+                "forget" -> withContext(Dispatchers.IO) {
+                    val id = int("id", -1).toLong()
+                    val m = MemoryStore.get(context, id) ?: return@withContext "No memory #$id."
+                    MemoryStore.delete(context, id); "Forgotten: ${m.fact}"
+                }
+                "search_past_chats" -> withContext(Dispatchers.IO) { MemoryStore.searchChats(context, str("query") ?: "", int("limit", 15).coerceIn(1, 40)) }
+                "get_habits" -> withContext(Dispatchers.IO) {
+                    val days = int("days", 7).coerceIn(1, 60)
+                    when (str("kind")?.lowercase()) {
+                        "apps" -> Habits.apps(context, days)
+                        "music" -> Habits.music(context, days)
+                        else -> Habits.apps(context, days) + "\n\n" + Habits.music(context, days)
+                    }
                 }
                 "list_apps" -> Apps.list(context, str("query"))
                 "open_app" -> withContext(Dispatchers.Main) { Apps.open(context, str("name") ?: "") }

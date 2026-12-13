@@ -133,6 +133,8 @@ fun SystemsScreen(
             }
         }
 
+        MemoryPanel()
+
         PhoneAccessPanel()
 
         DocumentsPanel()
@@ -165,7 +167,7 @@ fun SystemsScreen(
         HudPanel(title = "About", accent = Spartan.TextDim) {
             Readout("Build", "v${BuildConfig.VERSION_NAME}")
             Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "3.7 — Documents")
+            Readout("Phase", "4 — Memory & learning")
         }
         Spacer(Modifier.height(8.dp))
     }

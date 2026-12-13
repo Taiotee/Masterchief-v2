@@ -34,6 +34,7 @@ class SpartanApp : Application() {
         sounds = SoundFx(this, settings)
         voice = VoiceOut(this)
         conversation = Conversation(
+            appContext = this,
             router = router,
             sounds = sounds,
             speaker = { p, text -> WakeWord.pausedWhile { voice.speak(p, text, settings.current().voice) } },

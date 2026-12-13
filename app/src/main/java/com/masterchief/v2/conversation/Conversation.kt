@@ -7,6 +7,8 @@ import com.masterchief.v2.ai.PhoneTools
 import com.masterchief.v2.ai.Role
 import com.masterchief.v2.ai.ToolExecutor
 import com.masterchief.v2.ai.ToolSpec
+import com.masterchief.v2.memory.Learner
+import com.masterchief.v2.memory.MemoryStore
 import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.sound.SoundFx
 import com.masterchief.v2.ui.components.HoloState
@@ -34,6 +36,7 @@ data class ChatUi(
  * started from another app also shows up in the chat.
  */
 class Conversation(
+    private val appContext: android.content.Context,
     private val router: AiRouter,
     private val sounds: SoundFx,
     private val speaker: suspend (Persona, String) -> Unit,
@@ -43,6 +46,20 @@ class Conversation(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val flows = Persona.entries.associateWith { MutableStateFlow(ChatUi()) }
 
+    init {
+        // Bring back the recent conversation from long-term memory.
+        scope.launch {
+            Persona.entries.forEach { p ->
+                val past = kotlinx.coroutines.withContext(Dispatchers.IO) { MemoryStore.recentMessages(appContext, p.name, 40) }
+                if (past.isNotEmpty()) flows.getValue(p).update { if (it.messages.isEmpty()) it.copy(messages = past) else it }
+            }
+        }
+    }
+
+    private fun persist(p: Persona, m: ChatMessage) {
+        scope.launch(Dispatchers.IO) { MemoryStore.saveMessage(appContext, p.name, m) }
+    }
+
     fun state(p: Persona): StateFlow<ChatUi> = flows.getValue(p).asStateFlow()
 
     fun setHolo(p: Persona, h: HoloState) = flows.getValue(p).update { it.copy(holo = h) }
@@ -50,8 +67,10 @@ class Conversation(
     fun clear(p: Persona) = flows.getValue(p).update { ChatUi() }
 
     /** Adds a status line from the system (e.g. "Sent to Ada on WhatsApp.") to a chat. */
-    fun note(p: Persona, text: String) = flows.getValue(p).update {
-        it.copy(messages = it.messages + ChatMessage(false, text, NOTE))
+    fun note(p: Persona, text: String) {
+        val m = ChatMessage(false, text, NOTE)
+        flows.getValue(p).update { it.copy(messages = it.messages + m) }
+        persist(p, m)
     }
 
     /** Sends from the chat screen (fire and forget). */
@@ -69,6 +88,7 @@ class Conversation(
         val f = flows.getValue(p)
         if (clean.isEmpty() || f.value.busy) return ""
         f.update { it.copy(messages = it.messages + ChatMessage(true, clean), busy = true, holo = HoloState.THINKING) }
+        persist(p, ChatMessage(true, clean))
         sounds.play(Sfx.SEND)
         val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
         val used = linkedSetOf<String>()
@@ -77,15 +97,19 @@ class Conversation(
             AiRouter.ToolKit(specs, exec) { name -> used += PhoneTools.labelFor(name) }
         }
         return try {
+            val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, clean) }.getOrDefault("") }
             val reply = if (p == Persona.CORTANA) {
-                router.chat(Role.CORTANA, Personas.cortana(), history, kit)
+                router.chat(Role.CORTANA, Personas.cortana(memory), history, kit)
             } else {
-                router.chat(Role.CHIEF, Personas.chief(), history, kit)
+                router.chat(Role.CHIEF, Personas.chief(memory), history, kit)
             }
             val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") +
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
             val photos = com.masterchief.v2.docs.ShownPhotos.take()
-            f.update { it.copy(messages = it.messages + ChatMessage(false, reply.text, tag, photos), busy = false, holo = HoloState.SPEAKING) }
+            val answer = ChatMessage(false, reply.text, tag, photos)
+            f.update { it.copy(messages = it.messages + answer, busy = false, holo = HoloState.SPEAKING) }
+            persist(p, answer)
+            Learner.learn(appContext, clean, reply.text)
             sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
             when {
                 speak == true || (speak == null && speakReplies()) -> speaker(p, reply.text)

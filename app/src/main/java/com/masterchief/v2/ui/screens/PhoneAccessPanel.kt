@@ -66,8 +66,11 @@ fun PhoneAccessPanel() {
         when {
             special != null -> open(
                 context, special,
-                if (c == Capability.NOTIFICATIONS) Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                else Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                when (c) {
+                    Capability.NOTIFICATIONS -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    Capability.USAGE -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                    else -> Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                }
             )
             else -> launcher.launch(c.permissions.toTypedArray())
         }

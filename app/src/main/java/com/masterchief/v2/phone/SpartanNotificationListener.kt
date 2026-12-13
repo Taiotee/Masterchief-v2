@@ -12,6 +12,55 @@ class SpartanNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         NotificationStore.load(this)
         runCatching { activeNotifications?.forEach { capture(it, fresh = false) } }
+        runCatching { watchMusic() }
+    }
+
+    override fun onListenerDisconnected() {
+        runCatching { sessions?.removeOnActiveSessionsChangedListener(sessionsListener) }
+        controllers.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
+        controllers.clear()
+        super.onListenerDisconnected()
+    }
+
+    // ---------------- music: log what plays, to learn the user's taste ----------------
+
+    private var sessions: android.media.session.MediaSessionManager? = null
+    private val controllers = mutableMapOf<android.media.session.MediaController, android.media.session.MediaController.Callback>()
+    private val sessionsListener = android.media.session.MediaSessionManager.OnActiveSessionsChangedListener { list -> track(list.orEmpty()) }
+
+    private fun watchMusic() {
+        val m = getSystemService(android.media.session.MediaSessionManager::class.java)
+        sessions = m
+        val me = android.content.ComponentName(this, SpartanNotificationListener::class.java)
+        m.addOnActiveSessionsChangedListener(sessionsListener, me)
+        track(m.getActiveSessions(me))
+    }
+
+    private fun track(list: List<android.media.session.MediaController>) {
+        controllers.keys.filter { c -> list.none { it.sessionToken == c.sessionToken } }.forEach { c ->
+            controllers.remove(c)?.let { runCatching { c.unregisterCallback(it) } }
+        }
+        list.filter { c -> controllers.keys.none { it.sessionToken == c.sessionToken } }.forEach { c ->
+            val cb = object : android.media.session.MediaController.Callback() {
+                override fun onMetadataChanged(metadata: android.media.MediaMetadata?) = logIfPlaying(c)
+                override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) = logIfPlaying(c)
+            }
+            c.registerCallback(cb)
+            controllers[c] = cb
+            logIfPlaying(c)
+        }
+    }
+
+    private fun logIfPlaying(c: android.media.session.MediaController) {
+        if (c.playbackState?.state != android.media.session.PlaybackState.STATE_PLAYING) return
+        val md = c.metadata ?: return
+        val title = md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val artist = (md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST) ?: md.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST)).orEmpty()
+        val album = md.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+        // skip videos/podcasts without an artist from video apps, and very short clips
+        val dur = md.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION)
+        if (artist.isBlank() || (dur in 1..45_000)) return
+        com.masterchief.v2.memory.MemoryStore.logPlay(this, appLabel(c.packageName), title, artist, album)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) = capture(sbn, fresh = true)
