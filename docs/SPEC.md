@@ -87,6 +87,7 @@ Personal, sideloaded APK — not for the Play Store.
 - Missions: multi-step goals worked on over time with progress reports.
 - Learn by demonstration: record a task once, replay on command.
 - Web research reports with sources.
+- **Social media posting** (Facebook, Instagram, X, TikTok, WhatsApp Status, LinkedIn) via screen control: AI-drafted posts in the user's style, photo selection by description, scheduled posts, cross-posting, comment summaries and reply drafts. Posting is **Ask first** by default.
 
 ### Autonomy levels (per action type)
 - **Ask first** (default): sending messages/emails, calls, payments, deleting non-duplicates.
