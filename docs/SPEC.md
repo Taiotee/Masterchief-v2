@@ -40,6 +40,18 @@ Personal, sideloaded APK — not for the Play Store.
 - Speech-to-text for commands and dictation.
 - Text-to-speech: original Halo-style voices — calm, warm, slightly synthetic female for Cortana; low, measured male for Master Chief — with audio effects (digital shimmer / radio filter). Not a clone of any actor's voice.
 
+## 3a. Sound design
+
+- **Futuristic, original sound set** (synthesised for Spartan OS — no audio taken from Halo games, shows or films).
+- Distinct sounds per event so you know what happened without looking:
+  - Cortana: wake-word heard (rising shimmer), thinking (soft pulse), speaking start/end, insight/suggestion chime.
+  - Master Chief: mission start, step done, mission complete, mission failed / needs you.
+  - Alerts: important email, priority message, reminder, alarm (escalating), SOL price alert (up / down variants), scam/threat warning, low battery shield-down.
+  - UI: boot sequence, panel open/close, confirm, error, haptic-paired ticks.
+- Urgency levels: subtle → standard → critical (critical can break through Do Not Disturb if allowed).
+- Options: volume per category, quiet hours, sound packs (e.g. "Cortana", "Tactical", "Minimal"), haptics only.
+- Also available as system notification and ringtone sounds for the rest of the phone.
+
 ## 4. AI logic & model switching
 
 - Providers: **OpenRouter**, **Google Gemini**, **Local AI**.
