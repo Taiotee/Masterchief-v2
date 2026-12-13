@@ -70,6 +70,9 @@ fun PhoneAccessPanel() {
                     Capability.NOTIFICATIONS -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                     Capability.USAGE -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                     Capability.SCREEN -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    Capability.SYSTEM_SETTINGS -> Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                    Capability.DND -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    Capability.BACKGROUND -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     else -> Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                 }
             )

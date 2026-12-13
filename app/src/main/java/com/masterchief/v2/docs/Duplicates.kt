@@ -44,6 +44,8 @@ object Duplicates {
         val totalRemoved: Int = 0,
         val totalFreed: Long = 0,
         val error: String? = null,
+        val testResult: String = "",
+        val testTime: Long = 0,
     )
 
     class Group(val keep: File, val extra: List<File>, val size: Long)
@@ -74,6 +76,7 @@ object Duplicates {
         _status.value = Status(
             lastRun = p.getLong("last", 0), lastRemoved = p.getInt("lastRemoved", 0), lastFreed = p.getLong("lastFreed", 0),
             totalRemoved = p.getInt("totalRemoved", 0), totalFreed = p.getLong("totalFreed", 0),
+            testResult = p.getString("testResult", "").orEmpty(), testTime = p.getLong("testTime", 0),
         )
     }
 
@@ -83,7 +86,7 @@ object Duplicates {
 
     /** Every set of identical files under [folder] (or all storage), biggest wasted space first. */
     suspend fun scan(context: Context, folder: String? = null, minBytes: Long = 1024): List<Group> = withContext(Dispatchers.IO) {
-        val start = folder?.let { resolveFolder(it) } ?: root
+        val start = if (folder.isNullOrBlank()) root else resolveFolder(folder) ?: return@withContext emptyList()
         val bySize = HashMap<Long, MutableList<File>>()
         var seen = 0
         start.walkTopDown()
@@ -125,8 +128,8 @@ object Duplicates {
     }
 
     private fun resolveFolder(name: String): File? {
+        File(name.trim()).takeIf { it.isAbsolute && it.isDirectory && it.path.startsWith(root.path) }?.let { return it }
         val n = name.trim().trim('/')
-        File(n).takeIf { it.isDirectory && it.path.startsWith(root.path) }?.let { return it }
         File(root, n).takeIf { it.isDirectory }?.let { return it }
         // a bare folder name such as "Download" or "WhatsApp"
         return root.listFiles()?.firstOrNull { it.isDirectory && it.name.equals(n, true) }
@@ -195,7 +198,7 @@ object Duplicates {
     }
 
     /** Deletes every extra copy, keeping one of each. Permanent. */
-    suspend fun clean(context: Context, folder: String?, minBytes: Long, auto: Boolean = false): String {
+    suspend fun clean(context: Context, folder: String?, minBytes: Long, auto: Boolean = false, record: Boolean = true): String {
         if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Phone Access)."
         if (!lock.tryLock()) return "A duplicate scan is already running — try again in a minute."
         try {
@@ -221,7 +224,7 @@ object Duplicates {
             if (removed.isNotEmpty()) MediaScannerConnection.scanFile(context, removed.toTypedArray(), null, null)
 
             val p = context.getSharedPreferences(PREFS, 0)
-            p.edit().putLong("last", System.currentTimeMillis()).putInt("lastRemoved", removed.size).putLong("lastFreed", freed)
+            if (record) p.edit().putLong("last", System.currentTimeMillis()).putInt("lastRemoved", removed.size).putLong("lastFreed", freed)
                 .putInt("totalRemoved", p.getInt("totalRemoved", 0) + removed.size)
                 .putLong("totalFreed", p.getLong("totalFreed", 0) + freed).apply()
 
@@ -229,7 +232,7 @@ object Duplicates {
             else "Removed ${removed.size} duplicate files and freed ${PhoneData.size(freed)}. One copy of each was kept." +
                 (if (failed > 0) " $failed couldn't be removed." else "") +
                 "\nExamples: " + removed.take(8).joinToString(", ") { rel(File(it)) }
-            if (auto && removed.isNotEmpty()) notifyCleaned(context, removed.size, freed)
+            if (auto && removed.isNotEmpty()) notifyCleaned(context, "Duplicates removed", "${removed.size} duplicate files removed · ${PhoneData.size(freed)} freed")
             return summary
         } catch (e: Exception) {
             _status.value = _status.value.copy(error = e.message)
@@ -259,7 +262,7 @@ object Duplicates {
 
     private fun rel(f: File) = f.path.removePrefix(root.path).trimStart('/')
 
-    private fun notifyCleaned(context: Context, n: Int, freed: Long) {
+    fun notifyCleaned(context: Context, title: String, text: String) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("spartan_cleanup", "Storage clean-up", NotificationManager.IMPORTANCE_LOW))
@@ -271,9 +274,50 @@ object Duplicates {
             7900,
             NotificationCompat.Builder(context, "spartan_cleanup")
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("Duplicates removed")
-                .setContentText("$n duplicate files removed · ${PhoneData.size(freed)} freed")
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open).setAutoCancel(true).build()
         )
+    }
+
+    // ---------------------------------------------------------------- self-test
+
+    /**
+     * Proves the clean-up really works: makes a test folder with an original, two exact copies and a
+     * same-size file with different content, runs the real clean-up on it, checks that exactly the
+     * two copies went, then removes the test folder. Nothing outside the test folder is touched.
+     */
+    suspend fun selfTest(context: Context, via: String): String = withContext(Dispatchers.IO) {
+        val result = runCatching {
+            if (!Capability.FILES.granted(context)) return@runCatching "FAILED ✗ — All files access is off, so clean-up can't run. Grant it in Systems → Phone Access."
+            val dir = File(root, "Download/SpartanOS clean-up test")
+            dir.deleteRecursively(); File(dir, "sub").mkdirs()
+            val bytes = ByteArray(48 * 1024).also { java.util.Random().nextBytes(it) }
+            val other = bytes.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
+            val original = File(dir, "photo.jpg").apply { writeBytes(bytes); setLastModified(System.currentTimeMillis() - 86_400_000L) }
+            val copy1 = File(dir, "photo (1).jpg").apply { writeBytes(bytes) }
+            val copy2 = File(dir, "sub/photo copy.jpg").apply { writeBytes(bytes) }
+            val different = File(dir, "lookalike.jpg").apply { writeBytes(other) }
+            val report = clean(context, dir.path, 1024, record = false)
+            if (report.startsWith("A duplicate scan is already running")) {
+                dir.deleteRecursively()
+                return@runCatching "BUSY — a clean-up is running right now; test again in a minute."
+            }
+            val checks = listOf(
+                "original kept" to original.isFile,
+                "copy “photo (1).jpg” removed" to !copy1.exists(),
+                "copy in sub-folder removed" to !copy2.exists(),
+                "look-alike (different content) kept" to different.isFile,
+            )
+            dir.deleteRecursively()
+            val ok = checks.all { it.second }
+            (if (ok) "PASSED ✓" else "FAILED ✗") + " — " + checks.joinToString("; ") { (if (it.second) "✓ " else "✗ ") + it.first } +
+                (if (!ok) "\nEngine said: $report" else "")
+        }.getOrElse { "FAILED ✗ — ${it.message}" }
+        val now = System.currentTimeMillis()
+        context.getSharedPreferences(PREFS, 0).edit().putString("testResult", "$result (run $via)").putLong("testTime", now).apply()
+        refresh(context)
+        result
     }
 }

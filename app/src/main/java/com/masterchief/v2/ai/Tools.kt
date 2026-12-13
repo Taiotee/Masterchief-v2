@@ -271,6 +271,89 @@ object PhoneTools {
                 required = listOf("paths"),
             ), "files"
         ),
+        // ---- storage advisor ----
+        ToolSpec(
+            "analyze_storage",
+            "Work out where the phone's space has gone and what can be cleaned: duplicates, old APKs, old downloads, WhatsApp media, " +
+                "thumbnails, huge videos, empty folders, biggest folders, largest apps and app caches. Use when the user wants space or storage is low.",
+            schema(), "storage"
+        ),
+        ToolSpec(
+            "clean_storage",
+            "Clean the chosen categories from analyze_storage. 'duplicates' is removed at once (pre-approved); every other category goes on an approval card " +
+                "and is deleted only when the user taps Delete.",
+            schema(Triple("categories", "string", "Comma-separated keys: duplicates, thumbnails, apks, old_downloads, old_screenshots, whatsapp_sent, old_whatsapp, large_videos, empty_folders"), required = listOf("categories")),
+            "storage"
+        ),
+        ToolSpec(
+            "open_app_info",
+            "Open an app's info page (Storage & cache there lets the user — or you via the screen — clear its cache).",
+            schema(Triple("name", "string", "App name"), required = listOf("name")), "apps"
+        ),
+        ToolSpec(
+            "test_cleanup",
+            "Self-test the automatic duplicate clean-up: makes test duplicates in a test folder, runs the real clean-up, checks the right files went, then tidies up. Reports PASSED or FAILED.",
+            schema(), "duplicates"
+        ),
+        // ---- automations ----
+        ToolSpec(
+            "set_reminder",
+            "Set a reminder that pops up and is spoken at a time. Work out the exact time yourself from the current date/time.",
+            schema(
+                Triple("text", "string", "What to remind the user about"),
+                Triple("when", "string", "yyyy-MM-dd HH:mm, or 'in 20 minutes' / 'in 2 hours'"),
+                Triple("repeat", "string", "none, daily, weekdays or weekly"),
+                required = listOf("text", "when"),
+            ), "reminders"
+        ),
+        ToolSpec("list_reminders", "List the user's reminders.", schema(), "reminders"),
+        ToolSpec(
+            "cancel_reminder",
+            "Cancel a reminder by its # number or words in it.",
+            schema(Triple("which", "string", "The # number or some words from the reminder"), required = listOf("which")), "reminders"
+        ),
+        ToolSpec(
+            "set_alarm",
+            "Set a wake-up alarm in the phone's Clock app.",
+            schema(
+                Triple("time", "string", "HH:mm (24-hour)"),
+                Triple("label", "string", "Optional label"),
+                required = listOf("time"),
+            ), "alarm"
+        ),
+        ToolSpec("get_weather", "Weather now, today and tomorrow.", schema(Triple("city", "string", "City (default: the user's city from settings)")), "weather"),
+        ToolSpec("morning_briefing", "Give the user's briefing now: weather, schedule, reminders, important notifications and email, phone status.", schema(), "briefing"),
+        ToolSpec(
+            "run_routine",
+            "Run a routine: night (dim screen, Do Not Disturb, wake word quiet until morning), wake (DND off, auto brightness, briefing), " +
+                "drive (read messages aloud, full brightness), normal (back to normal).",
+            schema(Triple("name", "string", "night, wake, drive or normal"), required = listOf("name")), "routine"
+        ),
+        ToolSpec(
+            "set_brightness",
+            "Set screen brightness.",
+            schema(Triple("level", "string", "0-100 percent, or 'auto'"), required = listOf("level")), "brightness"
+        ),
+        ToolSpec(
+            "do_not_disturb",
+            "Turn Do Not Disturb on or off.",
+            schema(Triple("on", "boolean", "true = on"), required = listOf("on")), "dnd"
+        ),
+        ToolSpec(
+            "clear_notifications",
+            "Clear notifications from the shade (all, or one app's).",
+            schema(Triple("app", "string", "Only this app (optional)")), "notifications"
+        ),
+        ToolSpec(
+            "mute_notifications",
+            "Quiet an app's notifications into the digest (they stop buzzing and are summarised in the briefing), or un-mute it.",
+            schema(
+                Triple("app", "string", "App name"),
+                Triple("mute", "boolean", "true = mute, false = back to normal"),
+                required = listOf("app", "mute"),
+            ), "notifications"
+        ),
+        ToolSpec("notification_digest", "The quieted (muted) notifications from the last hours.", schema(Triple("hours", "integer", "How far back (default 24)")), "notifications"),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -375,6 +458,48 @@ object PhoneTools {
                     "WAITING FOR APPROVAL — the list is on an approval card. Nothing is deleted until the user taps Approve. Tell them to check it." +
                         (if (files.size < given.size) " (${given.size - files.size} of the paths weren't found and were left out.)" else "")
                 }
+                "analyze_storage" -> {
+                    com.masterchief.v2.screen.Mission.step("Analysing storage")
+                    com.masterchief.v2.auto.StorageAdvisor.analyze(context)
+                }
+                "clean_storage" -> com.masterchief.v2.auto.StorageAdvisor.clean(context, (str("categories") ?: "").split(',', ' ', ';'))
+                "open_app_info" -> withContext(Dispatchers.Main) { com.masterchief.v2.auto.StorageAdvisor.openAppInfo(context, str("name") ?: "") }
+                "test_cleanup" -> {
+                    val r = Duplicates.selfTest(context, "from chat")
+                    val st = Duplicates.status.value
+                    r + "\nAutomatic clean-up is " + (if (Duplicates.autoEnabled(context)) "ON (runs about every 12 hours)" else "OFF") +
+                        "; last automatic/real run: " + (if (st.lastRun == 0L) "never yet" else java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(st.lastRun)) + ", removed ${st.lastRemoved}") +
+                        ". To test the background job itself: Systems → Documents & Photos → Test in background."
+                }
+                "set_reminder" -> {
+                    val at = com.masterchief.v2.auto.Reminders.parseWhen(str("when") ?: "")
+                        ?: return@executor "Couldn't understand the time \"${str("when")}\". Use yyyy-MM-dd HH:mm."
+                    com.masterchief.v2.auto.Reminders.add(context, str("text") ?: "Reminder", at, str("repeat") ?: "none")
+                }
+                "list_reminders" -> com.masterchief.v2.auto.Reminders.list(context)
+                "cancel_reminder" -> com.masterchief.v2.auto.Reminders.cancel(context, str("which") ?: "")
+                "set_alarm" -> withContext(Dispatchers.Main) {
+                    val m = Regex("""(\d{1,2})[:.](\d{2})""").find(str("time") ?: "") ?: return@withContext "Give the time as HH:mm."
+                    val i = android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(android.provider.AlarmClock.EXTRA_HOUR, m.groupValues[1].toInt())
+                        .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, m.groupValues[2].toInt())
+                        .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                        .apply { str("label")?.let { putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, it) } }
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(i); "Alarm set for ${m.groupValues[1].padStart(2, '0')}:${m.groupValues[2]} in the Clock app." }
+                        .getOrElse { "Couldn't set the alarm: ${it.message}" }
+                }
+                "get_weather" -> com.masterchief.v2.auto.Weather.today(str("city") ?: com.masterchief.v2.auto.AutoPrefs.city(context))
+                "morning_briefing" -> com.masterchief.v2.auto.Briefing.facts(context) + "\n\n(Turn these facts into a short spoken-style briefing.)"
+                "run_routine" -> com.masterchief.v2.auto.Routines.run(context, str("name") ?: "")
+                "set_brightness" -> {
+                    val lv = str("level") ?: "auto"
+                    com.masterchief.v2.auto.Routines.brightness(context, if (lv.startsWith("auto", true)) null else lv.filter { it.isDigit() }.toIntOrNull() ?: 50)
+                }
+                "do_not_disturb" -> com.masterchief.v2.auto.Routines.dnd(context, bool("on"))
+                "clear_notifications" -> com.masterchief.v2.auto.NotificationTidy.clear(context, str("app"))
+                "mute_notifications" -> com.masterchief.v2.auto.NotificationTidy.mute(context, str("app") ?: "", bool("mute"))
+                "notification_digest" -> com.masterchief.v2.auto.NotificationTidy.digest(context, int("hours", 24)).ifBlank { "No quieted notifications in that time." }
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }

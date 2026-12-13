@@ -46,7 +46,6 @@ fun VoicePanel(
 ) {
     HudPanel(title = "Voice", accent = Spartan.Holo) {
         Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
-        Toggle("Check voice commands", "Mic in chat: your words go into the message box to check and edit before sending", voice.reviewVoice) { onChange(voice.copy(reviewVoice = it)) }
         Toggle("Confirm hands-free", "Wake word & icons: shows what it heard for 2 seconds — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
         Toggle("Character effects", "Holographic shimmer (Cortana) · helmet radio (Chief)", voice.effects) { onChange(voice.copy(effects = it)) }
 

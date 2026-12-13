@@ -73,13 +73,8 @@ class ChatViewModel : ViewModel() {
             _partial.value = ""
             conv.setHolo(persona, HoloState.IDLE)
             when (result) {
-                is VoiceIn.Result.Heard -> {
-                    if (app.settings.current().voice.reviewVoice) {
-                        lastVoiceDraft = result.text.trim()
-                        _draft.value = persona to result.text.trim()
-                        app.sounds.play(Sfx.TICK)
-                    } else conv.ask(persona, result.text, speak = true)
-                }
+                // the live transcript was shown while speaking; send straight away
+                is VoiceIn.Result.Heard -> conv.ask(persona, result.text, speak = true)
                 VoiceIn.Result.Nothing -> _notice.value = "Didn't catch that"
                 is VoiceIn.Result.Failed -> { _notice.value = result.reason; app.sounds.play(Sfx.ERROR) }
             }

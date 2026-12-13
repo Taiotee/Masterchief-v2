@@ -10,12 +10,14 @@ class SpartanNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        com.masterchief.v2.auto.NotificationTidy.listener = this
         NotificationStore.load(this)
         runCatching { activeNotifications?.forEach { capture(it, fresh = false) } }
         runCatching { watchMusic() }
     }
 
     override fun onListenerDisconnected() {
+        com.masterchief.v2.auto.NotificationTidy.listener = null
         runCatching { sessions?.removeOnActiveSessionsChangedListener(sessionsListener) }
         controllers.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
         controllers.clear()
@@ -92,6 +94,7 @@ class SpartanNotificationListener : NotificationListenerService() {
         )
         NotificationStore.posted(this, item)
         if (fresh) EmailWatch.onNotification(this, item)
+        if (fresh) runCatching { com.masterchief.v2.auto.NotificationTidy.onPosted(this, sbn, item) }
     }
 
     private fun appLabel(pkg: String): String = runCatching {

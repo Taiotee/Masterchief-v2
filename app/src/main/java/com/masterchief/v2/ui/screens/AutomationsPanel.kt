@@ -1,0 +1,191 @@
+package com.masterchief.v2.ui.screens
+
+import android.app.TimePickerDialog
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.masterchief.v2.auto.AutoPrefs
+import com.masterchief.v2.auto.BriefingWorker
+import com.masterchief.v2.auto.NotificationTidy
+import com.masterchief.v2.auto.Reminders
+import com.masterchief.v2.auto.Routines
+import com.masterchief.v2.phone.Capability
+import com.masterchief.v2.ui.components.HoloButton
+import com.masterchief.v2.ui.components.HudPanel
+import com.masterchief.v2.ui.components.Readout
+import com.masterchief.v2.ui.theme.Spartan
+import kotlinx.coroutines.launch
+
+@Composable
+fun AutomationsPanel() {
+    val context = LocalContext.current
+    val tick = rememberResumeTick()
+    val scope = rememberCoroutineScope()
+    var change by remember { mutableIntStateOf(0) }
+    fun changed() { change++; Routines.schedule(context.applicationContext) }
+
+    val reminders = remember(tick, change) { Reminders.all(context) }
+    val muted = remember(tick, change) { NotificationTidy.mutedLabels(context) }
+    var city by remember { mutableStateOf(AutoPrefs.city(context)) }
+    val accent = Spartan.Visorgold
+
+    HudPanel(title = "Automations", trailing = "${reminders.size} REMINDERS", accent = accent) {
+        Text(
+            "Things Cortana does by herself: reminders, a morning briefing, Night and Drive routines, and a tidy notification shade. " +
+                "Just ask — “remind me to call Mum at 6”, “night mode”, “mute Temu notifications”, “brief me”.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+
+        // ---------------- briefing
+        Spacer(Modifier.height(12.dp))
+        Text("MORNING BRIEFING", style = MaterialTheme.typography.titleSmall, color = accent)
+        key(change) {
+            AutoToggle("Daily briefing", "At wake-up time: weather, schedule, reminders, what came in overnight, email.", AutoPrefs.briefingOn(context)) {
+                AutoPrefs.setBriefingOn(context, it); changed()
+            }
+            AutoToggle("Read it aloud", "Cortana speaks the briefing when it arrives.", AutoPrefs.briefingSpeak(context)) { AutoPrefs.setBriefingSpeak(context, it); changed() }
+            AutoToggle("Email it to me", "Also sent to your own primary inbox (only to you).", AutoPrefs.briefingEmail(context)) { AutoPrefs.setBriefingEmail(context, it); changed() }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("WAKE-UP TIME", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+            HoloButton(AutoPrefs.hhmm(remember(change) { AutoPrefs.wakeTime(context) }), accent = accent) {
+                val t = AutoPrefs.wakeTime(context)
+                TimePickerDialog(context, { _, h, m -> AutoPrefs.setWakeTime(context, h * 60 + m); changed() }, t / 60, t % 60, true).show()
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("CITY FOR WEATHER", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+        HudPanel(Modifier.fillMaxWidth(), accent = Spartan.TextDim, contentPadding = 10.dp, cut = 8.dp) {
+            BasicTextField(
+                value = city,
+                onValueChange = { city = it; AutoPrefs.setCity(context, it) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.labelMedium.copy(color = Spartan.Text),
+                cursorBrush = SolidColor(accent),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { inner ->
+                    if (city.isEmpty()) Text("e.g. Lagos", style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
+                    inner()
+                }
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        HoloButton("Brief me now", Modifier.fillMaxWidth(), accent = accent) {
+            BriefingWorker.runNow(context.applicationContext)
+            android.widget.Toast.makeText(context, "Preparing your briefing — it'll appear as a notification and in Cortana's chat.", android.widget.Toast.LENGTH_LONG).show()
+        }
+
+        // ---------------- routines
+        Spacer(Modifier.height(12.dp))
+        Text("ROUTINES", style = MaterialTheme.typography.titleSmall, color = accent)
+        key(change) {
+            AutoToggle(
+                "Night mode every night",
+                "At bedtime: dim screen, Do Not Disturb, wake word quiet until wake-up. At wake-up: everything back + briefing.",
+                AutoPrefs.nightOn(context)
+            ) { AutoPrefs.setNightOn(context, it); changed() }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("BEDTIME", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+            HoloButton(AutoPrefs.hhmm(remember(change) { AutoPrefs.nightTime(context) }), accent = accent) {
+                val t = AutoPrefs.nightTime(context)
+                TimePickerDialog(context, { _, h, m -> AutoPrefs.setNightTime(context, h * 60 + m); changed() }, t / 60, t % 60, true).show()
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("night" to "Night", "drive" to "Drive", "normal" to "Normal").forEach { (key, label) ->
+                HoloButton(label, Modifier.weight(1f), accent = accent, filled = key == "drive" && AutoPrefs.driving(context) && change >= 0) {
+                    scope.launch {
+                        val r = Routines.run(context.applicationContext, key)
+                        android.widget.Toast.makeText(context, r, android.widget.Toast.LENGTH_LONG).show()
+                        changed()
+                    }
+                }
+            }
+        }
+        val needs = listOfNotNull(
+            "Brightness & settings".takeIf { !Capability.SYSTEM_SETTINGS.granted(context) },
+            "Do Not Disturb".takeIf { !Capability.DND.granted(context) },
+            "Run in background".takeIf { !Capability.BACKGROUND.granted(context) },
+        )
+        if (needs.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("For routines and reminders to work fully, grant in Phone Access: " + needs.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+        }
+
+        // ---------------- notifications
+        Spacer(Modifier.height(12.dp))
+        Text("NOTIFICATIONS", style = MaterialTheme.typography.titleSmall, color = accent)
+        key(change) {
+            AutoToggle(
+                "Tidy notifications",
+                "Removes exact repeats, and quietly collects muted apps into a digest (in your briefing) instead of buzzing. Calls and alarms are never touched.",
+                AutoPrefs.tidyOn(context)
+            ) { AutoPrefs.setTidyOn(context, it); changed() }
+            AutoToggle(
+                "Suggest reminders from messages",
+                "When a message or email mentions a time (“meeting tomorrow at 3”), offers an Add reminder button. Uses the quick AI model.",
+                AutoPrefs.smartReminders(context)
+            ) { AutoPrefs.setSmartReminders(context, it); changed() }
+        }
+        Readout("Muted apps", if (muted.isEmpty()) "NONE" else muted.joinToString(", "))
+        if (!Capability.NOTIFICATIONS.granted(context)) {
+            Text("Needs notification access (Phone Access).", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+        }
+
+        // ---------------- reminders
+        Spacer(Modifier.height(12.dp))
+        Text("REMINDERS", style = MaterialTheme.typography.titleSmall, color = accent)
+        if (reminders.isEmpty()) Text("None yet — ask Cortana: “remind me to pay rent on the 1st at 9am”.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        reminders.forEach { r ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(Reminders.describe(r), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+                Spacer(Modifier.width(6.dp))
+                HoloButton("✕", accent = Spartan.TextDim) { Reminders.cancel(context, r.id.toString()); changed() }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun key(change: Int, content: @Composable () -> Unit) = androidx.compose.runtime.key(change) { content() }
+
+@Composable
+private fun AutoToggle(title: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    var v by remember(value) { mutableStateOf(value) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = v, onCheckedChange = { v = it; onChange(it) },
+            colors = SwitchDefaults.colors(checkedTrackColor = Spartan.Visorgold.copy(alpha = 0.5f), checkedThumbColor = Spartan.Visorgold)
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+}

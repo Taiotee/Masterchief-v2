@@ -139,6 +139,8 @@ fun SystemsScreen(
 
         DocumentsPanel()
 
+        AutomationsPanel()
+
         EmailPanel(settings)
 
         SecurityPanel(settings.security)
@@ -167,7 +169,7 @@ fun SystemsScreen(
         HudPanel(title = "About", accent = Spartan.TextDim) {
             Readout("Build", "v${BuildConfig.VERSION_NAME}")
             Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "5 — Master Chief's hands")
+            Readout("Phase", "6 — Automations")
         }
         Spacer(Modifier.height(8.dp))
     }

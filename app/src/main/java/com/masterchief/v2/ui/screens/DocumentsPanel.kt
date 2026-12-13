@@ -139,17 +139,66 @@ fun DocumentsPanel() {
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Text("TEST THE AUTO CLEAN-UP", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+        Text(
+            "Makes a test folder (Download/SpartanOS clean-up test) with an original, two exact copies and a look-alike, runs the real " +
+                "clean-up on it, checks only the two copies went, then deletes the test folder. Your own files aren't touched.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        if (dup.testTime > 0L) {
+            Text(
+                SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(dup.testTime)) + " · " + dup.testResult,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (dup.testResult.startsWith("PASSED")) Spartan.Armor else Spartan.Danger
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HoloButton("Test now", Modifier.weight(1f), accent = Spartan.HoloViolet, enabled = !dup.running) {
+                val app = context.applicationContext
+                scope.launch { com.masterchief.v2.docs.Duplicates.selfTest(app, "from Systems") }
+            }
+            HoloButton("Test in background", Modifier.weight(1f), accent = Spartan.HoloViolet, enabled = !dup.running) {
+                com.masterchief.v2.auto.CleanupWorker.runTest(context.applicationContext)
+                android.widget.Toast.makeText(context, "Background test queued — you'll get a notification with the result (usually within a minute).", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("AUTO-REMOVE DUPLICATES", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
-                Text("Runs with the background index (a few times a day, not on low battery).", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                Text("Runs by itself about every 12 hours (not on low battery).", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
             }
             Spacer(Modifier.width(10.dp))
             Switch(
                 checked = autoDup, onCheckedChange = { autoDup = it; com.masterchief.v2.docs.Duplicates.setAuto(context, it) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Spartan.HoloViolet.copy(alpha = 0.5f), checkedThumbColor = Spartan.HoloViolet)
             )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("STORAGE", style = MaterialTheme.typography.titleSmall, color = Spartan.HoloViolet)
+        Readout("Space", com.masterchief.v2.auto.StorageAdvisor.summaryLine() + if (com.masterchief.v2.auto.StorageAdvisor.isLow()) " · LOW" else "")
+        Text(
+            "Ask “Cortana, free up space” for a plan: duplicates, old APKs and downloads, WhatsApp media, huge videos, app caches. " +
+                "You get a warning when space runs low.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        var report by remember { mutableStateOf("") }
+        var analysing by remember { mutableStateOf(false) }
+        Spacer(Modifier.height(6.dp))
+        HoloButton(if (analysing) "Analysing…" else "Analyse storage", Modifier.fillMaxWidth(), accent = Spartan.HoloViolet, enabled = !analysing) {
+            analysing = true
+            val app = context.applicationContext
+            scope.launch {
+                report = runCatching { com.masterchief.v2.auto.StorageAdvisor.analyze(app) }.getOrElse { "⚠ ${it.message}" }
+                analysing = false
+            }
+        }
+        if (report.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(report.substringBefore("\n(clean_storage"), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+            Text("To clean, ask Cortana — e.g. “clean the APKs and WhatsApp sent media”.", style = MaterialTheme.typography.bodySmall, color = Spartan.Holo)
         }
         Spacer(Modifier.height(8.dp))
         Text(
