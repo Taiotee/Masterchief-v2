@@ -58,8 +58,9 @@ object WakeWord {
 
     private var model: Model? = null
     private var service: SpeechService? = null
+    private var locked: LockedListener? = null
 
-    val isListening: Boolean get() = service != null
+    val isListening: Boolean get() = service != null || locked != null
 
     /** The voice lock the current listener was started with (to restart when it changes). */
     @Volatile var activeLockKey: String? = null
@@ -95,12 +96,9 @@ object WakeWord {
         lock: VoicePrint.Lock? = null,
         onRejected: (Double) -> Unit = {},
     ): Boolean {
-        if (service != null) return true
+        if (isListening) return true
         return try {
             val m = loadModel(context) ?: return false
-            val rec = Recognizer(m, 16000f, GRAMMAR)
-            if (lock != null) rec.setSpeakerModel(lock.model)
-            val s = SpeechService(rec, 16000f)
             var lastFire = 0L
             fun fire(who: Persona) {
                 val now = System.currentTimeMillis()
@@ -108,26 +106,26 @@ object WakeWord {
                 lastFire = now
                 onWake(who)
             }
+            if (lock != null) {
+                // With a voice lock: our own listener keeps the audio so the whole phrase can be checked.
+                locked = LockedListener(context.applicationContext, m, lock, ::fire, onRejected, onError).also { it.start() }
+                activeLockKey = lock.key
+                return true
+            }
+            val rec = Recognizer(m, 16000f, GRAMMAR)
+            val s = SpeechService(rec, 16000f)
             s.startListening(object : RecognitionListener {
                 // Without a voice lock: react on the first partial hit (fastest).
                 override fun onPartialResult(hypothesis: String?) {
-                    if (lock != null) return
                     personaIn(hypothesis?.substringAfter(":").orEmpty())?.let(::fire)
                 }
-                // With a voice lock: wait for the phrase to finish, then check whose voice it was.
-                override fun onResult(hypothesis: String?) {
-                    if (lock == null || hypothesis == null) return
-                    val r = runCatching { org.json.JSONObject(hypothesis) }.getOrNull() ?: return
-                    val who = personaIn(r.optString("text")) ?: return
-                    val dist = VoicePrint.vectorOf(r)?.let(lock::distance)
-                    if (dist != null && dist <= lock.limit) fire(who) else onRejected(dist ?: 1.0)
-                }
+                override fun onResult(hypothesis: String?) {}
                 override fun onFinalResult(hypothesis: String?) {}
                 override fun onError(exception: Exception?) { onError(exception?.message ?: "Wake word error") }
                 override fun onTimeout() {}
             })
             service = s
-            activeLockKey = lock?.key
+            activeLockKey = null
             true
         } catch (e: Exception) {
             onError(e.message ?: "Could not start the wake word")
@@ -135,10 +133,81 @@ object WakeWord {
         }
     }
 
+    /**
+     * Wake listening with a voice lock: reads the microphone itself, keeps the audio of the current
+     * phrase, and when a wake phrase is heard checks that whole clip against the voiceprint.
+     */
+    private class LockedListener(
+        private val context: Context,
+        private val model: Model,
+        private val lock: VoicePrint.Lock,
+        private val onWake: (Persona) -> Unit,
+        private val onRejected: (Double) -> Unit,
+        private val onError: (String) -> Unit,
+    ) {
+        @Volatile private var running = true
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private val thread = Thread({ loop() }, "wake-locked")
+
+        fun start() = thread.start()
+
+        fun stop() {
+            running = false
+            runCatching { thread.join(1500) }
+        }
+
+        @android.annotation.SuppressLint("MissingPermission")
+        private fun loop() {
+            val rec = runCatching { Recognizer(model, 16000f, GRAMMAR) }.getOrElse { e -> main.post { onError(e.message ?: "Wake word error") }; return }
+            val minBuf = android.media.AudioRecord.getMinBufferSize(16000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            val ar = android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000)
+            )
+            val segment = ArrayDeque<ShortArray>()   // audio since the last finished phrase (max 5 s)
+            try {
+                if (ar.state != android.media.AudioRecord.STATE_INITIALIZED) { main.post { onError("Microphone is busy") }; return }
+                ar.startRecording()
+                while (running) {
+                    val buf = ShortArray(1600)
+                    val n = ar.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+                    val chunk = if (n == buf.size) buf else buf.copyOf(n)
+                    segment.addLast(chunk)
+                    while (segment.size > 50) segment.removeFirst()
+                    if (rec.acceptWaveForm(chunk, chunk.size)) {
+                        val who = personaIn(runCatching { org.json.JSONObject(rec.result).optString("text") }.getOrDefault(""))
+                        if (who != null) {
+                            val clip = ShortArray(segment.sumOf { it.size })
+                            var o = 0
+                            segment.forEach { c -> c.copyInto(clip, o); o += c.size }
+                            Thread({ verify(clip, who) }, "wake-verify").start()
+                        }
+                        segment.clear()
+                    }
+                }
+            } catch (e: Exception) {
+                main.post { onError(e.message ?: "Wake word error") }
+            } finally {
+                runCatching { ar.stop() }
+                ar.release()
+                rec.close()
+            }
+        }
+
+        private fun verify(clip: ShortArray, who: Persona) {
+            val v = runCatching { VoicePrint.embed(context, clip, clip.size) }.getOrNull()
+            val (d, lim) = if (v == null) 1.0 to 0.0 else lock.check(v)
+            main.post { if (running) { if (v != null && d <= lim) onWake(who) else onRejected(d) } }
+        }
+    }
+
     /** Stops listening and frees the microphone (e.g. while a command is being heard). */
     fun stop() {
         service?.let { runCatching { it.stop(); it.shutdown() } }
         service = null
+        locked?.stop()
+        locked = null
     }
 
     /** Set by the presence service: restarts wake listening when it should be running. */

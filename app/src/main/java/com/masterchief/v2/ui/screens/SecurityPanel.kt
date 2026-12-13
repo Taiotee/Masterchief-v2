@@ -88,7 +88,7 @@ fun SecurityPanel(sec: SecuritySettings) {
         if (!hasMic()) { mic.launch(Manifest.permission.RECORD_AUDIO); return }
         job = scope.launch {
             message = null; testResult = null
-            val samples = mutableListOf<DoubleArray>()
+            val samples = mutableListOf<VoicePrint.Vec>()
             WakeWord.pausedWhile {
                 var i = 0
                 var tries = 0
@@ -122,7 +122,7 @@ fun SecurityPanel(sec: SecuritySettings) {
             val c = WakeWord.pausedWhile { VoicePrint.capture(context, onLevel = { level = it }) }
             level = 0f; step = -1
             when (c) {
-                is VoicePrint.Capture.Ok -> testResult = VoicePrint.cosineDistance(c.vector, p.mean) to VoicePrint.limit(p, sec.voiceStrictness)
+                is VoicePrint.Capture.Ok -> testResult = VoicePrint.score(p, c.vector, sec.voiceStrictness)
                 is VoicePrint.Capture.Failed -> message = "⚠ ${c.reason}"
             }
         }
@@ -180,7 +180,7 @@ fun SecurityPanel(sec: SecuritySettings) {
             }
             else -> {
                 val p = print
-                Readout("Voiceprint", if (p == null) "NOT RECORDED" else "ENROLLED · ${p.samples.size} PHRASES", valueColor = if (p == null) Spartan.Danger else Spartan.Ok)
+                Readout("Voiceprint", if (p == null) "NOT RECORDED" else "ENROLLED · ${p.count} PHRASES", valueColor = if (p == null) Spartan.Danger else Spartan.Ok)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HoloButton(if (p == null) "Record my voice" else "Re-record", Modifier.weight(1f), filled = p == null) { enroll() }

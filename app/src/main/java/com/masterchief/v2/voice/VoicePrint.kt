@@ -21,12 +21,19 @@ import org.json.JSONObject
 import org.vosk.Recognizer
 import org.vosk.SpeakerModel
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
- * Voice signature. A small offline speaker-recognition model turns each spoken phrase into
- * a "voice vector"; the user records a few wake phrases to build their voiceprint, and the
- * wake word then only answers when a new phrase is close enough to it. Runs on the phone.
+ * Voice signature. Each spoken phrase is recorded whole (start to end of speech), then turned into
+ * two "voice vectors":
+ *  - x: the offline speaker-recognition model's vector (best, but it can refuse very short clips), and
+ *  - s: a voice-timbre fingerprint computed here (MFCC statistics) that always works.
+ * The user records a few wake phrases to build a voiceprint; the wake word then only answers when a new
+ * phrase is close enough to it. Everything runs on the phone.
  *
  * This is a convenience filter (stops the TV or other people waking Cortana), not a lock:
  * a recording of the user could pass it. Sensitive actions use the fingerprint instead.
@@ -35,10 +42,11 @@ object VoicePrint {
 
     private const val MODEL_NAME = "vosk-model-spk-0.4"
     private const val MODEL_URL = "https://alphacephei.com/vosk/models/$MODEL_NAME.zip"
-    private const val FILE = "voiceprint.json"
+    private const val FILE = "voiceprint2.json"
+    private const val RATE = 16000
 
     /** The phrases recorded during enrolment (same kind of audio as the wake word). */
-    val PROMPTS = listOf("Hey Cortana", "Master Chief", "Cortana", "Chief", "Hey Cortana", "Master Chief")
+    val PROMPTS = listOf("Hey Cortana", "Master Chief", "Hey Cortana", "Chief", "Cortana", "Master Chief")
 
     // ---------------- speaker model ----------------
 
@@ -70,12 +78,165 @@ object VoicePrint {
     @Synchronized
     private fun speakerModel(context: Context): SpeakerModel? {
         if (!modelPresent(context)) return null
-        return speaker ?: SpeakerModel(modelDir(context).absolutePath).also { speaker = it }
+        return speaker ?: runCatching { SpeakerModel(modelDir(context).absolutePath) }.getOrNull()?.also { speaker = it }
+    }
+
+    // ---------------- voice vectors ----------------
+
+    /** One phrase's voice: [x] from the speaker model (may be null), [s] the built-in timbre fingerprint. */
+    class Vec(val x: DoubleArray?, val s: DoubleArray)
+
+    /** Turns a clip of 16 kHz audio into a voice vector (null if there's too little speech). Blocking. */
+    fun embed(context: Context, pcm: ShortArray, len: Int): Vec? {
+        val s = timbre(pcm, len) ?: return null
+        val x = runCatching { xvector(context, pcm, len) }.getOrNull()
+        return Vec(x, s)
+    }
+
+    /** The speaker model's vector, averaged over every stretch of speech in the clip. */
+    private fun xvector(context: Context, pcm: ShortArray, len: Int): DoubleArray? {
+        val spk = speakerModel(context) ?: return null
+        val m = WakeWord.loadModel(context) ?: return null
+        val rec = Recognizer(m, RATE.toFloat())
+        try {
+            rec.setSpeakerModel(spk)
+            val pad = ShortArray(RATE / 4)
+            val parts = mutableListOf<Pair<DoubleArray, Int>>()
+            fun take(json: String) {
+                val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+                val v = o.optJSONArray("spk")?.toDoubles()?.takeIf { it.isNotEmpty() } ?: return
+                parts += v to o.optInt("spk_frames", 10).coerceAtLeast(1)
+            }
+            if (rec.acceptWaveForm(pad, pad.size)) take(rec.result)
+            var i = 0
+            while (i < len) {
+                val n = minOf(1600, len - i)
+                val chunk = pcm.copyOfRange(i, i + n)
+                if (rec.acceptWaveForm(chunk, n)) take(rec.result)
+                i += n
+            }
+            if (rec.acceptWaveForm(pad, pad.size)) take(rec.result)
+            take(rec.finalResult)
+            if (parts.isEmpty()) return null
+            val total = parts.sumOf { it.second }.toDouble()
+            val out = DoubleArray(parts.first().first.size)
+            parts.forEach { (v, w) -> for (k in out.indices) if (k < v.size) out[k] += v[k] * w / total }
+            return out
+        } finally {
+            rec.close()
+        }
+    }
+
+    // ---- built-in timbre fingerprint: mean and spread of MFCCs over the voiced frames ----
+
+    private const val FRAME = 400       // 25 ms
+    private const val HOP = 160         // 10 ms
+    private const val NFFT = 512
+    private const val BANDS = 32
+    private const val CEPS = 19
+
+    private val window by lazy { DoubleArray(FRAME) { 0.54 - 0.46 * cos(2 * PI * it / (FRAME - 1)) } }
+    private val melBank: Array<DoubleArray> by lazy {
+        fun mel(f: Double) = 2595 * log10(1 + f / 700)
+        fun hz(m: Double) = 700 * (Math.pow(10.0, m / 2595) - 1)
+        val lo = mel(100.0); val hi = mel(7600.0)
+        val pts = DoubleArray(BANDS + 2) { hz(lo + (hi - lo) * it / (BANDS + 1)) * NFFT / RATE }
+        Array(BANDS) { b ->
+            DoubleArray(NFFT / 2 + 1) { k ->
+                val l = pts[b]; val c = pts[b + 1]; val r = pts[b + 2]
+                when {
+                    k < l || k > r -> 0.0
+                    k <= c -> (k - l) / (c - l).coerceAtLeast(1e-9)
+                    else -> (r - k) / (r - c).coerceAtLeast(1e-9)
+                }
+            }
+        }
+    }
+    private val dct: Array<DoubleArray> by lazy {
+        Array(CEPS) { c -> DoubleArray(BANDS) { b -> cos(PI * (c + 1) * (b + 0.5) / BANDS) } }
+    }
+
+    private fun timbre(pcm: ShortArray, len: Int): DoubleArray? {
+        if (len < FRAME * 4) return null
+        val nFrames = (len - FRAME) / HOP + 1
+        val energy = DoubleArray(nFrames)
+        val ceps = Array(nFrames) { DoubleArray(CEPS) }
+        val re = DoubleArray(NFFT); val im = DoubleArray(NFFT)
+        val logMel = DoubleArray(BANDS)
+        for (f in 0 until nFrames) {
+            val off = f * HOP
+            var e = 0.0
+            for (i in 0 until NFFT) {
+                if (i < FRAME) {
+                    val cur = pcm[off + i].toDouble()
+                    val prev = if (i > 0) pcm[off + i - 1].toDouble() else cur
+                    re[i] = (cur - 0.97 * prev) * window[i]
+                    e += cur * cur
+                } else re[i] = 0.0
+                im[i] = 0.0
+            }
+            energy[f] = 10 * log10(e / FRAME + 1e-9)
+            fft(re, im)
+            for (b in 0 until BANDS) {
+                var sum = 0.0
+                val w = melBank[b]
+                for (k in 0..NFFT / 2) if (w[k] != 0.0) sum += w[k] * (re[k] * re[k] + im[k] * im[k])
+                logMel[b] = ln(sum + 1e-6)
+            }
+            for (c in 0 until CEPS) {
+                var v = 0.0
+                for (b in 0 until BANDS) v += dct[c][b] * logMel[b]
+                ceps[f][c] = v
+            }
+        }
+        val maxE = energy.maxOrNull() ?: return null
+        val voiced = (0 until nFrames).filter { energy[it] > maxE - 22 && energy[it] > 42 }
+        if (voiced.size < 15) return null
+        val mean = DoubleArray(CEPS); val sd = DoubleArray(CEPS)
+        voiced.forEach { f -> for (c in 0 until CEPS) mean[c] += ceps[f][c] / voiced.size }
+        voiced.forEach { f -> for (c in 0 until CEPS) { val d = ceps[f][c] - mean[c]; sd[c] += d * d / voiced.size } }
+        // higher coefficients are naturally small: lift them so each counts
+        return DoubleArray(CEPS * 2) { i ->
+            if (i < CEPS) mean[i] * (1 + i * 0.35) else sqrt(sd[i - CEPS]) * (1 + (i - CEPS) * 0.35) * 0.5
+        }
+    }
+
+    private fun fft(re: DoubleArray, im: DoubleArray) {
+        val n = re.size
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+            j = j xor bit
+            if (i < j) { val tr = re[i]; re[i] = re[j]; re[j] = tr; val ti = im[i]; im[i] = im[j]; im[j] = ti }
+        }
+        var len = 2
+        while (len <= n) {
+            val ang = -2 * PI / len
+            val wr = cos(ang); val wi = kotlin.math.sin(ang)
+            var i = 0
+            while (i < n) {
+                var cr = 1.0; var ci = 0.0
+                for (k in 0 until len / 2) {
+                    val ur = re[i + k]; val ui = im[i + k]
+                    val vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci
+                    val vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr
+                    re[i + k] = ur + vr; im[i + k] = ui + vi
+                    re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi
+                    val nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr
+                }
+                i += len
+            }
+            len = len shl 1
+        }
     }
 
     // ---------------- voiceprint ----------------
 
-    data class Print(val samples: List<DoubleArray>, val mean: DoubleArray, val selfMax: Double, val created: Long)
+    class Kind(val samples: List<DoubleArray>, val mean: DoubleArray, val selfMax: Double, val selfMean: Double)
+    class Print(val x: Kind?, val s: Kind, val created: Long) {
+        val count get() = s.samples.size
+    }
 
     private val _print = MutableStateFlow<Print?>(null)
     val print: StateFlow<Print?> = _print.asStateFlow()
@@ -84,114 +245,149 @@ object VoicePrint {
         val f = File(context.filesDir, FILE)
         if (!f.exists()) return null
         val o = JSONObject(f.readText())
-        val samples = o.getJSONArray("samples").let { a -> (0 until a.length()).map { a.getJSONArray(it).toDoubles() } }
-        build(samples, o.optLong("created"))
+        fun list(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONArray(it).toDoubles() } }
+        val s = list("s") ?: return null
+        val x = list("x")?.takeIf { it.size == s.size }
+        Print(x?.let { kind(it) }, kind(s), o.optLong("created"))
     }.getOrNull()
-
-    private fun save(context: Context, p: Print) {
-        val o = JSONObject()
-            .put("samples", JSONArray().apply { p.samples.forEach { put(JSONArray(it.toList())) } })
-            .put("created", p.created)
-        File(context.filesDir, FILE).writeText(o.toString())
-    }
 
     fun delete(context: Context) {
         File(context.filesDir, FILE).delete()
+        File(context.filesDir, "voiceprint.json").delete()
         _print.value = null
     }
 
-    private fun build(samples: List<DoubleArray>, created: Long): Print {
+    private fun kind(samples: List<DoubleArray>): Kind {
         val mean = mean(samples)
-        // How far each sample sits from the others: the natural spread of the user's own voice.
+        // how far each sample sits from the others: the natural spread of the user's own voice
         val self = samples.indices.map { i ->
             val others = samples.filterIndexed { j, _ -> j != i }
             if (others.isEmpty()) 0.0 else cosineDistance(samples[i], mean(others))
         }
-        return Print(samples, mean, self.maxOrNull() ?: 0.0, created)
+        return Kind(samples, mean, self.maxOrNull() ?: 0.0, if (self.isEmpty()) 0.0 else self.average())
     }
 
-    fun enroll(context: Context, samples: List<DoubleArray>): Print {
-        val p = build(samples, System.currentTimeMillis())
-        save(context, p)
+    fun enroll(context: Context, samples: List<Vec>): Print {
+        val xs = samples.mapNotNull { it.x }
+        val p = Print(if (xs.size == samples.size && xs.size >= 3) kind(xs) else null, kind(samples.map { it.s }), System.currentTimeMillis())
+        val o = JSONObject().put("created", p.created)
+            .put("s", JSONArray().apply { p.s.samples.forEach { put(JSONArray(it.toList())) } })
+        p.x?.let { k -> o.put("x", JSONArray().apply { k.samples.forEach { put(JSONArray(it.toList())) } }) }
+        File(context.filesDir, FILE).writeText(o.toString())
         _print.value = p
         return p
     }
 
-    /** The acceptance limit for a strictness of 0 (relaxed) … 1 (strict). */
-    fun limit(p: Print, strictness: Float): Double {
-        val factor = 1.45 - 0.6 * strictness.coerceIn(0f, 1f) // 1.45 … 0.85
-        return ((p.selfMax + 0.06) * factor).coerceIn(0.12, 0.85)
+    /**
+     * How close a phrase is to the voiceprint: (distance, limit) — it matches when distance ≤ limit.
+     * Uses the speaker model's vector when both sides have one, otherwise the timbre fingerprint.
+     */
+    fun score(p: Print, v: Vec, strictness: Float): Pair<Double, Double> {
+        val st = strictness.coerceIn(0f, 1f).toDouble()
+        val px = p.x
+        val vx = v.x
+        return if (px != null && vx != null) {
+            val factor = 1.45 - 0.6 * st // 1.45 … 0.85
+            cosineDistance(vx, px.mean) to ((px.selfMax + 0.06) * factor).coerceIn(0.12, 0.85)
+        } else {
+            val factor = 1.7 - 0.7 * st  // 1.7 … 1.0
+            val base = maxOf(p.s.selfMax, p.s.selfMean * 1.6) + 0.004
+            cosineDistance(v.s, p.s.mean) to (base * factor).coerceIn(0.006, 0.6)
+        }
     }
 
     /** What the wake word needs to check a voice. */
-    class Lock(val model: SpeakerModel, val mean: DoubleArray, val limit: Double, val key: String) {
-        fun distance(v: DoubleArray) = cosineDistance(v, mean)
+    class Lock(val print: Print, val strictness: Float, val key: String) {
+        fun check(v: Vec) = score(print, v, strictness)
     }
 
     /** The active voice lock, or null if it's off or not set up. */
     fun lockFor(context: Context, sec: SecuritySettings): Lock? {
         if (!sec.voiceLock) return null
         val p = _print.value ?: load(context)?.also { _print.value = it } ?: return null
-        val m = runCatching { speakerModel(context) }.getOrNull() ?: return null
-        val limit = limit(p, sec.voiceStrictness)
-        return Lock(m, p.mean, limit, "${p.created}:${"%.3f".format(limit)}")
+        return Lock(p, sec.voiceStrictness, "${p.created}:${"%.2f".format(sec.voiceStrictness)}")
     }
 
     // ---------------- recording one phrase ----------------
 
     sealed interface Capture {
-        data class Ok(val text: String, val vector: DoubleArray, val persona: Persona?) : Capture
+        data class Ok(val text: String, val vector: Vec, val persona: Persona?) : Capture
         data class Failed(val reason: String) : Capture
     }
 
-    fun vectorOf(result: JSONObject): DoubleArray? =
-        result.optJSONArray("spk")?.toDoubles()?.takeIf { it.isNotEmpty() && result.optInt("spk_frames", 100) >= 20 }
-
     /**
-     * Records one wake phrase (up to [maxMs]) and returns its voice vector.
-     * The caller must pause the wake word first (the microphone can't be shared).
+     * Records one phrase: waits for speech, keeps going until you stop talking (or [maxMs]), then
+     * works out its voice vector from the whole clip. The caller must pause the wake word first.
      */
     @SuppressLint("MissingPermission")
-    suspend fun capture(context: Context, maxMs: Long = 4500, onLevel: (Float) -> Unit = {}): Capture = withContext(Dispatchers.IO) {
+    suspend fun capture(context: Context, maxMs: Long = 6000, onLevel: (Float) -> Unit = {}): Capture = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return@withContext Capture.Failed("Microphone permission is off")
-        val m = WakeWord.loadModel(context) ?: return@withContext Capture.Failed("Install the wake word engine first (Systems → Voice)")
-        val spk = speakerModel(context) ?: return@withContext Capture.Failed("Install the voice signature engine first")
-        val rec = Recognizer(m, 16000f, WakeWord.GRAMMAR)
-        rec.setSpeakerModel(spk)
-        val minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 8192))
+        val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 8192))
+        val chunks = mutableListOf<ShortArray>()
+        var startChunk = -1
+        var lastLoud = -1
+        var loudCount = 0
         try {
-            if (ar.state != AudioRecord.STATE_INITIALIZED) return@withContext Capture.Failed("Microphone is busy")
+            if (ar.state != AudioRecord.STATE_INITIALIZED) return@withContext Capture.Failed("Microphone is busy — close other apps using it")
             ar.startRecording()
-            val buf = ShortArray(1600) // 100 ms
             val end = System.currentTimeMillis() + maxMs
-            var result: JSONObject? = null
+            var noise = 0.0
             while (System.currentTimeMillis() < end) {
                 ensureActive()
+                val buf = ShortArray(1600) // 100 ms
                 val n = ar.read(buf, 0, buf.size)
                 if (n <= 0) continue
+                val chunk = if (n == buf.size) buf else buf.copyOf(n)
+                chunks += chunk
                 var sum = 0.0
-                for (i in 0 until n) sum += buf[i] * buf[i].toDouble()
-                onLevel((sqrt(sum / n) / 6000.0).toFloat().coerceIn(0f, 1f))
-                if (rec.acceptWaveForm(buf, n)) {
-                    val r = JSONObject(rec.result)
-                    if (r.optString("text").isNotBlank() && r.has("spk")) { result = r; break }
-                }
-            }
-            val r = result ?: JSONObject(rec.finalResult)
-            val text = r.optString("text")
-            val v = vectorOf(r)
-            when {
-                text.isBlank() || text == "[unk]" -> Capture.Failed("Didn't catch a wake phrase — say it clearly")
-                v == null -> Capture.Failed("Too short — say the whole phrase")
-                else -> Capture.Ok(text, v, WakeWord.personaIn(text))
+                for (s in chunk) sum += s * s.toDouble()
+                val rms = sqrt(sum / n)
+                onLevel((rms / 5000.0).toFloat().coerceIn(0f, 1f))
+                val idx = chunks.size - 1
+                if (idx < 3) { noise = maxOf(noise, rms); continue }     // first 300 ms: learn the room's noise
+                val threshold = maxOf(noise * 2.5, 300.0)
+                if (rms > threshold) {
+                    if (startChunk < 0) startChunk = idx
+                    lastLoud = idx; loudCount++
+                } else if (startChunk >= 0 && idx - lastLoud >= 8) break   // 0.8 s of quiet after speaking
             }
         } catch (e: Exception) {
-            Capture.Failed(e.message ?: "Recording failed")
+            return@withContext Capture.Failed(e.message ?: "Recording failed")
         } finally {
             runCatching { ar.stop() }
             ar.release()
+        }
+        onLevel(0f)
+        if (startChunk < 0) return@withContext Capture.Failed("Didn't hear you — speak a little louder, about a hand's length from the phone")
+        if (loudCount < 3) return@withContext Capture.Failed("Too short — say the whole phrase, a bit slower")
+        val from = maxOf(0, startChunk - 3)
+        val to = minOf(chunks.size, lastLoud + 4)
+        val parts = chunks.subList(from, to)
+        val clip = ShortArray(parts.sumOf { it.size })
+        var o = 0
+        parts.forEach { c -> c.copyInto(clip, o); o += c.size }
+        val vec = embed(context, clip, clip.size) ?: return@withContext Capture.Failed("Too short or too quiet — say the whole phrase clearly")
+        val text = runCatching { phrase(context, clip) }.getOrDefault("")
+        Capture.Ok(text, vec, WakeWord.personaIn(text))
+    }
+
+    /** Which wake phrase was said in a clip ("" if unsure). */
+    private fun phrase(context: Context, clip: ShortArray): String {
+        val m = WakeWord.loadModel(context) ?: return ""
+        val rec = Recognizer(m, RATE.toFloat(), WakeWord.GRAMMAR)
+        try {
+            val texts = mutableListOf<String>()
+            var i = 0
+            while (i < clip.size) {
+                val n = minOf(1600, clip.size - i)
+                if (rec.acceptWaveForm(clip.copyOfRange(i, i + n), n)) texts += JSONObject(rec.result).optString("text")
+                i += n
+            }
+            texts += JSONObject(rec.finalResult).optString("text")
+            return texts.filter { it.isNotBlank() && it != "[unk]" }.joinToString(" ")
+        } finally {
             rec.close()
         }
     }
