@@ -236,8 +236,9 @@ object SolWallet {
         if (list.isEmpty()) return "No wallet is being watched. Give me a Solana address to watch (watch-only — I never hold keys)."
         val usdTo = Market.usdTo(c)
         val fiat = Market.fiat(c).uppercase()
-        return list.joinToString("\n\n") { a ->
-            if (!valid(a)) return@joinToString "${short(a)}: not a valid Solana address."
+        val parts = mutableListOf<String>()
+        for (a in list) parts += run part@{
+            if (!valid(a)) return@part "${short(a)}: not a valid Solana address."
             val label = watched(c).firstOrNull { it.address == a }?.label?.let { "$it " } ?: ""
             runCatching {
                 val h = holdings(c, a)
@@ -254,6 +255,7 @@ object SolWallet {
                 sb.toString().trim()
             }.getOrElse { "WALLET ${short(a)}: couldn't read it right now (${it.message})." }
         }
+        return parts.joinToString("\n\n")
     }
 
     /** Background: tell the user when a watched wallet's SOL balance changes. */
