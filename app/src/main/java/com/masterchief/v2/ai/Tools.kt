@@ -4,6 +4,10 @@ import android.content.Context
 import com.masterchief.v2.SpartanApp
 import com.masterchief.v2.actions.Approvals
 import com.masterchief.v2.email.Mail
+import com.masterchief.v2.email.MailConfig
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import com.masterchief.v2.phone.Apps
 import com.masterchief.v2.phone.PhoneData
 import com.masterchief.v2.phone.QuickReply
@@ -89,9 +93,10 @@ object PhoneTools {
         // ---- email (the user's own mailbox) ----
         ToolSpec(
             "get_emails",
-            "List emails in the user's inbox, newest first. Each line starts with [email ID].",
+            "List emails in the user's inboxes (all linked accounts unless one is named), newest first. Each line starts with [email ID].",
             schema(
-                Triple("limit", "integer", "How many (default 10, max 50)"),
+                Triple("account", "string", "Only this account, e.g. Yahoo, Gmail or an address (default: all)"),
+                Triple("limit", "integer", "How many per account (default 10, max 50)"),
                 Triple("query", "string", "Only emails whose sender, subject or text contains this"),
                 Triple("unread_only", "boolean", "Only unread emails"),
                 Triple("since_days", "integer", "Only from the last N days"),
@@ -100,13 +105,14 @@ object PhoneTools {
         ToolSpec(
             "read_email",
             "Read the full text of one email by its ID from get_emails.",
-            schema(Triple("id", "integer", "The email ID"), required = listOf("id")), "email"
+            schema(Triple("id", "string", "The email ID exactly as shown, e.g. 1-48213"), required = listOf("id")), "email"
         ),
         ToolSpec(
             "send_email",
             "Draft a NEW email from the user's address. It is shown to the user and only sent when they tap Send. " +
                 "Look up addresses with search_contacts if needed. Write in the user's voice, ready to send.",
             schema(
+                Triple("from", "string", "Which of the user's accounts to send from, e.g. Yahoo or Gmail (default: primary)"),
                 Triple("to", "string", "Recipient email address(es), comma-separated"),
                 Triple("subject", "string", "Subject line"),
                 Triple("body", "string", "The full email text"),
@@ -115,9 +121,9 @@ object PhoneTools {
         ),
         ToolSpec(
             "reply_email",
-            "Draft a reply to an email (by ID), threaded with a Re: subject. Shown to the user and only sent when they tap Send.",
+            "Draft a reply to an email (by ID), threaded with a Re: subject, sent from the account it arrived in. Shown to the user and only sent when they tap Send.",
             schema(
-                Triple("id", "integer", "The email ID to reply to"),
+                Triple("id", "string", "The email ID to reply to, exactly as shown, e.g. 1-48213"),
                 Triple("body", "string", "The full reply text"),
                 Triple("reply_all", "boolean", "Reply to everyone on the email"),
                 required = listOf("id", "body"),
@@ -155,28 +161,63 @@ object PhoneTools {
     private const val NO_MAIL =
         "NO EMAIL ACCOUNT: tell the user to connect their mailbox in Spartan OS → Systems → Email (Gmail needs an app password)."
 
+    private fun pick(accounts: List<MailConfig>, name: String?): MailConfig? =
+        if (name.isNullOrBlank()) accounts.first()
+        else accounts.firstOrNull { it.address.equals(name, true) }
+            ?: accounts.firstOrNull { it.label.equals(name, true) }
+            ?: accounts.firstOrNull { it.address.contains(name, true) || it.label.contains(name, true) }
+
+    /** "2-48213" → (second account, uid 48213). A bare number means the primary account. */
+    private fun parseId(accounts: List<MailConfig>, id: String?): Pair<MailConfig, Long>? {
+        val raw = id?.trim()?.removePrefix("email")?.trim() ?: return null
+        val parts = raw.split('-', ':', '.')
+        return if (parts.size >= 2) {
+            val acc = parts[0].toIntOrNull()?.let { accounts.getOrNull(it - 1) } ?: return null
+            parts[1].toLongOrNull()?.let { acc to it }
+        } else raw.toLongOrNull()?.let { accounts.first() to it }
+    }
+
     private suspend fun email(
         context: Context, name: String, args: JsonObject,
         int: (String, Int) -> Int, str: (String) -> String?, bool: (String) -> Boolean,
     ): String {
-        val c = SpartanApp.instance.settings.current().mail
-        if (!c.isSet) return NO_MAIL
+        val accounts = SpartanApp.instance.settings.current().mailAccounts
+        if (accounts.isEmpty()) return NO_MAIL
         return when (name) {
-            "get_emails" -> Mail.list(c, int("limit", 10), str("query"), bool("unread_only"), (args["since_days"] as? JsonPrimitive)?.intOrNull)
-            "read_email" -> Mail.read(c, int("id", -1).toLong())
+            "get_emails" -> {
+                val only = str("account")
+                val targets = if (only == null) accounts else listOfNotNull(pick(accounts, only))
+                if (targets.isEmpty()) return "No linked account matches \"$only\". Linked: " + accounts.joinToString { "${it.label} (${it.address})" }
+                coroutineScope {
+                    targets.map { acc ->
+                        async {
+                            val n = accounts.indexOf(acc) + 1
+                            "== ${acc.label} · ${acc.address}${if (n == 1) " (primary)" else ""} ==\n" +
+                                Mail.list(acc, int("limit", 10), str("query"), bool("unread_only"), (args["since_days"] as? JsonPrimitive)?.intOrNull, "$n-")
+                        }
+                    }.awaitAll()
+                }.joinToString("\n\n")
+            }
+            "read_email" -> {
+                val (acc, uid) = parseId(accounts, str("id")) ?: return "Unknown email id. Use the id exactly as shown by get_emails."
+                Mail.read(acc, uid)
+            }
             "send_email" -> {
+                val from = pick(accounts, str("from")) ?: return "No linked account matches \"${str("from")}\"."
                 val to = str("to") ?: return "Missing recipient."
                 val subject = str("subject") ?: ""
                 val body = str("body") ?: return "Missing body."
-                Approvals.request(context, "EMAIL", "Email to $to · $subject", body) { Mail.send(c, to, subject, body, null) }
+                Approvals.request(context, "EMAIL", "${from.label} → $to · $subject", body) { Mail.send(from, to, subject, body, null) }
                 PENDING
             }
             "reply_email" -> {
-                val id = int("id", -1).toLong()
+                val (acc, uid) = parseId(accounts, str("id")) ?: return "Unknown email id. Use the id exactly as shown by get_emails."
                 val body = str("body") ?: return "Missing body."
-                val about = Mail.describe(c, id) ?: return "No email with id $id."
+                val about = Mail.describe(acc, uid) ?: return "No email with that id."
                 val all = bool("reply_all")
-                Approvals.request(context, "EMAIL", (if (all) "Reply all · " else "Reply · ") + about, body) { Mail.send(c, null, null, body, id, all) }
+                Approvals.request(context, "EMAIL", "${acc.label} · " + (if (all) "Reply all · " else "Reply · ") + about, body) {
+                    Mail.send(acc, null, null, body, uid, all)
+                }
                 PENDING
             }
             else -> "Unknown tool $name"

@@ -26,7 +26,8 @@ data class SpartanSettings(
     val overlayOn: Boolean = false,
     val bootAnimationOn: Boolean = true,
     val voice: VoiceSettings = VoiceSettings(),
-    val mail: com.masterchief.v2.email.MailConfig = com.masterchief.v2.email.MailConfig("", "", "", "", 465),
+    /** Linked mailboxes; the first one is the primary (used for new emails). */
+    val mailAccounts: List<com.masterchief.v2.email.MailConfig> = emptyList(),
     val importantEmailAlerts: Boolean = true,
 ) {
     fun keyFor(provider: Provider): String = when (provider) {
@@ -80,6 +81,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val mailSmtp = stringPreferencesKey("mail_smtp")
         val mailSmtpPort = stringPreferencesKey("mail_smtp_port")
         val mailAlerts = booleanPreferencesKey("mail_important_alerts")
+        val mailAccounts = stringPreferencesKey("mail_accounts_enc")
     }
 
     val settings: Flow<SpartanSettings> = context.dataStore.data.map { it.toSettings() }
@@ -96,13 +98,16 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         soundsOn = this[Keys.sounds] ?: true,
         overlayOn = this[Keys.overlay] ?: false,
         bootAnimationOn = this[Keys.boot] ?: true,
-        mail = com.masterchief.v2.email.MailConfig(
-            address = this[Keys.mailAddress] ?: "",
-            password = secure.decrypt(this[Keys.mailPassword] ?: ""),
-            imapHost = this[Keys.mailImap] ?: "",
-            smtpHost = this[Keys.mailSmtp] ?: "",
-            smtpPort = this[Keys.mailSmtpPort]?.toIntOrNull() ?: 465,
-        ),
+        mailAccounts = this[Keys.mailAccounts]?.let { com.masterchief.v2.email.MailConfig.decodeList(secure.decrypt(it)) }
+            ?: listOf(
+                com.masterchief.v2.email.MailConfig(
+                    address = this[Keys.mailAddress] ?: "",
+                    password = secure.decrypt(this[Keys.mailPassword] ?: ""),
+                    imapHost = this[Keys.mailImap] ?: "",
+                    smtpHost = this[Keys.mailSmtp] ?: "",
+                    smtpPort = this[Keys.mailSmtpPort]?.toIntOrNull() ?: 465,
+                )
+            ).filter { it.isSet },
         importantEmailAlerts = this[Keys.mailAlerts] ?: true,
         voice = VoiceSettings().let { d ->
             VoiceSettings(
@@ -153,18 +158,27 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         }
     }
 
-    suspend fun setMail(c: com.masterchief.v2.email.MailConfig) {
+    private suspend fun saveMail(list: List<com.masterchief.v2.email.MailConfig>) {
         context.dataStore.edit {
-            it[Keys.mailAddress] = c.address.trim()
-            it[Keys.mailPassword] = secure.encrypt(c.password.replace(" ", "").trim())
-            it[Keys.mailImap] = c.imapHost.trim()
-            it[Keys.mailSmtp] = c.smtpHost.trim()
-            it[Keys.mailSmtpPort] = c.smtpPort.toString()
+            it[Keys.mailAccounts] = secure.encrypt(com.masterchief.v2.email.MailConfig.encodeList(list))
+            it.remove(Keys.mailAddress); it.remove(Keys.mailPassword); it.remove(Keys.mailImap); it.remove(Keys.mailSmtp); it.remove(Keys.mailSmtpPort)
         }
     }
 
-    suspend fun clearMail() = context.dataStore.edit {
-        it.remove(Keys.mailAddress); it.remove(Keys.mailPassword); it.remove(Keys.mailImap); it.remove(Keys.mailSmtp); it.remove(Keys.mailSmtpPort)
+    /** Adds a mailbox, or updates it if that address is already linked. */
+    suspend fun addMail(c: com.masterchief.v2.email.MailConfig) {
+        val clean = c.copy(address = c.address.trim(), password = c.password.replace(" ", "").trim(), imapHost = c.imapHost.trim(), smtpHost = c.smtpHost.trim())
+        val list = current().mailAccounts
+        val i = list.indexOfFirst { it.address.equals(clean.address, true) }
+        saveMail(if (i >= 0) list.toMutableList().also { it[i] = clean } else list + clean)
+    }
+
+    suspend fun removeMail(address: String) = saveMail(current().mailAccounts.filterNot { it.address.equals(address, true) })
+
+    suspend fun makePrimaryMail(address: String) {
+        val list = current().mailAccounts
+        val a = list.firstOrNull { it.address.equals(address, true) } ?: return
+        saveMail(listOf(a) + (list - a))
     }
 
     suspend fun setImportantEmailAlerts(on: Boolean) = context.dataStore.edit { it[Keys.mailAlerts] = on }

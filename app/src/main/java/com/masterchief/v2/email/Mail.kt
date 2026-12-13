@@ -37,6 +37,25 @@ data class MailConfig(
     val smtpPort: Int,
 ) {
     val isSet get() = address.isNotBlank() && password.isNotBlank() && imapHost.isNotBlank() && smtpHost.isNotBlank()
+
+    /** "Yahoo", "Gmail", or the address's domain. */
+    val label: String get() = MailPreset.of(this).takeIf { it != MailPreset.CUSTOM }?.label ?: address.substringAfter('@')
+
+    companion object {
+        fun encodeList(list: List<MailConfig>): String = org.json.JSONArray().apply {
+            list.forEach {
+                put(org.json.JSONObject().put("a", it.address).put("p", it.password).put("i", it.imapHost).put("s", it.smtpHost).put("n", it.smtpPort))
+            }
+        }.toString()
+
+        fun decodeList(json: String): List<MailConfig> = runCatching {
+            val arr = org.json.JSONArray(json)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                MailConfig(o.getString("a"), o.getString("p"), o.getString("i"), o.getString("s"), o.optInt("n", 465))
+            }.filter { it.isSet }
+        }.getOrDefault(emptyList())
+    }
 }
 
 enum class MailPreset(val label: String, val imap: String, val smtp: String, val smtpPort: Int, val help: String, val helpUrl: String?) {
@@ -62,7 +81,7 @@ enum class MailPreset(val label: String, val imap: String, val smtp: String, val
             val d = address.substringAfter('@', "").lowercase()
             return when {
                 d == "gmail.com" || d == "googlemail.com" -> GMAIL
-                d.startsWith("yahoo.") || d == "ymail.com" -> YAHOO
+                d.startsWith("yahoo.") || d == "ymail.com" || d == "rocketmail.com" -> YAHOO
                 d == "icloud.com" || d == "me.com" || d == "mac.com" -> ICLOUD
                 else -> CUSTOM
             }
@@ -145,7 +164,7 @@ object Mail {
     }
 
     /** Lists inbox messages, newest first. */
-    suspend fun list(c: MailConfig, limit: Int, query: String?, unreadOnly: Boolean, sinceDays: Int?): String = withContext(Dispatchers.IO) {
+    suspend fun list(c: MailConfig, limit: Int, query: String?, unreadOnly: Boolean, sinceDays: Int?, idPrefix: String = ""): String = withContext(Dispatchers.IO) {
         try {
             withInbox(c) { f, _ ->
                 val n = limit.coerceIn(1, 50)
@@ -164,7 +183,7 @@ object Mail {
                 val uf = f as UIDFolder
                 msgs.reversed().joinToString("\n") { m ->
                     val unread = !m.isSet(Flags.Flag.SEEN)
-                    "[email ${uf.getUID(m)}] ${m.receivedDate?.let(fmt::format) ?: ""} · From: ${addr(m.from)} · Subject: ${m.subject ?: "(no subject)"}" +
+                    "[email $idPrefix${uf.getUID(m)}] ${m.receivedDate?.let(fmt::format) ?: ""} · From: ${addr(m.from)} · Subject: ${m.subject ?: "(no subject)"}" +
                         if (unread) " (unread)" else ""
                 }
             }

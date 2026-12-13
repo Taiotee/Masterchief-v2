@@ -44,37 +44,56 @@ fun EmailPanel(settings: SpartanSettings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = SpartanApp.instance.settings
-    val saved = settings.mail
+    val accounts = settings.mailAccounts
 
-    var editing by remember(saved.isSet) { mutableStateOf(!saved.isSet) }
-    var address by remember { mutableStateOf(saved.address) }
+    var adding by remember(accounts.isEmpty()) { mutableStateOf(accounts.isEmpty()) }
+    var address by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var preset by remember { mutableStateOf(if (saved.isSet) MailPreset.of(saved) else MailPreset.GMAIL) }
-    var imap by remember { mutableStateOf(saved.imapHost) }
-    var smtp by remember { mutableStateOf(saved.smtpHost) }
-    var port by remember { mutableStateOf(saved.smtpPort.toString()) }
+    var preset by remember { mutableStateOf(MailPreset.YAHOO) }
+    var imap by remember { mutableStateOf(MailPreset.YAHOO.imap) }
+    var smtp by remember { mutableStateOf(MailPreset.YAHOO.smtp) }
+    var port by remember { mutableStateOf(MailPreset.YAHOO.smtpPort.toString()) }
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    HudPanel(title = "Email", trailing = if (saved.isSet) "LINKED" else "OFFLINE", accent = Spartan.Holo) {
-        if (saved.isSet && !editing) {
-            Text(saved.address, style = MaterialTheme.typography.titleSmall, color = Spartan.Ok)
+    HudPanel(title = "Email", trailing = if (accounts.isEmpty()) "OFFLINE" else "${accounts.size} LINKED", accent = Spartan.Holo) {
+        if (accounts.isNotEmpty()) {
             Text(
-                "Cortana can read, search and summarise your inbox, and draft emails and replies from this address. " +
-                    "Nothing is sent until you tap Send on the approval card.",
+                "Cortana reads and searches every linked inbox. Replies go out from the account the email arrived in; " +
+                    "new emails from your primary unless you say otherwise (“send it from Gmail”). Nothing is sent until you tap Send.",
                 style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HoloButton("Change", Modifier.weight(1f)) { editing = true; password = "" }
-                HoloButton("Disconnect", Modifier.weight(1f), accent = Spartan.Danger) {
-                    scope.launch { repo.clearMail(); status = "Disconnected" }
+            accounts.forEachIndexed { i, acc ->
+                HudPanel(Modifier.fillMaxWidth(), accent = if (i == 0) Spartan.Ok else Spartan.TextDim, contentPadding = 10.dp, cut = 8.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(acc.label.uppercase() + if (i == 0) " · PRIMARY" else "", style = MaterialTheme.typography.labelMedium, color = if (i == 0) Spartan.Ok else Spartan.TextDim)
+                            Text(acc.address, style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (i != 0) HoloButton("Make primary", Modifier.weight(1f), accent = Spartan.Ok) {
+                            scope.launch { repo.makePrimaryMail(acc.address); status = "${acc.address} is now primary" }
+                        }
+                        HoloButton("Remove", Modifier.weight(1f), accent = Spartan.Danger) {
+                            scope.launch { repo.removeMail(acc.address); status = "Removed ${acc.address}" }
+                        }
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
             }
-        } else {
+            if (!adding) HoloButton("+ Add another account", Modifier.fillMaxWidth()) {
+                adding = true; address = ""; password = ""; status = null
+            }
+        }
+        if (adding) {
             Text(
-                "Connect your mailbox so Cortana can read your email and reply for you (always ask-first).",
-                style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                if (accounts.isEmpty()) "Connect your mailbox so Cortana can read your email and reply for you (always ask-first)."
+                else "ADD ACCOUNT",
+                style = if (accounts.isEmpty()) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+                color = if (accounts.isEmpty()) Spartan.TextDim else Spartan.Holo
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -115,21 +134,21 @@ fun EmailPanel(settings: SpartanSettings) {
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (saved.isSet) HoloButton("Back", Modifier.weight(1f), accent = Spartan.TextDim) { editing = false }
+                if (accounts.isNotEmpty()) HoloButton("Cancel", Modifier.weight(1f), accent = Spartan.TextDim) { adding = false }
                 HoloButton(if (busy) "Connecting…" else "Connect", Modifier.weight(1f), filled = true, enabled = !busy) {
                     val p = if (preset == MailPreset.CUSTOM) null else preset
                     val cfg = MailConfig(
                         address.trim(), password.replace(" ", "").trim(),
                         p?.imap ?: imap.trim(), p?.smtp ?: smtp.trim(), p?.smtpPort ?: (port.toIntOrNull() ?: 465)
                     )
-                    if (!cfg.isSet) { status = "Fill in every field"; return@HoloButton }
+                    if (!cfg.isSet) { status = "⚠ Fill in every field"; return@HoloButton }
                     busy = true; status = "Testing sign-in…"
                     scope.launch {
                         val problem = Mail.test(cfg)
                         busy = false
                         if (problem == null) {
-                            repo.setMail(cfg); editing = false; password = ""
-                            status = "Connected ✓ — reading and sending both work"
+                            repo.addMail(cfg); adding = false; password = ""; address = ""
+                            status = "${cfg.address} connected ✓ — reading and sending both work"
                         } else status = "⚠ $problem"
                     }
                 }

@@ -28,7 +28,8 @@ object Personas {
           called?") instead of guessing. Only look up what the question needs.
         - If a tool says NO ACCESS, tell the user which permission to switch on in
           Systems → Phone Access.
-        - Email: get_emails / read_email read the user's own inbox. send_email and reply_email
+        - Email: get_emails / read_email read the user's own inboxes (several accounts may be
+          linked — the first is primary; email IDs look like 1-48213, use them exactly). send_email and reply_email
           draft emails; reply_to_notification drafts replies in chat apps (WhatsApp, Messages,
           Telegram…) for notifications marked "can reply". Drafts appear on an approval card
           and are sent ONLY when the user taps Send — so say "draft ready, tap Send", never
