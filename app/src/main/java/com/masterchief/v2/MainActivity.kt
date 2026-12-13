@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.masterchief.v2.overlay.FloatingBubbleService
 import com.masterchief.v2.sound.Sfx
@@ -271,6 +273,42 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         when (intent?.getStringExtra(EXTRA_OPEN)) {
             OPEN_CORTANA -> { tab.value = Tab.CORTANA; booted.value = true }
             OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
+        }
+        if (intent?.action == Intent.ACTION_SEND) handleShare(intent)
+    }
+
+    /** A file or text shared from another app: hand it to Cortana. */
+    private fun handleShare(intent: Intent) {
+        tab.value = Tab.CORTANA; booted.value = true
+        @Suppress("DEPRECATION")
+        val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        intent.action = null // don't handle twice (e.g. after rotation)
+        lifecycleScope.launch {
+            if (uri != null) {
+                val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        var name = "shared_${System.currentTimeMillis()}"
+                        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0)?.let { name = it }
+                        }
+                        if ('.' !in name) {
+                            android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri))?.let { name += ".$it" }
+                        }
+                        val out = java.io.File(com.masterchief.v2.docs.Docs.shared(this@MainActivity), name.replace('/', '_'))
+                        contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+                        out.takeIf { it.length() > 0 }
+                    }.getOrNull()
+                }
+                if (f == null) {
+                    Toast.makeText(this@MainActivity, "Couldn't read that file", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                chat.send(Persona.CORTANA, "I've shared a file with you: \"${f.name}\" (path: ${f.path}). Read it and give me a short summary of what matters" +
+                    (if (text.isNullOrBlank()) "." else ". Note: $text"))
+            } else if (!text.isNullOrBlank()) {
+                chat.send(Persona.CORTANA, "I've shared this with you — tell me what matters:\n\n${text.take(6000)}")
+            }
         }
     }
 

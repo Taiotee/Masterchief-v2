@@ -3,6 +3,7 @@ package com.masterchief.v2.ai
 import android.content.Context
 import com.masterchief.v2.SpartanApp
 import com.masterchief.v2.actions.Approvals
+import com.masterchief.v2.docs.Docs
 import com.masterchief.v2.email.Mail
 import com.masterchief.v2.email.MailConfig
 import kotlinx.coroutines.async
@@ -82,13 +83,30 @@ object PhoneTools {
             ), "calls"
         ),
         ToolSpec(
-            "search_files",
-            "Find files and photos on the phone by (part of) their file name.",
+            "find_files",
+            "Find any file or document on the phone by its name OR by what is written inside it (PDFs, Word, Excel, " +
+                "PowerPoint, text, screenshots and photos of documents). Use keywords, e.g. 'bank statement march', " +
+                "'tenancy agreement', 'invoice 4512', 'CV'. Try a second search with synonyms if the first finds nothing.",
             schema(
-                Triple("query", "string", "Part of the file name, e.g. cv, invoice, .pdf"),
-                Triple("limit", "integer", "How many (default 20)"),
+                Triple("query", "string", "Keywords from the name or content"),
+                Triple("limit", "integer", "How many (default 10)"),
                 required = listOf("query"),
             ), "files"
+        ),
+        ToolSpec(
+            "read_document",
+            "Read the text of a document or picture of a document (PDF, Word, Excel, PowerPoint, text, image) so you can " +
+                "summarise it or answer questions about it. Long files come in parts.",
+            schema(
+                Triple("path", "string", "The file path from find_files"),
+                Triple("part", "integer", "Which part to read for long files (default 1)"),
+                required = listOf("path"),
+            ), "documents"
+        ),
+        ToolSpec(
+            "open_file",
+            "Open a file on the phone's screen in its normal app (PDF viewer, Gallery, Word…) so the user can see it.",
+            schema(Triple("path", "string", "The file path from find_files"), required = listOf("path")), "files"
         ),
         // ---- email (the user's own mailbox) ----
         ToolSpec(
@@ -237,7 +255,9 @@ object PhoneTools {
                 "get_calendar" -> PhoneData.calendar(context, int("days_back", 0), int("days_ahead", 7))
                 "search_contacts" -> PhoneData.contacts(context, str("name") ?: "")
                 "get_call_log" -> PhoneData.calls(context, int("limit", 20), bool("missed_only"))
-                "search_files" -> PhoneData.searchFiles(context, str("query") ?: "", int("limit", 20))
+                "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
+                "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
+                "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }
                 "get_emails", "read_email", "send_email", "reply_email" -> email(context, name, args, ::int, ::str, ::bool)
                 "reply_to_notification" -> {
                     val ref = str("ref") ?: return@executor "Missing ref."

@@ -28,6 +28,7 @@ class SpartanApp : Application() {
         super.onCreate()
         instance = this
         com.masterchief.v2.phone.NotificationStore.load(this)
+        runCatching { com.masterchief.v2.docs.IndexWorker.schedule(this) }
         settings = SettingsRepository(this, SecureStore())
         router = AiRouter(settings)
         sounds = SoundFx(this, settings)

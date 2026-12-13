@@ -92,6 +92,10 @@ dependencies {
 
     // Offline wake word ("Cortana" / "Chief")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.fragment:fragment-ktx:1.8.3")
     implementation("com.sun.mail:android-mail:1.6.7")
     implementation("com.sun.mail:android-activation:1.6.7")
