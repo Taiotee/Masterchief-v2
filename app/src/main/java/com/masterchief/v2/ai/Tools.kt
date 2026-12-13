@@ -1,7 +1,14 @@
 package com.masterchief.v2.ai
 
 import android.content.Context
+import com.masterchief.v2.SpartanApp
+import com.masterchief.v2.actions.Approvals
+import com.masterchief.v2.email.Mail
+import com.masterchief.v2.phone.Apps
 import com.masterchief.v2.phone.PhoneData
+import com.masterchief.v2.phone.QuickReply
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -79,13 +86,106 @@ object PhoneTools {
                 required = listOf("query"),
             ), "files"
         ),
+        // ---- email (the user's own mailbox) ----
+        ToolSpec(
+            "get_emails",
+            "List emails in the user's inbox, newest first. Each line starts with [email ID].",
+            schema(
+                Triple("limit", "integer", "How many (default 10, max 50)"),
+                Triple("query", "string", "Only emails whose sender, subject or text contains this"),
+                Triple("unread_only", "boolean", "Only unread emails"),
+                Triple("since_days", "integer", "Only from the last N days"),
+            ), "email"
+        ),
+        ToolSpec(
+            "read_email",
+            "Read the full text of one email by its ID from get_emails.",
+            schema(Triple("id", "integer", "The email ID"), required = listOf("id")), "email"
+        ),
+        ToolSpec(
+            "send_email",
+            "Draft a NEW email from the user's address. It is shown to the user and only sent when they tap Send. " +
+                "Look up addresses with search_contacts if needed. Write in the user's voice, ready to send.",
+            schema(
+                Triple("to", "string", "Recipient email address(es), comma-separated"),
+                Triple("subject", "string", "Subject line"),
+                Triple("body", "string", "The full email text"),
+                required = listOf("to", "subject", "body"),
+            ), "email"
+        ),
+        ToolSpec(
+            "reply_email",
+            "Draft a reply to an email (by ID), threaded with a Re: subject. Shown to the user and only sent when they tap Send.",
+            schema(
+                Triple("id", "integer", "The email ID to reply to"),
+                Triple("body", "string", "The full reply text"),
+                Triple("reply_all", "boolean", "Reply to everyone on the email"),
+                required = listOf("id", "body"),
+            ), "email"
+        ),
+        // ---- messaging apps through their notifications ----
+        ToolSpec(
+            "reply_to_notification",
+            "Draft a reply to a chat notification (WhatsApp, Messages, Telegram, Instagram…) that shows {ref … · can reply} " +
+                "in get_notifications. Shown to the user and only sent when they tap Send.",
+            schema(
+                Triple("ref", "string", "The ref from get_notifications"),
+                Triple("text", "string", "The reply text"),
+                required = listOf("ref", "text"),
+            ), "messages"
+        ),
+        // ---- apps ----
+        ToolSpec(
+            "list_apps",
+            "List the apps installed on the phone.",
+            schema(Triple("query", "string", "Only apps whose name contains this")), "apps"
+        ),
+        ToolSpec(
+            "open_app",
+            "Open an installed app on the phone by name, e.g. WhatsApp, Spotify, Camera.",
+            schema(Triple("name", "string", "The app's name"), required = listOf("name")), "apps"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
 
+    private const val PENDING =
+        "DRAFT READY — shown to the user on an approval card. It is NOT sent yet: tell the user to check it and tap Send (or Cancel). Do not say it was sent."
+
+    private const val NO_MAIL =
+        "NO EMAIL ACCOUNT: tell the user to connect their mailbox in Spartan OS → Systems → Email (Gmail needs an app password)."
+
+    private suspend fun email(
+        context: Context, name: String, args: JsonObject,
+        int: (String, Int) -> Int, str: (String) -> String?, bool: (String) -> Boolean,
+    ): String {
+        val c = SpartanApp.instance.settings.current().mail
+        if (!c.isSet) return NO_MAIL
+        return when (name) {
+            "get_emails" -> Mail.list(c, int("limit", 10), str("query"), bool("unread_only"), (args["since_days"] as? JsonPrimitive)?.intOrNull)
+            "read_email" -> Mail.read(c, int("id", -1).toLong())
+            "send_email" -> {
+                val to = str("to") ?: return "Missing recipient."
+                val subject = str("subject") ?: ""
+                val body = str("body") ?: return "Missing body."
+                Approvals.request(context, "EMAIL", "Email to $to · $subject", body) { Mail.send(c, to, subject, body, null) }
+                PENDING
+            }
+            "reply_email" -> {
+                val id = int("id", -1).toLong()
+                val body = str("body") ?: return "Missing body."
+                val about = Mail.describe(c, id) ?: return "No email with id $id."
+                val all = bool("reply_all")
+                Approvals.request(context, "EMAIL", (if (all) "Reply all · " else "Reply · ") + about, body) { Mail.send(c, null, null, body, id, all) }
+                PENDING
+            }
+            else -> "Unknown tool $name"
+        }
+    }
+
     fun labelFor(name: String) = specs.firstOrNull { it.name == name }?.label ?: name
 
-    fun executor(context: Context): ToolExecutor = { name, args ->
+    fun executor(context: Context): ToolExecutor = executor@{ name, args ->
         fun int(k: String, d: Int) = (args[k] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() } ?: d
         fun str(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         fun bool(k: String) = (args[k] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull == "true") } ?: false
@@ -97,6 +197,19 @@ object PhoneTools {
                 "search_contacts" -> PhoneData.contacts(context, str("name") ?: "")
                 "get_call_log" -> PhoneData.calls(context, int("limit", 20), bool("missed_only"))
                 "search_files" -> PhoneData.searchFiles(context, str("query") ?: "", int("limit", 20))
+                "get_emails", "read_email", "send_email", "reply_email" -> email(context, name, args, ::int, ::str, ::bool)
+                "reply_to_notification" -> {
+                    val ref = str("ref") ?: return@executor "Missing ref."
+                    val text = str("text") ?: return@executor "Missing text."
+                    val what = QuickReply.describe(ref)
+                        ?: return@executor "Can't reply to that one: its notification is gone or has no reply box. Suggest the user replies in the app."
+                    Approvals.request(context, QuickReply.app(ref)?.uppercase() ?: "REPLY", "Reply · $what", text) {
+                        QuickReply.send(context, ref, text)
+                    }
+                    PENDING
+                }
+                "list_apps" -> Apps.list(context, str("query"))
+                "open_app" -> withContext(Dispatchers.Main) { Apps.open(context, str("name") ?: "") }
                 "storage_summary" -> PhoneData.storage(context)
                 "device_status" -> PhoneData.device(context)
                 else -> "Unknown tool $name"

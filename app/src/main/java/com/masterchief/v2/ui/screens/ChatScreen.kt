@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -69,8 +70,9 @@ fun ChatScreen(
     val name = if (isCortana) "CORTANA" else "MASTER CHIEF"
     var input by rememberSaveable(persona) { mutableStateOf("") }
     val list = rememberLazyListState()
-    LaunchedEffect(ui.messages.size, ui.busy) {
-        val count = ui.messages.size + (if (ui.busy) 1 else 0) + 1
+    val pendingApprovals by com.masterchief.v2.actions.Approvals.items.collectAsState()
+    LaunchedEffect(ui.messages.size, ui.busy, pendingApprovals.size) {
+        val count = ui.messages.size + (if (ui.busy) 1 else 0) + 2
         list.animateScrollToItem(count - 1)
     }
 
@@ -110,6 +112,7 @@ fun ChatScreen(
             }
             items(ui.messages) { m -> Bubble(m, accent, name) }
             if (ui.busy) item { Thinking(accent) }
+            item { ApprovalCards() }
         }
 
         if (listening) {
@@ -158,9 +161,9 @@ fun ChatScreen(
 private fun Intro(isCortana: Boolean, accent: Color) {
     Text(
         if (isCortana)
-            "// CHANNEL OPEN — type, or tap MIC and speak. Say “Cortana” from anywhere when the wake word is on. Phone actions arrive in upcoming updates."
+            "// CHANNEL OPEN — type, or tap MIC and speak. Ask about your day, messages, emails or files. Anything sent for you waits for your Send."
         else
-            "// OPERATOR CHANNEL — Brief Master Chief with an objective and he'll break it into a mission plan. Hands-on phone actions arrive in upcoming updates.",
+            "// OPERATOR CHANNEL — Brief Master Chief with an objective. He can open apps, draft emails and replies; nothing is sent until you tap Send.",
         style = MaterialTheme.typography.labelMedium, color = accent.copy(alpha = 0.7f),
         modifier = Modifier.padding(vertical = 6.dp)
     )
@@ -169,8 +172,10 @@ private fun Intro(isCortana: Boolean, accent: Color) {
 @Composable
 private fun Bubble(m: ChatMessage, accent: Color, name: String) {
     val isError = m.meta == Conversation.ERROR
+    val isNote = m.meta == Conversation.NOTE
     val color = when {
         isError -> Spartan.Danger
+        isNote -> Spartan.Ok
         m.fromUser -> Spartan.Visorgold
         else -> accent
     }
@@ -180,10 +185,11 @@ private fun Bubble(m: ChatMessage, accent: Color, name: String) {
             accent = color,
             title = when {
                 isError -> "System alert"
+                isNote -> "Mission log"
                 m.fromUser -> "You"
                 else -> name
             },
-            trailing = if (!m.fromUser && !isError) m.meta else null,
+            trailing = if (!m.fromUser && !isError && !isNote) m.meta else null,
             contentPadding = 12.dp,
             cut = 10.dp,
         ) {

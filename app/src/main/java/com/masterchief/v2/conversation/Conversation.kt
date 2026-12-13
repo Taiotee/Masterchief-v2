@@ -49,6 +49,11 @@ class Conversation(
 
     fun clear(p: Persona) = flows.getValue(p).update { ChatUi() }
 
+    /** Adds a status line from the system (e.g. "Sent to Ada on WhatsApp.") to a chat. */
+    fun note(p: Persona, text: String) = flows.getValue(p).update {
+        it.copy(messages = it.messages + ChatMessage(false, text, NOTE))
+    }
+
     /** Sends from the chat screen (fire and forget). */
     fun send(p: Persona, text: String) {
         scope.launch { ask(p, text, speak = null) }
@@ -65,7 +70,7 @@ class Conversation(
         if (clean.isEmpty() || f.value.busy) return ""
         f.update { it.copy(messages = it.messages + ChatMessage(true, clean), busy = true, holo = HoloState.THINKING) }
         sounds.play(Sfx.SEND)
-        val history = f.value.messages.filter { it.meta != ERROR }.takeLast(24)
+        val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
         val used = linkedSetOf<String>()
         val kit = tools?.invoke()?.let { (specs, exec) ->
             AiRouter.ToolKit(specs, exec) { name -> used += PhoneTools.labelFor(name) }
@@ -97,5 +102,6 @@ class Conversation(
 
     companion object {
         const val ERROR = "error"
+        const val NOTE = "status"
     }
 }

@@ -49,7 +49,10 @@ object PhoneData {
             .filter { app.isNullOrBlank() || it.app.contains(app, true) || it.pkg.contains(app, true) }
             .take(limit.coerceIn(1, 100))
         if (list.isEmpty()) return "No matching notifications."
-        return list.joinToString("\n") { "[${t(it.time)}] ${it.app}: ${it.title} — ${it.text.replace('\n', ' ')}${if (it.removed) " (dismissed)" else ""}" }
+        return list.joinToString("\n") {
+            val reply = if (!it.removed && QuickReply.canReply(QuickReply.ref(it.key))) " {ref ${QuickReply.ref(it.key)} · can reply}" else ""
+            "[${t(it.time)}] ${it.app}: ${it.title} — ${it.text.replace('\n', ' ')}${if (it.removed) " (dismissed)" else ""}$reply"
+        }
     }
 
     // ---------------- SMS ----------------

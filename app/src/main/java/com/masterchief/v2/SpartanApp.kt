@@ -39,6 +39,12 @@ class SpartanApp : Application() {
             speakReplies = { settings.current().voice.speakReplies },
             tools = { PhoneTools.specs to PhoneTools.executor(this) },
         )
+        com.masterchief.v2.actions.Approvals.onFinished = { a ->
+            conversation.note(
+                com.masterchief.v2.conversation.Persona.CORTANA,
+                (if (a.state == com.masterchief.v2.actions.Approvals.State.DONE) "✓ " else "⚠ ") + (a.result ?: "")
+            )
+        }
     }
 
     companion object {

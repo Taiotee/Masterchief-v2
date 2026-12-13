@@ -26,6 +26,8 @@ data class SpartanSettings(
     val overlayOn: Boolean = false,
     val bootAnimationOn: Boolean = true,
     val voice: VoiceSettings = VoiceSettings(),
+    val mail: com.masterchief.v2.email.MailConfig = com.masterchief.v2.email.MailConfig("", "", "", "", 465),
+    val importantEmailAlerts: Boolean = true,
 ) {
     fun keyFor(provider: Provider): String = when (provider) {
         Provider.OPENROUTER -> openRouterKey
@@ -72,6 +74,12 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val cRate = floatPreferencesKey("voice_cortana_rate")
         val mPitch = floatPreferencesKey("voice_chief_pitch")
         val mRate = floatPreferencesKey("voice_chief_rate")
+        val mailAddress = stringPreferencesKey("mail_address")
+        val mailPassword = stringPreferencesKey("mail_password_enc")
+        val mailImap = stringPreferencesKey("mail_imap")
+        val mailSmtp = stringPreferencesKey("mail_smtp")
+        val mailSmtpPort = stringPreferencesKey("mail_smtp_port")
+        val mailAlerts = booleanPreferencesKey("mail_important_alerts")
     }
 
     val settings: Flow<SpartanSettings> = context.dataStore.data.map { it.toSettings() }
@@ -88,6 +96,14 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         soundsOn = this[Keys.sounds] ?: true,
         overlayOn = this[Keys.overlay] ?: false,
         bootAnimationOn = this[Keys.boot] ?: true,
+        mail = com.masterchief.v2.email.MailConfig(
+            address = this[Keys.mailAddress] ?: "",
+            password = secure.decrypt(this[Keys.mailPassword] ?: ""),
+            imapHost = this[Keys.mailImap] ?: "",
+            smtpHost = this[Keys.mailSmtp] ?: "",
+            smtpPort = this[Keys.mailSmtpPort]?.toIntOrNull() ?: 465,
+        ),
+        importantEmailAlerts = this[Keys.mailAlerts] ?: true,
         voice = VoiceSettings().let { d ->
             VoiceSettings(
                 speakReplies = this[Keys.speak] ?: d.speakReplies,
@@ -136,6 +152,22 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.mRate] = v.chiefRate
         }
     }
+
+    suspend fun setMail(c: com.masterchief.v2.email.MailConfig) {
+        context.dataStore.edit {
+            it[Keys.mailAddress] = c.address.trim()
+            it[Keys.mailPassword] = secure.encrypt(c.password.replace(" ", "").trim())
+            it[Keys.mailImap] = c.imapHost.trim()
+            it[Keys.mailSmtp] = c.smtpHost.trim()
+            it[Keys.mailSmtpPort] = c.smtpPort.toString()
+        }
+    }
+
+    suspend fun clearMail() = context.dataStore.edit {
+        it.remove(Keys.mailAddress); it.remove(Keys.mailPassword); it.remove(Keys.mailImap); it.remove(Keys.mailSmtp); it.remove(Keys.mailSmtpPort)
+    }
+
+    suspend fun setImportantEmailAlerts(on: Boolean) = context.dataStore.edit { it[Keys.mailAlerts] = on }
 
     suspend fun setSounds(on: Boolean) = context.dataStore.edit { it[Keys.sounds] = on }
     suspend fun setOverlay(on: Boolean) = context.dataStore.edit { it[Keys.overlay] = on }

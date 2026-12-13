@@ -11,16 +11,17 @@ class SpartanNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         NotificationStore.load(this)
-        runCatching { activeNotifications?.forEach { capture(it) } }
+        runCatching { activeNotifications?.forEach { capture(it, fresh = false) } }
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) = capture(sbn)
+    override fun onNotificationPosted(sbn: StatusBarNotification) = capture(sbn, fresh = true)
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        QuickReply.forget(sbn.key)
         NotificationStore.removed(this, sbn.key)
     }
 
-    private fun capture(sbn: StatusBarNotification) {
+    private fun capture(sbn: StatusBarNotification, fresh: Boolean) {
         if (sbn.packageName == packageName) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
@@ -29,17 +30,19 @@ class SpartanNotificationListener : NotificationListenerService() {
         val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = (e.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: e.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
         if (title.isBlank() && text.isBlank()) return
-        NotificationStore.posted(
-            this,
-            NotificationItem(
-                key = sbn.key,
-                pkg = sbn.packageName,
-                app = appLabel(sbn.packageName),
-                title = title.take(200),
-                text = text.take(600),
-                time = sbn.postTime,
-            )
+        val app = appLabel(sbn.packageName)
+        val canReply = QuickReply.track(sbn.key, n, app, title)
+        val item = NotificationItem(
+            key = sbn.key,
+            pkg = sbn.packageName,
+            app = app,
+            title = title.take(200),
+            text = text.take(600),
+            time = sbn.postTime,
+            canReply = canReply,
         )
+        NotificationStore.posted(this, item)
+        if (fresh) EmailWatch.onNotification(this, item)
     }
 
     private fun appLabel(pkg: String): String = runCatching {

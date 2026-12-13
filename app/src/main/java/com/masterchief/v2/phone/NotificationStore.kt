@@ -17,6 +17,7 @@ data class NotificationItem(
     val text: String,
     val time: Long,
     val removed: Boolean = false,
+    val canReply: Boolean = false,
 )
 
 /** Recent notifications captured by the notification listener (kept on the phone only). */
