@@ -116,9 +116,17 @@ class FloatingBubbleService : Service() {
         if (busy) return
         WakeWord.refresh(this)
         if (wantWake() && WakeWord.state.value == WakeWord.ModelState.Ready) {
+            val lock = com.masterchief.v2.voice.VoicePrint.lockFor(this, settings.security)
+            if (WakeWord.isListening && WakeWord.activeLockKey != lock?.key) WakeWord.stop()
             if (!WakeWord.isListening) {
                 startInForeground(withMic = true)
-                WakeWord.start(this, onWake = { p -> scope.launch { converse(p) } }, onError = { })
+                WakeWord.start(
+                    this,
+                    onWake = { p -> scope.launch { converse(p) } },
+                    onError = { },
+                    lock = lock,
+                    onRejected = { app.sounds.play(Sfx.TICK) },
+                )
             }
         } else if (WakeWord.isListening) {
             WakeWord.stop()

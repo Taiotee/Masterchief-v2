@@ -29,6 +29,7 @@ data class SpartanSettings(
     /** Linked mailboxes; the first one is the primary (used for new emails). */
     val mailAccounts: List<com.masterchief.v2.email.MailConfig> = emptyList(),
     val importantEmailAlerts: Boolean = true,
+    val security: SecuritySettings = SecuritySettings(),
 ) {
     fun keyFor(provider: Provider): String = when (provider) {
         Provider.OPENROUTER -> openRouterKey
@@ -44,6 +45,17 @@ data class SpartanSettings(
 }
 
 /** Voice output/input preferences. Voice names are Android TTS voice names ("" = automatic). */
+data class SecuritySettings(
+    /** Fingerprint/face/PIN to open Spartan OS. */
+    val appLock: Boolean = false,
+    /** Fingerprint/face/PIN before anything is sent on the user's behalf. */
+    val approveWithBiometric: Boolean = true,
+    /** Wake word answers only the enrolled voice. */
+    val voiceLock: Boolean = false,
+    /** 0 = relaxed … 1 = strict. */
+    val voiceStrictness: Float = 0.5f,
+)
+
 data class VoiceSettings(
     val speakReplies: Boolean = true,
     val effects: Boolean = true,
@@ -82,6 +94,10 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val mailSmtpPort = stringPreferencesKey("mail_smtp_port")
         val mailAlerts = booleanPreferencesKey("mail_important_alerts")
         val mailAccounts = stringPreferencesKey("mail_accounts_enc")
+        val secAppLock = booleanPreferencesKey("sec_app_lock")
+        val secApprove = booleanPreferencesKey("sec_approve_bio")
+        val secVoiceLock = booleanPreferencesKey("sec_voice_lock")
+        val secVoiceStrict = floatPreferencesKey("sec_voice_strict")
     }
 
     val settings: Flow<SpartanSettings> = context.dataStore.data.map { it.toSettings() }
@@ -109,6 +125,12 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 )
             ).filter { it.isSet },
         importantEmailAlerts = this[Keys.mailAlerts] ?: true,
+        security = SecuritySettings(
+            appLock = this[Keys.secAppLock] ?: false,
+            approveWithBiometric = this[Keys.secApprove] ?: true,
+            voiceLock = this[Keys.secVoiceLock] ?: false,
+            voiceStrictness = this[Keys.secVoiceStrict] ?: 0.5f,
+        ),
         voice = VoiceSettings().let { d ->
             VoiceSettings(
                 speakReplies = this[Keys.speak] ?: d.speakReplies,
@@ -179,6 +201,13 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val list = current().mailAccounts
         val a = list.firstOrNull { it.address.equals(address, true) } ?: return
         saveMail(listOf(a) + (list - a))
+    }
+
+    suspend fun setSecurity(sec: SecuritySettings) = context.dataStore.edit {
+        it[Keys.secAppLock] = sec.appLock
+        it[Keys.secApprove] = sec.approveWithBiometric
+        it[Keys.secVoiceLock] = sec.voiceLock
+        it[Keys.secVoiceStrict] = sec.voiceStrictness
     }
 
     suspend fun setImportantEmailAlerts(on: Boolean) = context.dataStore.edit { it[Keys.mailAlerts] = on }

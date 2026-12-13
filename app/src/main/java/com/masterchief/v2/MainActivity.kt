@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,12 +70,37 @@ import com.masterchief.v2.ui.theme.SpartanTheme
 
 enum class Tab(val label: String) { COMMAND("Command"), CORTANA("Cortana"), CHIEF("Chief"), SYSTEMS("Systems") }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     private val chat: ChatViewModel by viewModels()
     private val systems: SettingsViewModel by viewModels()
 
     private val tab = mutableStateOf(Tab.COMMAND)
+
+    // App lock (fingerprint to enter)
+    private val locked = mutableStateOf(false)
+    private val lockMessage = mutableStateOf<String?>(null)
+    private var leftAt = 0L
+
+    private fun verify() {
+        com.masterchief.v2.security.Biometrics.authenticate(
+            this, "Spartan OS", "Verify your identity",
+            onOk = { locked.value = false; lockMessage.value = null },
+            onFail = { lockMessage.value = it },
+        )
+    }
+
+    override fun onStop() {
+        super.onStop()
+        leftAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (leftAt > 0 && android.os.SystemClock.elapsedRealtime() - leftAt > 60_000 &&
+            systems.settings.value.security.appLock && !locked.value
+        ) locked.value = true
+    }
     private var booted = mutableStateOf(false)
 
     private val notificationPermission =
@@ -102,6 +126,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState != null) booted.value = true
+        else locked.value = kotlinx.coroutines.runBlocking { SpartanApp.instance.settings.current().security.appLock }
         micGrantedState.value = hasMic()
         WakeWord.refresh(this)
         systems.loadVoices()
@@ -153,7 +178,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val showBoot = !booted.value && settings.bootAnimationOn
-                if (showBoot) {
+                if (locked.value) {
+                    com.masterchief.v2.ui.screens.LockScreen(lockMessage.value) { verify() }
+                } else if (showBoot) {
                     BootScreen { booted.value = true }
                 } else {
                     HudBackground {
