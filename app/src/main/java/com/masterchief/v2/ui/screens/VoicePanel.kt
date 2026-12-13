@@ -1,0 +1,179 @@
+package com.masterchief.v2.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.masterchief.v2.conversation.Persona
+import com.masterchief.v2.data.VoiceSettings
+import com.masterchief.v2.ui.components.HoloButton
+import com.masterchief.v2.ui.components.HudPanel
+import com.masterchief.v2.ui.components.Readout
+import com.masterchief.v2.ui.components.SegmentBar
+import com.masterchief.v2.ui.theme.Spartan
+import com.masterchief.v2.voice.WakeWord
+
+@Composable
+fun VoicePanel(
+    voice: VoiceSettings,
+    voices: List<Pair<String, String>>,
+    wakeModel: WakeWord.ModelState,
+    micGranted: Boolean,
+    onChange: (VoiceSettings) -> Unit,
+    onTest: (Persona) -> Unit,
+    onDownloadWake: () -> Unit,
+    onWakeToggle: (Boolean) -> Unit,
+) {
+    HudPanel(title = "Voice", accent = Spartan.Holo) {
+        Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
+        Toggle("Character effects", "Holographic shimmer (Cortana) · helmet radio (Chief)", voice.effects) { onChange(voice.copy(effects = it)) }
+
+        Spacer(Modifier.height(10.dp))
+        Text("WAKE WORD", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+        Text(
+            "Say “Cortana” or “Chief” from any screen, even with the phone locked. Runs offline on the phone. " +
+                "Long-press a floating icon to talk without the wake word.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(6.dp))
+        when (wakeModel) {
+            WakeWord.ModelState.Ready -> {
+                Toggle("Wake word", if (micGranted) "Listening engine installed" else "Needs microphone permission", voice.wakeWord && micGranted, onWakeToggle)
+            }
+            is WakeWord.ModelState.Downloading -> {
+                Readout("Downloading engine", "${(wakeModel.progress * 100).toInt()}%")
+                Spacer(Modifier.height(6.dp))
+                SegmentBar(wakeModel.progress, Modifier.fillMaxWidth(), Spartan.Holo)
+            }
+            is WakeWord.ModelState.Failed -> {
+                Text("⚠ ${wakeModel.reason}", style = MaterialTheme.typography.labelMedium, color = Spartan.Danger)
+                Spacer(Modifier.height(6.dp))
+                HoloButton("Retry download (40 MB)", Modifier.fillMaxWidth(), onClick = onDownloadWake)
+            }
+            WakeWord.ModelState.Missing -> {
+                HoloButton("Install wake word engine (40 MB)", Modifier.fillMaxWidth(), filled = true, onClick = onDownloadWake)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        CharacterVoice(
+            "Cortana", Spartan.Holo, voice.cortanaVoice, voice.cortanaPitch, voice.cortanaRate, voices,
+            onVoice = { onChange(voice.copy(cortanaVoice = it)) },
+            onPitch = { onChange(voice.copy(cortanaPitch = it)) },
+            onRate = { onChange(voice.copy(cortanaRate = it)) },
+            onTest = { onTest(Persona.CORTANA) },
+        )
+        Spacer(Modifier.height(14.dp))
+        CharacterVoice(
+            "Master Chief", Spartan.Armor, voice.chiefVoice, voice.chiefPitch, voice.chiefRate, voices,
+            onVoice = { onChange(voice.copy(chiefVoice = it)) },
+            onPitch = { onChange(voice.copy(chiefPitch = it)) },
+            onRate = { onChange(voice.copy(chiefRate = it)) },
+            onTest = { onTest(Persona.CHIEF) },
+        )
+        Spacer(Modifier.height(10.dp))
+        HoloButton("Reset voices to default", Modifier.fillMaxWidth(), accent = Spartan.TextDim) {
+            val d = VoiceSettings()
+            onChange(voice.copy(cortanaVoice = "", chiefVoice = "", cortanaPitch = d.cortanaPitch, cortanaRate = d.cortanaRate, chiefPitch = d.chiefPitch, chiefRate = d.chiefRate))
+        }
+    }
+}
+
+@Composable
+private fun CharacterVoice(
+    name: String,
+    accent: Color,
+    selected: String,
+    pitch: Float,
+    rate: Float,
+    voices: List<Pair<String, String>>,
+    onVoice: (String) -> Unit,
+    onPitch: (Float) -> Unit,
+    onRate: (Float) -> Unit,
+    onTest: () -> Unit,
+) {
+    var open by rememberSaveable(name) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name.uppercase(), style = MaterialTheme.typography.titleSmall, color = accent, modifier = Modifier.weight(1f))
+        HoloButton("Test", accent = accent, onClick = onTest)
+    }
+    Spacer(Modifier.height(4.dp))
+    val label = voices.firstOrNull { it.first == selected }?.second ?: if (selected.isBlank()) "Automatic" else selected
+    Text(
+        "Voice: $label  ${if (open) "▲" else "▼"}",
+        style = MaterialTheme.typography.bodyMedium, color = Spartan.Text,
+        modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp)
+    )
+    if (open) {
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp)) {
+            VoiceOption("Automatic", selected.isBlank(), accent) { onVoice(""); open = false }
+            if (voices.isEmpty()) {
+                Text("No voices found. Install Google Speech Services from the Play Store.", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+            }
+            voices.forEach { (id, text) -> VoiceOption(text, id == selected, accent) { onVoice(id); open = false } }
+        }
+    }
+    LabeledSlider("Pitch", pitch, 0.5f..1.6f, accent, onPitch)
+    LabeledSlider("Speed", rate, 0.6f..1.5f, accent, onRate)
+}
+
+@Composable
+private fun VoiceOption(text: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Text(
+        (if (selected) "■ " else "□ ") + text,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (selected) accent else Spartan.TextDim,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, accent: Color, onChange: (Float) -> Unit) {
+    var local by rememberSaveable(label, value) { mutableStateOf(value) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label.uppercase(), style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim, modifier = Modifier.width(64.dp))
+        Slider(
+            value = local, onValueChange = { local = it }, onValueChangeFinished = { onChange(local) },
+            valueRange = range, modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = Spartan.Panel),
+        )
+        Text("%.2f".format(local), style = MaterialTheme.typography.labelMedium, color = Spartan.Text, modifier = Modifier.width(44.dp))
+    }
+}
+
+@Composable
+private fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.weight(1f)) {
+            Text(title.uppercase(), style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        }
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Spartan.Void, checkedTrackColor = Spartan.Holo,
+                uncheckedThumbColor = Spartan.TextDim, uncheckedTrackColor = Spartan.Panel, uncheckedBorderColor = Spartan.TextDim,
+            )
+        )
+    }
+}

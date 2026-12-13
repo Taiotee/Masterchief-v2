@@ -68,7 +68,7 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/SpartanOS-v0.1.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/SpartanOS-v0.2.${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -79,6 +79,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.1.${{ github.run_number }}" out/*.apk \
-            --title "Spartan OS v0.1.${{ github.run_number }}" \
+          gh release create "v0.2.${{ github.run_number }}" out/*.apk \
+            --title "Spartan OS v0.2.${{ github.run_number }}" \
             --notes "Automatic build of ${GITHUB_SHA::7}. Download the APK below and open it on your phone to install."

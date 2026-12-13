@@ -4,7 +4,10 @@ import android.app.Application
 import com.masterchief.v2.ai.AiRouter
 import com.masterchief.v2.data.SecureStore
 import com.masterchief.v2.data.SettingsRepository
+import com.masterchief.v2.conversation.Conversation
 import com.masterchief.v2.sound.SoundFx
+import com.masterchief.v2.voice.VoiceOut
+import com.masterchief.v2.voice.WakeWord
 
 /** Application entry point; owns the single instances every screen and service share. */
 class SpartanApp : Application() {
@@ -15,6 +18,10 @@ class SpartanApp : Application() {
         private set
     lateinit var sounds: SoundFx
         private set
+    lateinit var voice: VoiceOut
+        private set
+    lateinit var conversation: Conversation
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -22,6 +29,13 @@ class SpartanApp : Application() {
         settings = SettingsRepository(this, SecureStore())
         router = AiRouter(settings)
         sounds = SoundFx(this, settings)
+        voice = VoiceOut(this)
+        conversation = Conversation(
+            router = router,
+            sounds = sounds,
+            speaker = { p, text -> WakeWord.pausedWhile { voice.speak(p, text, settings.current().voice) } },
+            speakReplies = { settings.current().voice.speakReplies },
+        )
     }
 
     companion object {

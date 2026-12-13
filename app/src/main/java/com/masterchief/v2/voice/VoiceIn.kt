@@ -1,0 +1,78 @@
+package com.masterchief.v2.voice
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+
+/** One-shot speech-to-text using the phone's speech recogniser (Google). */
+object VoiceIn {
+
+    sealed interface Result {
+        data class Heard(val text: String) : Result
+        data object Nothing : Result
+        data class Failed(val reason: String) : Result
+    }
+
+    fun available(context: Context) = SpeechRecognizer.isRecognitionAvailable(context)
+
+    /**
+     * Listens for one utterance. [onPartial] receives live text, [onLevel] the input
+     * level 0..1 for animations. Must be called with RECORD_AUDIO granted.
+     */
+    suspend fun listen(
+        context: Context,
+        onPartial: (String) -> Unit = {},
+        onLevel: (Float) -> Unit = {},
+    ): Result = withContext(Dispatchers.Main) {
+        if (!available(context)) return@withContext Result.Failed("Speech recognition isn't available. Install or update the Google app.")
+        suspendCancellableCoroutine { cont ->
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            fun finish(r: Result) {
+                if (cont.isActive) cont.resume(r)
+                runCatching { recognizer.destroy() }
+            }
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) { onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f)) }
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    finish(
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Result.Nothing
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> Result.Failed("Microphone permission is needed")
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> Result.Failed("No connection for speech recognition")
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> Result.Failed("Speech recogniser is busy, try again")
+                            else -> Result.Failed("Didn't catch that (error $error)")
+                        }
+                    )
+                }
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    finish(if (text.isBlank()) Result.Nothing else Result.Heard(text))
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            recognizer.startListening(intent)
+            cont.invokeOnCancellation {
+                runCatching { recognizer.cancel(); recognizer.destroy() }
+            }
+        }
+    }
+}

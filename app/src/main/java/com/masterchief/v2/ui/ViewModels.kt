@@ -4,13 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
 import com.masterchief.v2.SpartanApp
+import com.masterchief.v2.conversation.ChatUi
+import com.masterchief.v2.conversation.Persona
+import com.masterchief.v2.data.VoiceSettings
+import com.masterchief.v2.voice.VoiceIn
+import com.masterchief.v2.voice.WakeWord
 import com.masterchief.v2.ai.ImageGen
 import com.masterchief.v2.data.PortraitOwner
 import com.masterchief.v2.data.PortraitStore
-import com.masterchief.v2.ai.ChatMessage
 import com.masterchief.v2.ai.ModelChoice
 import com.masterchief.v2.ai.ModelInfo
-import com.masterchief.v2.ai.Personas
 import com.masterchief.v2.ai.Provider
 import com.masterchief.v2.ai.Role
 import com.masterchief.v2.data.SpartanSettings
@@ -24,61 +27,46 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Persona { CORTANA, CHIEF }
-
-data class ChatUi(
-    val messages: List<ChatMessage> = emptyList(),
-    val busy: Boolean = false,
-    val holo: HoloState = HoloState.IDLE,
-)
-
 class ChatViewModel : ViewModel() {
     private val app = SpartanApp.instance
+    private val conv = app.conversation
 
-    private val _cortana = MutableStateFlow(ChatUi())
-    private val _chief = MutableStateFlow(ChatUi())
-    val cortana: StateFlow<ChatUi> = _cortana.asStateFlow()
-    val chief: StateFlow<ChatUi> = _chief.asStateFlow()
+    val cortana: StateFlow<ChatUi> = conv.state(Persona.CORTANA)
+    val chief: StateFlow<ChatUi> = conv.state(Persona.CHIEF)
 
-    fun state(p: Persona) = if (p == Persona.CORTANA) cortana else chief
-    private fun flow(p: Persona) = if (p == Persona.CORTANA) _cortana else _chief
+    /** Which persona the mic button is listening for, and the live transcript. */
+    private val _listening = MutableStateFlow<Persona?>(null)
+    val listening: StateFlow<Persona?> = _listening.asStateFlow()
+    private val _partial = MutableStateFlow("")
+    val partial: StateFlow<String> = _partial.asStateFlow()
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+    fun noticeShown() { _notice.value = null }
 
-    fun send(persona: Persona, text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
-        val f = flow(persona)
-        if (f.value.busy) return
-        f.update { it.copy(messages = it.messages + ChatMessage(true, clean), busy = true, holo = HoloState.THINKING) }
-        app.sounds.play(Sfx.SEND)
+    fun send(persona: Persona, text: String) = conv.send(persona, text)
+    fun clear(persona: Persona) = conv.clear(persona)
+    fun stopSpeaking() = app.voice.stop()
+
+    /** Mic button: listen once, then send what was heard and speak the reply. */
+    fun listen(persona: Persona) {
+        if (_listening.value != null) return
         viewModelScope.launch {
-            val history = f.value.messages.filter { it.meta != ERROR }.takeLast(24)
-            try {
-                val reply = if (persona == Persona.CORTANA) {
-                    app.router.chat(Role.CORTANA, Personas.cortana(), history)
-                } else {
-                    app.router.chat(Role.CHIEF, Personas.chief(), history)
-                }
-                val tag = reply.model.label + if (reply.usedBackup) " · backup" else ""
-                f.update { it.copy(messages = it.messages + ChatMessage(false, reply.text, tag), busy = false, holo = HoloState.SPEAKING) }
-                app.sounds.play(if (persona == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
-                kotlinx.coroutines.delay(2200)
-                f.update { if (it.holo == HoloState.SPEAKING) it.copy(holo = HoloState.IDLE) else it }
-            } catch (e: Exception) {
-                f.update {
-                    it.copy(
-                        messages = it.messages + ChatMessage(false, e.message ?: "Something went wrong", ERROR),
-                        busy = false, holo = HoloState.IDLE
-                    )
-                }
-                app.sounds.play(Sfx.ERROR)
+            _listening.value = persona
+            conv.setHolo(persona, HoloState.LISTENING)
+            app.sounds.play(Sfx.WAKE)
+            val result = WakeWord.pausedWhile {
+                kotlinx.coroutines.delay(250)
+                VoiceIn.listen(app, onPartial = { _partial.value = it })
+            }
+            _listening.value = null
+            _partial.value = ""
+            conv.setHolo(persona, HoloState.IDLE)
+            when (result) {
+                is VoiceIn.Result.Heard -> conv.ask(persona, result.text, speak = true)
+                VoiceIn.Result.Nothing -> _notice.value = "Didn't catch that"
+                is VoiceIn.Result.Failed -> { _notice.value = result.reason; app.sounds.play(Sfx.ERROR) }
             }
         }
-    }
-
-    fun clear(persona: Persona) = flow(persona).update { ChatUi() }
-
-    companion object {
-        const val ERROR = "error"
     }
 }
 
@@ -198,6 +186,32 @@ class SettingsViewModel : ViewModel() {
         status(owner, null)
         app.sounds.play(Sfx.TICK)
     }
+
+    // ---- Voice ----
+    val wakeModel = WakeWord.state
+
+    private val _voices = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    /** Installed English TTS voices as (name, readable label). */
+    val voices: StateFlow<List<Pair<String, String>>> = _voices.asStateFlow()
+
+    fun loadVoices() = viewModelScope.launch {
+        WakeWord.refresh(app)
+        _voices.value = app.voice.voices().map { v ->
+            val region = v.locale.displayCountry.ifBlank { v.locale.country }
+            val kind = if (v.isNetworkConnectionRequired) "online" else "offline"
+            v.name to "${v.name.substringAfter("-x-").substringBefore("-").uppercase()} · $region · $kind"
+        }
+    }
+
+    fun updateVoice(v: VoiceSettings) = viewModelScope.launch { app.settings.setVoice(v) }
+
+    fun testVoice(p: Persona) = viewModelScope.launch {
+        val line = if (p == Persona.CORTANA) "Cortana online. All systems green, Spartan. What do you need?"
+        else "Master Chief reporting. Standing by for orders."
+        WakeWord.pausedWhile { app.voice.speak(p, line, settings.value.voice) }
+    }
+
+    fun downloadWakeModel() = viewModelScope.launch { WakeWord.download(app) }
 
     fun setSounds(on: Boolean) = viewModelScope.launch { app.settings.setSounds(on) }
     fun setBoot(on: Boolean) = viewModelScope.launch { app.settings.setBootAnimation(on) }

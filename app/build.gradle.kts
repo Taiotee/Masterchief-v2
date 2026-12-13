@@ -20,7 +20,9 @@ android {
         minSdk = 30
         targetSdk = 34
         versionCode = (System.getenv("SPARTAN_BUILD_NUMBER") ?: "1").toInt()
-        versionName = "0.1.${System.getenv("SPARTAN_BUILD_NUMBER") ?: "0"}"
+        versionName = "0.2.${System.getenv("SPARTAN_BUILD_NUMBER") ?: "0"}"
+        // Only real phone CPUs: keeps the offline speech engine small.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -84,6 +86,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Offline wake word ("Cortana" / "Chief")
+    implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.masterchief.v2.ai.ModelChoice
@@ -24,6 +25,7 @@ data class SpartanSettings(
     val soundsOn: Boolean = true,
     val overlayOn: Boolean = false,
     val bootAnimationOn: Boolean = true,
+    val voice: VoiceSettings = VoiceSettings(),
 ) {
     fun keyFor(provider: Provider): String = when (provider) {
         Provider.OPENROUTER -> openRouterKey
@@ -38,6 +40,19 @@ data class SpartanSettings(
     }
 }
 
+/** Voice output/input preferences. Voice names are Android TTS voice names ("" = automatic). */
+data class VoiceSettings(
+    val speakReplies: Boolean = true,
+    val effects: Boolean = true,
+    val wakeWord: Boolean = false,
+    val cortanaVoice: String = "",
+    val chiefVoice: String = "",
+    val cortanaPitch: Float = 1.08f,
+    val cortanaRate: Float = 1.0f,
+    val chiefPitch: Float = 0.78f,
+    val chiefRate: Float = 0.92f,
+)
+
 class SettingsRepository(private val context: Context, private val secure: SecureStore) {
 
     private object Keys {
@@ -48,6 +63,15 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val overlay = booleanPreferencesKey("overlay_on")
         val boot = booleanPreferencesKey("boot_animation_on")
         fun choice(role: Role) = stringPreferencesKey("model_${role.name.lowercase()}")
+        val speak = booleanPreferencesKey("voice_speak")
+        val fx = booleanPreferencesKey("voice_fx")
+        val wake = booleanPreferencesKey("voice_wake")
+        val cVoice = stringPreferencesKey("voice_cortana")
+        val mVoice = stringPreferencesKey("voice_chief")
+        val cPitch = floatPreferencesKey("voice_cortana_pitch")
+        val cRate = floatPreferencesKey("voice_cortana_rate")
+        val mPitch = floatPreferencesKey("voice_chief_pitch")
+        val mRate = floatPreferencesKey("voice_chief_rate")
     }
 
     val settings: Flow<SpartanSettings> = context.dataStore.data.map { it.toSettings() }
@@ -64,6 +88,19 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         soundsOn = this[Keys.sounds] ?: true,
         overlayOn = this[Keys.overlay] ?: false,
         bootAnimationOn = this[Keys.boot] ?: true,
+        voice = VoiceSettings().let { d ->
+            VoiceSettings(
+                speakReplies = this[Keys.speak] ?: d.speakReplies,
+                effects = this[Keys.fx] ?: d.effects,
+                wakeWord = this[Keys.wake] ?: d.wakeWord,
+                cortanaVoice = this[Keys.cVoice] ?: d.cortanaVoice,
+                chiefVoice = this[Keys.mVoice] ?: d.chiefVoice,
+                cortanaPitch = this[Keys.cPitch] ?: d.cortanaPitch,
+                cortanaRate = this[Keys.cRate] ?: d.cortanaRate,
+                chiefPitch = this[Keys.mPitch] ?: d.chiefPitch,
+                chiefRate = this[Keys.mRate] ?: d.chiefRate,
+            )
+        },
     )
 
     suspend fun setApiKey(provider: Provider, key: String) {
@@ -83,6 +120,20 @@ class SettingsRepository(private val context: Context, private val secure: Secur
     suspend fun setChoice(role: Role, choice: ModelChoice?) {
         context.dataStore.edit { prefs ->
             if (choice == null) prefs.remove(Keys.choice(role)) else prefs[Keys.choice(role)] = choice.encode()
+        }
+    }
+
+    suspend fun setVoice(v: VoiceSettings) {
+        context.dataStore.edit {
+            it[Keys.speak] = v.speakReplies
+            it[Keys.fx] = v.effects
+            it[Keys.wake] = v.wakeWord
+            it[Keys.cVoice] = v.cortanaVoice
+            it[Keys.mVoice] = v.chiefVoice
+            it[Keys.cPitch] = v.cortanaPitch
+            it[Keys.cRate] = v.cortanaRate
+            it[Keys.mPitch] = v.chiefPitch
+            it[Keys.mRate] = v.chiefRate
         }
     }
 

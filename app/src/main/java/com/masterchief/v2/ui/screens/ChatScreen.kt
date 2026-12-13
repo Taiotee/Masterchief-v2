@@ -41,9 +41,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.masterchief.v2.ai.ChatMessage
-import com.masterchief.v2.ui.ChatUi
-import com.masterchief.v2.ui.ChatViewModel
-import com.masterchief.v2.ui.Persona
+import com.masterchief.v2.conversation.ChatUi
+import com.masterchief.v2.conversation.Conversation
+import com.masterchief.v2.conversation.Persona
 import com.masterchief.v2.ui.components.CortanaHologram
 import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.components.HoloState
@@ -54,7 +54,16 @@ import com.masterchief.v2.data.PortraitOwner
 import com.masterchief.v2.ui.theme.Spartan
 
 @Composable
-fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: () -> Unit) {
+fun ChatScreen(
+    persona: Persona,
+    ui: ChatUi,
+    onSend: (String) -> Unit,
+    onClear: () -> Unit,
+    listening: Boolean = false,
+    partial: String = "",
+    onMic: () -> Unit = {},
+    onStopVoice: () -> Unit = {},
+) {
     val isCortana = persona == Persona.CORTANA
     val accent = if (isCortana) Spartan.Holo else Spartan.Armor
     val name = if (isCortana) "CORTANA" else "MASTER CHIEF"
@@ -78,14 +87,17 @@ fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: 
                 Text(name, style = MaterialTheme.typography.titleLarge, color = accent)
                 Text(
                     when {
+                        listening -> "LISTENING…"
                         ui.busy -> if (isCortana) "PROCESSING…" else "PLANNING…"
+                        ui.holo == HoloState.SPEAKING -> "TRANSMITTING"
                         isCortana -> "AI MIND // ONLINE"
                         else -> "OPERATOR // STANDING BY"
                     },
                     style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim
                 )
             }
-            if (ui.messages.isNotEmpty()) HoloButton("Clear", accent = Spartan.TextDim, onClick = onClear)
+            if (ui.holo == HoloState.SPEAKING) HoloButton("Mute", accent = Spartan.Visorgold, onClick = onStopVoice)
+            else if (ui.messages.isNotEmpty()) HoloButton("Clear", accent = Spartan.TextDim, onClick = onClear)
         }
 
         LazyColumn(
@@ -98,6 +110,14 @@ fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: 
             }
             items(ui.messages) { m -> Bubble(m, accent, name) }
             if (ui.busy) item { Thinking(accent) }
+        }
+
+        if (listening) {
+            Text(
+                if (partial.isBlank()) "● Listening… speak now" else "● $partial",
+                style = MaterialTheme.typography.bodyLarge, color = Spartan.Ok,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
 
         // Input
@@ -123,8 +143,12 @@ fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: 
                 )
             }
             Spacer(Modifier.width(10.dp))
-            HoloButton("Send", accent = accent, filled = true, enabled = !ui.busy && input.isNotBlank()) {
-                onSend(input); input = ""
+            if (input.isBlank()) {
+                HoloButton(if (listening) "…" else "Mic", accent = if (listening) Spartan.Ok else accent, filled = true, enabled = !ui.busy && !listening, onClick = onMic)
+            } else {
+                HoloButton("Send", accent = accent, filled = true, enabled = !ui.busy) {
+                    onSend(input); input = ""
+                }
             }
         }
     }
@@ -134,7 +158,7 @@ fun ChatScreen(persona: Persona, ui: ChatUi, onSend: (String) -> Unit, onClear: 
 private fun Intro(isCortana: Boolean, accent: Color) {
     Text(
         if (isCortana)
-            "// CHANNEL OPEN — Cortana runs on the model you assign in Systems. In this build she can think, plan and advise; phone actions arrive in upcoming updates."
+            "// CHANNEL OPEN — type, or tap MIC and speak. Say “Cortana” from anywhere when the wake word is on. Phone actions arrive in upcoming updates."
         else
             "// OPERATOR CHANNEL — Brief Master Chief with an objective and he'll break it into a mission plan. Hands-on phone actions arrive in upcoming updates.",
         style = MaterialTheme.typography.labelMedium, color = accent.copy(alpha = 0.7f),
@@ -144,7 +168,7 @@ private fun Intro(isCortana: Boolean, accent: Color) {
 
 @Composable
 private fun Bubble(m: ChatMessage, accent: Color, name: String) {
-    val isError = m.meta == ChatViewModel.ERROR
+    val isError = m.meta == Conversation.ERROR
     val color = when {
         isError -> Spartan.Danger
         m.fromUser -> Spartan.Visorgold

@@ -57,7 +57,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.masterchief.v2.overlay.FloatingBubbleService
 import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.ui.ChatViewModel
-import com.masterchief.v2.ui.Persona
+import com.masterchief.v2.conversation.Persona
+import com.masterchief.v2.ui.screens.VoicePanel
+import com.masterchief.v2.voice.WakeWord
 import com.masterchief.v2.ui.SettingsViewModel
 import com.masterchief.v2.ui.components.HudBackground
 import com.masterchief.v2.ui.screens.BootScreen
@@ -80,10 +82,29 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val micGrantedState = mutableStateOf(false)
+    private var afterMic: (() -> Unit)? = null
+    private val micPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            micGrantedState.value = granted
+            if (granted) afterMic?.invoke() else Toast.makeText(this, "Microphone permission is needed for voice", Toast.LENGTH_LONG).show()
+            afterMic = null
+        }
+
+    private fun hasMic() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Runs [action] once the microphone permission is granted (asking if needed). */
+    private fun withMic(action: () -> Unit) {
+        if (hasMic()) action() else { afterMic = action; micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState != null) booted.value = true
+        micGrantedState.value = hasMic()
+        WakeWord.refresh(this)
+        systems.loadVoices()
         handleOpen(intent)
 
         setContent {
@@ -93,6 +114,12 @@ class MainActivity : ComponentActivity() {
                 val toast by systems.toast.collectAsState()
                 val portraitStatus by systems.portraitStatus.collectAsState()
                 val cropping by systems.cropping.collectAsState()
+                val voices by systems.voices.collectAsState()
+                val wakeModel by systems.wakeModel.collectAsState()
+                val listening by chat.listening.collectAsState()
+                val partial by chat.partial.collectAsState()
+                val notice by chat.notice.collectAsState()
+                val micGranted by micGrantedState
                 val cortanaUi by chat.cortana.collectAsState()
                 val chiefUi by chat.chief.collectAsState()
 
@@ -103,6 +130,7 @@ class MainActivity : ComponentActivity() {
                 DisposableEffect(owner) {
                     val observer = LifecycleEventObserver { _, e ->
                         if (e == Lifecycle.Event.ON_RESUME) {
+                            micGrantedState.value = hasMic()
                             overlayGranted = Settings.canDrawOverlays(this@MainActivity)
                             batteryExempt = isBatteryExempt()
                         }
@@ -110,9 +138,15 @@ class MainActivity : ComponentActivity() {
                     owner.lifecycle.addObserver(observer)
                     onDispose { owner.lifecycle.removeObserver(observer) }
                 }
-                LaunchedEffect(settings.overlayOn, overlayGranted) {
-                    if (settings.overlayOn && overlayGranted) FloatingBubbleService.start(this@MainActivity)
+                // The presence service hosts the floating icons and the wake word.
+                LaunchedEffect(settings.overlayOn, overlayGranted, settings.voice.wakeWord, micGranted, wakeModel) {
+                    val wantIcons = settings.overlayOn && overlayGranted
+                    val wantWake = settings.voice.wakeWord && micGranted && wakeModel == WakeWord.ModelState.Ready
+                    if (wantIcons || wantWake) FloatingBubbleService.start(this@MainActivity)
                     else FloatingBubbleService.stop(this@MainActivity)
+                }
+                LaunchedEffect(notice) {
+                    notice?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show(); chat.noticeShown() }
                 }
                 LaunchedEffect(toast) {
                     toast?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show(); systems.toastShown() }
@@ -141,8 +175,16 @@ class MainActivity : ComponentActivity() {
                                             onChief = { go(Tab.CHIEF) },
                                             onSystems = { go(Tab.SYSTEMS) },
                                         )
-                                        Tab.CORTANA -> ChatScreen(Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it) }, { chat.clear(Persona.CORTANA) })
-                                        Tab.CHIEF -> ChatScreen(Persona.CHIEF, chiefUi, { chat.send(Persona.CHIEF, it) }, { chat.clear(Persona.CHIEF) })
+                                        Tab.CORTANA -> ChatScreen(
+                                            Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it) }, { chat.clear(Persona.CORTANA) },
+                                            listening = listening == Persona.CORTANA, partial = partial,
+                                            onMic = { withMic { chat.listen(Persona.CORTANA) } }, onStopVoice = chat::stopSpeaking,
+                                        )
+                                        Tab.CHIEF -> ChatScreen(
+                                            Persona.CHIEF, chiefUi, { chat.send(Persona.CHIEF, it) }, { chat.clear(Persona.CHIEF) },
+                                            listening = listening == Persona.CHIEF, partial = partial,
+                                            onMic = { withMic { chat.listen(Persona.CHIEF) } }, onStopVoice = chat::stopSpeaking,
+                                        )
                                         Tab.SYSTEMS -> SystemsScreen(
                                             settings = settings,
                                             models = models,
@@ -162,6 +204,25 @@ class MainActivity : ComponentActivity() {
                                             cropping = cropping,
                                             onCropSave = systems::saveCrop,
                                             onCropCancel = systems::cancelCrop,
+                                            voicePanel = {
+                                                VoicePanel(
+                                                    voice = settings.voice,
+                                                    voices = voices,
+                                                    wakeModel = wakeModel,
+                                                    micGranted = micGranted,
+                                                    onChange = systems::updateVoice,
+                                                    onTest = { systems.testVoice(it) },
+                                                    onDownloadWake = { systems.downloadWakeModel() },
+                                                    onWakeToggle = { on ->
+                                                        if (on) withMic {
+                                                            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                            }
+                                                            systems.updateVoice(settings.voice.copy(wakeWord = true))
+                                                        } else systems.updateVoice(settings.voice.copy(wakeWord = false))
+                                                    },
+                                                )
+                                            },
                                         )
                                     }
                                 }

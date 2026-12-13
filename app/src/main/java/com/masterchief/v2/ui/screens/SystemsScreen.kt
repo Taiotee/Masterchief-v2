@@ -67,6 +67,7 @@ fun SystemsScreen(
     cropping: Pair<PortraitOwner, android.graphics.Bitmap>? = null,
     onCropSave: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onCropCancel: () -> Unit = {},
+    voicePanel: @Composable () -> Unit = {},
 ) {
     var picking by remember { mutableStateOf<Role?>(null) }
 
@@ -132,6 +133,8 @@ fun SystemsScreen(
             }
         }
 
+        voicePanel()
+
         PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait)
 
         HudPanel(title = "Interface", accent = Spartan.Armor) {
@@ -154,7 +157,7 @@ fun SystemsScreen(
         HudPanel(title = "About", accent = Spartan.TextDim) {
             Readout("Build", "v${BuildConfig.VERSION_NAME}")
             Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "1 — Foundation")
+            Readout("Phase", "2 — Voice")
         }
         Spacer(Modifier.height(8.dp))
     }
