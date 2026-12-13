@@ -4,6 +4,7 @@ import android.content.Context
 import com.masterchief.v2.SpartanApp
 import com.masterchief.v2.actions.Approvals
 import com.masterchief.v2.docs.Docs
+import com.masterchief.v2.docs.Duplicates
 import com.masterchief.v2.docs.PhotoIndex
 import com.masterchief.v2.docs.ShownPhotos
 import com.masterchief.v2.email.Mail
@@ -242,6 +243,34 @@ object PhoneTools {
                 required = listOf("mode"),
             ), "listening"
         ),
+        // ---- deleting files ----
+        ToolSpec(
+            "find_duplicates",
+            "Find duplicate files (byte-for-byte identical photos, videos, audio, documents, APKs) and how much space they waste. Reports only; deletes nothing.",
+            schema(
+                Triple("folder", "string", "Only look in this folder, e.g. Download, DCIM, WhatsApp (default: all storage)"),
+                Triple("min_kb", "integer", "Ignore files smaller than this many KB (default 1)"),
+            ), "duplicates"
+        ),
+        ToolSpec(
+            "delete_duplicates",
+            "Delete duplicate files straight away (the user has pre-approved this), keeping the best copy of each — the original in " +
+                "Camera/Pictures/Documents rather than a '(1)' copy in Download or WhatsApp. Only exact copies are removed; permanent.",
+            schema(
+                Triple("folder", "string", "Only clean this folder (default: all storage)"),
+                Triple("min_kb", "integer", "Ignore files smaller than this many KB (default 1)"),
+            ), "duplicates"
+        ),
+        ToolSpec(
+            "delete_files",
+            "Delete specific files that are NOT duplicates (e.g. old downloads the user names). Shown on an approval card; deleted only when the user taps Approve. " +
+                "Use find_files / storage_summary first and pass exact paths.",
+            schema(
+                Triple("paths", "string", "File paths to delete, one per line"),
+                Triple("reason", "string", "Short reason shown to the user"),
+                required = listOf("paths"),
+            ), "files"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -329,6 +358,23 @@ object PhoneTools {
                 "get_calendar" -> PhoneData.calendar(context, int("days_back", 0), int("days_ahead", 7))
                 "search_contacts" -> PhoneData.contacts(context, str("name") ?: "")
                 "get_call_log" -> PhoneData.calls(context, int("limit", 20), bool("missed_only"))
+                "find_duplicates" -> Duplicates.find(context, str("folder"), int("min_kb", 1).coerceAtLeast(0) * 1024L)
+                "delete_duplicates" -> {
+                    com.masterchief.v2.screen.Mission.step("Removing duplicate files")
+                    Duplicates.clean(context, str("folder"), int("min_kb", 1).coerceAtLeast(0) * 1024L)
+                }
+                "delete_files" -> {
+                    if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@executor "NO ACCESS: All files permission is off (Systems → Phone Access)."
+                    val given = (str("paths") ?: "").split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }
+                    val files = given.mapNotNull { Docs.resolve(context, it) }.filter { !it.path.startsWith(context.filesDir.path) }.distinct()
+                    if (files.isEmpty()) return@executor "None of those files were found. Use find_files first and pass exact paths."
+                    val total = files.sumOf { it.length() }
+                    val body = (str("reason")?.let { "$it\n\n" } ?: "") + files.joinToString("\n") { "• " + it.path.removePrefix("/storage/emulated/0/") + " (" + PhoneData.size(it.length()) + ")" } +
+                        "\n\nPermanent — ${PhoneData.size(total)} freed."
+                    Approvals.request(context, "DELETE", "Delete ${files.size} file(s)", body) { Duplicates.deleteFiles(context, files) }
+                    "WAITING FOR APPROVAL — the list is on an approval card. Nothing is deleted until the user taps Approve. Tell them to check it." +
+                        (if (files.size < given.size) " (${given.size - files.size} of the paths weren't found and were left out.)" else "")
+                }
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }

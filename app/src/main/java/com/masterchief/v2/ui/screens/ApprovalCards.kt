@@ -33,7 +33,7 @@ fun ApprovalCards(modifier: Modifier = Modifier) {
         val activity = context as? androidx.fragment.app.FragmentActivity
         if (settings?.security?.approveWithBiometric != false && activity != null) {
             com.masterchief.v2.security.Biometrics.authenticate(
-                activity, "Confirm send", "Verify it's you to send this",
+                activity, "Confirm", "Verify it's you to approve this",
                 onOk = { Approvals.approve(context, id) },
                 onFail = { msg -> android.widget.Toast.makeText(context, "Not sent: $msg", android.widget.Toast.LENGTH_SHORT).show() },
             )
@@ -70,7 +70,7 @@ fun ApprovalCards(modifier: Modifier = Modifier) {
                 when (a.state) {
                     Approvals.State.WAITING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         HoloButton("Cancel", Modifier.weight(1f), accent = Spartan.TextDim) { Approvals.cancel(context, a.id) }
-                        HoloButton(if (settings?.security?.approveWithBiometric != false) "◉ Send" else "Send", Modifier.weight(1f), accent = Spartan.Visorgold, filled = true) { send(a.id) }
+                        HoloButton((if (settings?.security?.approveWithBiometric != false) "◉ " else "") + (if (a.icon == "DELETE") "Delete" else "Send"), Modifier.weight(1f), accent = Spartan.Visorgold, filled = true) { send(a.id) }
                     }
                     Approvals.State.RUNNING -> Unit
                     else -> HoloButton("Dismiss", Modifier.fillMaxWidth(), accent = Spartan.TextDim) { Approvals.dismiss(a.id) }

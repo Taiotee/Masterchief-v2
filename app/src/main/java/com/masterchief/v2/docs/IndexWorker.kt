@@ -15,6 +15,9 @@ import java.util.concurrent.TimeUnit
 class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (Duplicates.autoEnabled(applicationContext) && com.masterchief.v2.phone.Capability.FILES.granted(applicationContext)) {
+            runCatching { Duplicates.clean(applicationContext, null, 1024, auto = true) }
+        }
         DocIndex.update(applicationContext)
         PhotoIndex.update(applicationContext)
         return Result.success()

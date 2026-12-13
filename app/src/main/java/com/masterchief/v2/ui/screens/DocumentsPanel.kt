@@ -33,6 +33,7 @@ import com.masterchief.v2.ui.theme.Spartan
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 fun DocumentsPanel() {
@@ -42,9 +43,13 @@ fun DocumentsPanel() {
     val st by DocIndex.status.collectAsState()
     var ocr by remember { mutableStateOf(DocIndex.ocrEnabled(context)) }
     val ph by com.masterchief.v2.docs.PhotoIndex.status.collectAsState()
+    val dup by com.masterchief.v2.docs.Duplicates.status.collectAsState()
+    var autoDup by remember { mutableStateOf(com.masterchief.v2.docs.Duplicates.autoEnabled(context)) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(tick) {
         DocIndex.refreshStatus(context)
         com.masterchief.v2.docs.PhotoIndex.refresh(context)
+        com.masterchief.v2.docs.Duplicates.refresh(context)
         if (filesOn) IndexWorker.kick(context)
     }
 
@@ -107,6 +112,42 @@ fun DocumentsPanel() {
             Spacer(Modifier.width(10.dp))
             Switch(
                 checked = ocr, onCheckedChange = { ocr = it; DocIndex.setOcr(context, it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Spartan.HoloViolet.copy(alpha = 0.5f), checkedThumbColor = Spartan.HoloViolet)
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("DUPLICATES", style = MaterialTheme.typography.titleSmall, color = Spartan.HoloViolet)
+        Text(
+            "Exact copies of photos, videos, music and documents are removed automatically, keeping the original " +
+                "(Camera/Pictures/Documents before a “(1)” copy in Download or WhatsApp). Deletion is permanent; a list is kept here.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(6.dp))
+        if (dup.running) {
+            Readout("Checking files", dup.scanned.toString())
+        } else {
+            Readout("Last clean-up", if (dup.lastRun == 0L) "NEVER" else SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(dup.lastRun)) +
+                " · ${dup.lastRemoved} removed")
+            Readout("Freed so far", "${com.masterchief.v2.phone.PhoneData.size(dup.totalFreed)} · ${dup.totalRemoved} files")
+            dup.error?.let { Text("⚠ $it", style = MaterialTheme.typography.labelMedium, color = Spartan.Danger) }
+            Spacer(Modifier.height(6.dp))
+            HoloButton("Remove duplicates now", Modifier.fillMaxWidth(), accent = Spartan.HoloViolet) {
+                val app = context.applicationContext
+                scope.launch {
+                    val r = com.masterchief.v2.docs.Duplicates.clean(app, null, 1024)
+                    android.widget.Toast.makeText(app, r.lineSequence().first(), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("AUTO-REMOVE DUPLICATES", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                Text("Runs with the background index (a few times a day, not on low battery).", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+            }
+            Spacer(Modifier.width(10.dp))
+            Switch(
+                checked = autoDup, onCheckedChange = { autoDup = it; com.masterchief.v2.docs.Duplicates.setAuto(context, it) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Spartan.HoloViolet.copy(alpha = 0.5f), checkedThumbColor = Spartan.HoloViolet)
             )
         }
