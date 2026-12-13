@@ -140,6 +140,8 @@ fun SystemsScreen(
         DocumentsPanel()
 
         AutomationsPanel()
+        Spacer(Modifier.height(14.dp))
+        FinancePanel()
 
         EmailPanel(settings)
 
@@ -201,6 +203,8 @@ fun SystemsScreen(
                     "Mission" to com.masterchief.v2.sound.Sfx.MISSION_START, "Complete" to com.masterchief.v2.sound.Sfx.MISSION_DONE,
                     "Clean-up" to com.masterchief.v2.sound.Sfx.CLEAN, "Interrupt" to com.masterchief.v2.sound.Sfx.INTERRUPT,
                     "Wake" to com.masterchief.v2.sound.Sfx.WAKE, "Standby" to com.masterchief.v2.sound.Sfx.SESSION_END,
+                    "Market ▲" to com.masterchief.v2.sound.Sfx.MARKET_UP, "Market ▼" to com.masterchief.v2.sound.Sfx.MARKET_DOWN,
+                    "Alert" to com.masterchief.v2.sound.Sfx.REMINDER,
                 )
                 tones.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

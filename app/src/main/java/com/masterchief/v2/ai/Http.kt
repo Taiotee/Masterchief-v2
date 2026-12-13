@@ -37,6 +37,19 @@ internal object Http {
                 .build()
         )
 
+    /** Plain text (RSS feeds, pages). */
+    suspend fun text(url: String, headers: Map<String, String> = emptyMap()): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android) SpartanOS")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }.get().build()
+        val response = try { client.newCall(request).execute() } catch (e: IOException) {
+            throw AiException("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
+        }
+        response.use {
+            if (!it.isSuccessful) throw AiException("${request.url.host} returned ${it.code}")
+            it.body?.string().orEmpty()
+        }
+    }
+
     private suspend fun execute(request: Request): JsonElement = withContext(Dispatchers.IO) {
         val response = try {
             client.newCall(request).execute()

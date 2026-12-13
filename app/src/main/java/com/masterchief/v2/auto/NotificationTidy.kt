@@ -43,6 +43,7 @@ object NotificationTidy {
 
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification, item: NotificationItem) {
         val ctx = service.applicationContext
+        runCatching { com.masterchief.v2.finance.Ledger.onNotification(ctx, item.pkg, item.app, item.title, item.text, item.time) }
         val n = sbn.notification
         val untouchable = !sbn.isClearable || n.category in setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_ALARM, Notification.CATEGORY_NAVIGATION)
 

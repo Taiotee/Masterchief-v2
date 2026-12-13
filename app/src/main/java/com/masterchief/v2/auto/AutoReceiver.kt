@@ -111,5 +111,6 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { Routines.schedule(context.applicationContext) }
         runCatching { CleanupWorker.schedule(context.applicationContext) }
         runCatching { Proactive.schedule(context.applicationContext) }
+        runCatching { com.masterchief.v2.finance.FinanceWorker.schedule(context.applicationContext) }
     }
 }

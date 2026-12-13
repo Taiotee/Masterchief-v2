@@ -145,6 +145,7 @@ object Proactive {
             .append(rem.joinToString("\n") { Reminders.describe(it) }).append("\n\n")
         part { birthdays(c) }?.let { sb.append(it).append('\n') }
         part { battery(c) }?.let { sb.append(it).append('\n') }
+        part { com.masterchief.v2.finance.MoneySignals.text(c) }?.takeIf { it.isNotBlank() }?.let { sb.append(it).append("\n\n") }
         if (StorageAdvisor.isLow()) sb.append("STORAGE LOW: ${StorageAdvisor.summaryLine()}\n\n")
         val city = AutoPrefs.city(c)
         if (city.isNotBlank() && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) in 6..17) part { cachedWeather(c, city) }?.let { sb.append(it).append("\n\n") }

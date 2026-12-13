@@ -46,7 +46,7 @@ object PhoneTools {
         if (required.isNotEmpty()) put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
     }
 
-    val specs: List<ToolSpec> get() = baseSpecs + com.masterchief.v2.screen.ScreenTools.specs
+    val specs: List<ToolSpec> get() = baseSpecs + com.masterchief.v2.screen.ScreenTools.specs + com.masterchief.v2.finance.FinanceTools.specs
 
     private val baseSpecs: List<ToolSpec> = listOf(
         ToolSpec(
@@ -446,6 +446,7 @@ object PhoneTools {
         fun bool(k: String) = (args[k] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull == "true") } ?: false
         try {
             if (com.masterchief.v2.screen.ScreenTools.handles(name)) return@executor com.masterchief.v2.screen.ScreenTools.run(context, name, args)
+            if (com.masterchief.v2.finance.FinanceTools.handles(name)) return@executor com.masterchief.v2.finance.FinanceTools.run(context, name, args)
             when (name) {
                 "get_notifications" -> PhoneData.notifications(context, int("limit", 25), str("app"), (args["since_hours"] as? JsonPrimitive)?.intOrNull)
                 "get_text_messages" -> PhoneData.messages(context, int("limit", 20), str("query"), str("from"), bool("include_sent"))

@@ -335,3 +335,19 @@ theme = np.tanh(theme / (np.max(np.abs(theme)) + 1e-9) * 1.6)
 theme = theme[: int(SR * 6.2)]
 theme[-int(SR * 0.6):] *= np.linspace(1, 0, int(SR * 0.6))
 save("sfx_boot_theme", theme, 0.9)
+
+# ---------------------------------------------------------------- markets
+
+G5, G4 = 783.99, 392.00
+
+# Market up: a ticker blip, then a bright rising three-step (E5 → B5 → E6) — good news, clean.
+blip = bell(E6 * 2, 0.08, ratio=1.0, index=0.3, decay=0.03)
+mu = mix((0, blip, 0.35), (0.06, bell(E5, 0.4, ratio=2.0, index=1.2, decay=0.14), 0.7),
+         (0.14, bell(B5, 0.4, ratio=2.0, index=1.2, decay=0.14), 0.7), (0.22, bell(E6, 0.8, ratio=2.0, index=1.6, decay=0.3), 0.8))
+save("sfx_market_up", reverb(mu, 0.28, 0.9, 0.45))
+
+# Market down: the same blip, then a darker falling three-step (B5 → G5 → E5) over a low pulse — pay attention.
+md = mix((0, blip, 0.35), (0.06, bell(B5, 0.4, ratio=1.4, index=1.0, decay=0.14), 0.7),
+         (0.15, bell(G5, 0.4, ratio=1.4, index=1.0, decay=0.14), 0.7), (0.24, bell(E5, 0.9, ratio=1.4, index=1.4, decay=0.32), 0.8),
+         (0.24, bell(E3, 0.7, ratio=1.0, index=0.5, decay=0.25), 0.45))
+save("sfx_market_down", reverb(md, 0.3, 1.0, 0.5))
