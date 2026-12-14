@@ -51,8 +51,10 @@ object Ledger {
             "get up to|click|dial \\*|congratulations|reward points|cashback up to|request(ed)? (money|payment)|will be debited|due (on|by)|failed|declined|unsuccessful)\\b",
         RegexOption.IGNORE_CASE
     )
-    private val descRe = Regex("(?:desc(?:ription)?|narration|details|remarks?|purpose|memo)\\s*[:.]\\s*(.+?)(?=\\s*(?:\\n|avail|a/?bal|bal(?:ance)?\\s*[:.]|date\\s*[:.]|time\\s*[:.]|ref\\s*[:.]|$))", RegexOption.IGNORE_CASE)
+    private val descRe = Regex("(?:des(?:c(?:ription)?)?|narration|details|remarks?|purpose|memo)\\s*[:.]\\s*(.+?)(?=\\s*(?:\\n|avail|a/?bal|bal(?:ance)?\\s*[:.]|date\\s*[:.]|time\\s*[:.]|ref\\s*[:.]|$))", RegexOption.IGNORE_CASE)
     private val partyRe = Regex("\\b(?:at|to|from|by)\\s+([A-Za-z0-9][A-Za-z0-9&'.\\-/ ]{1,40}?)(?=\\s+(?:on|with|was|via|ref|using|has|is|for|at)\\b|[.,;\\n]|$)")
+    private val forRe = Regex("\\bfor\\s+([A-Za-z][A-Za-z0-9&' ]{2,30}?)(?=[.,;\\n]|\\s+(?:on|at|via|ref)\\b|$)")
+    private val atPlace = Regex("\\bat\\s+[A-Za-z0-9]")
     private val bankSenders = Regex(
         "gtb|guaranty|access|uba|zenith|first ?bank|firstbank|fbn|fidelity|fcmb|sterling|stanbic|union|ecobank|wema|alat|kuda|opay|palmpay|moniepoint|" +
             "providus|polaris|keystone|jaiz|heritage|unity|globus|titan|taj|lotus|vfd|carbon|fairmoney|paystack|flutterwave|chipper|monzo|revolut|" +
@@ -86,7 +88,7 @@ object Ledger {
         val d = debitRe.find(text)
         val c = creditRe.find(text)
         val out = when {
-            d == null && c == null -> return null
+            d == null && c == null -> if (atPlace.containsMatchIn(text)) true else return null // "£4.50 at Pret"
             d == null -> false
             c == null -> true
             else -> d.range.first <= c.range.first
@@ -98,7 +100,8 @@ object Ledger {
         val amount = num(value)?.takeIf { it > 0 } ?: return null
         val balance = balMatch?.groupValues?.get(2)?.let { num(it) }
         val desc = descRe.find(text)?.groupValues?.get(1)?.trim()?.take(80)
-            ?: partyRe.find(text)?.groupValues?.get(1)?.trim()?.take(60) ?: ""
+            ?: partyRe.find(text)?.groupValues?.get(1)?.trim()?.take(60)
+            ?: forRe.find(text)?.groupValues?.get(1)?.trim()?.take(40) ?: ""
         val merchant = cleanMerchant(desc).ifBlank { sender.take(30) }
         val id = Integer.toHexString((sender + "|" + body).hashCode()) + "-" + (time / 60_000L)
         val category = categorize(merchant + " " + desc + " " + text.take(160), out)
