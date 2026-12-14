@@ -22,7 +22,7 @@ android {
         versionCode = (System.getenv("SPARTAN_BUILD_NUMBER") ?: "1").toInt()
         versionName = "0.2.${System.getenv("SPARTAN_BUILD_NUMBER") ?: "0"}"
         // Only real phone CPUs: keeps the offline speech engine small.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += listOf("arm64-v8a") }   // the OPPO A74 5G is 64-bit; 32-bit libraries only add size
     }
 
     signingConfigs {
