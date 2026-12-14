@@ -72,6 +72,23 @@ object ExtrasTools {
                 "updates, self-build, build files, manifest) can't be changed. Use only when the user asks for a change to the app or to fix a crash.",
             schema(Triple("request", "string", "What to change, in clear detail"), required = listOf("request")), "self-build"),
         ToolSpec("self_build_status", "Progress of the current self-build change.", schema(), "self-build"),
+        ToolSpec("power_off",
+            "Power the phone off or restart it, through the phone's power menu. ONLY when the user has clearly asked in this conversation " +
+                "(e.g. 'turn my phone off', 'restart in 10 minutes', 'power off at 11pm'). Now: you say goodbye first because the phone goes dark. " +
+                "With 'at': schedules it once, with a 20-second warning the user can cancel.",
+            schema(
+                Triple("restart", "boolean", "true to restart instead of powering off"),
+                Triple("at", "string", "Optional: a time like 23:00 / 11pm or 'in 30 minutes'. Leave out for right now."),
+            ), "power"),
+        ToolSpec("cancel_power_off", "Cancel a scheduled power off / restart.", schema(), "power"),
+        ToolSpec("schedule_power",
+            "Set the phone to switch itself ON (and/or OFF) at set times, using the phone's built-in Scheduled power on/off setting " +
+                "(apps can't turn a phone on — only this system setting can). Opens the screen; then you fill it in with the screen tools.",
+            schema(
+                Triple("power_on", "string", "Time to switch on, HH:mm (optional)"),
+                Triple("power_off", "string", "Time to switch off, HH:mm (optional)"),
+                Triple("days", "string", "Repeat: every day (default), weekdays, weekends, or named days"),
+            ), "power"),
     )
 
     private val names = specs.map { it.name }.toSet()
@@ -108,6 +125,23 @@ object ExtrasTools {
             "delete_skill" -> Skills.delete(c, str("name") ?: return "Which skill?")
             "propose_app_change" -> SelfBuild.propose(c, str("request") ?: return "Describe the change.")
             "self_build_status" -> SelfBuild.statusText(c)
+            "power_off" -> {
+                val restart = (args["restart"] as? JsonPrimitive)?.contentOrNull == "true"
+                val at = str("at")
+                if (at == null || Regex("^(now|right now|immediately)$", RegexOption.IGNORE_CASE).matches(at)) {
+                    com.masterchief.v2.screen.Mission.step(if (restart) "Restarting the phone" else "Powering off the phone")
+                    com.masterchief.v2.screen.Power.now(c, restart)
+                } else {
+                    val t = com.masterchief.v2.screen.Power.parseAt(at) ?: return "Give the time like 23:00, 11pm or 'in 30 minutes'."
+                    com.masterchief.v2.screen.Power.later(c, t, restart)
+                }
+            }
+            "cancel_power_off" -> com.masterchief.v2.screen.Power.cancel(c)
+            "schedule_power" -> {
+                if (str("power_on") == null && str("power_off") == null) return "Which time — switch on, switch off, or both?"
+                com.masterchief.v2.screen.Mission.step("Opening Scheduled power on/off")
+                com.masterchief.v2.screen.Power.openSchedule(c, str("power_on"), str("power_off"), str("days"))
+            }
             else -> "Unknown tool $name"
         }
     }

@@ -104,6 +104,9 @@ object Personas {
           use create_skill, then tell them to approve it in Systems → Updates & Skills. If they say a skill's
           trigger phrase, call run_skill and carry out the steps it returns.
         - Updates: check_for_update tells what's new; install_update shows Android's install prompt.
+        - Power: power_off (now, or at a time; restart=true to restart) — only when the user asks. To make the
+          phone switch itself ON at a time, use schedule_power, then operate the Scheduled power on/off screen
+          with the screen tools and confirm the times you set. Apps can't power a phone on any other way.
         - Changing your own app: if the user asks for a new feature or fix in Spartan OS, use
           propose_app_change with a clear, detailed request. It builds on GitHub and waits for THEIR approval
           (fingerprint) — never say it's installed or live; you cannot approve it yourself. self_build_status

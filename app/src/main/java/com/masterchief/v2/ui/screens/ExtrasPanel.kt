@@ -169,6 +169,25 @@ fun ExtrasPanel() {
         val ramp = remember(tick) { Rampancy.report(context, 7) }
         Text(ramp, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = Spartan.TextDim)
 
+        // ---------------- power
+        Section("POWER", accent)
+        Text("Ask “turn my phone off”, “restart in 10 minutes” or “power off at 11pm”. To have the phone switch itself ON at a time, " +
+            "ask Chief to set it — he uses the phone's own Scheduled power on/off setting (the only way a phone can turn itself on).",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        val pendingPower = remember(tick, change) { com.masterchief.v2.screen.Power.pending(context) }
+        if (pendingPower != null) Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Readout("SCHEDULED", pendingPower, Modifier.weight(1f), valueColor = Spartan.Visorgold)
+            HoloButton("CANCEL", Modifier.weight(1f), accent = Spartan.Danger) { msg = com.masterchief.v2.screen.Power.cancel(context); change++ }
+        }
+        HoloButton("OPEN SCHEDULED POWER ON/OFF", Modifier.fillMaxWidth().padding(top = 6.dp), accent = accent) {
+            val cn = com.masterchief.v2.screen.Power.scheduleScreen(context)
+            val ok = cn != null && runCatching { context.startActivity(Intent().setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+            if (!ok) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                msg = "Opened Settings — go to Additional settings → Scheduled power on/off (or search “Scheduled power”)."
+            }
+        }
+
         // ---------------- assistant & widget
         Section("ASSISTANT & WIDGET", accent)
         Text("Make Spartan OS the phone's digital assistant so long-pressing home or power opens Cortana listening. " +

@@ -296,6 +296,55 @@ class ScreenControl : AccessibilityService() {
 
     fun currentAppLabel(): String = appLabel(currentPackage())
 
+    // ---------------- power menu ----------------
+
+    fun openPowerMenu(): Boolean = performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
+
+    /** Visible nodes in every window, system dialogs (like the power menu) included. */
+    fun systemNodes(): List<AccessibilityNodeInfo> =
+        windows.mapNotNull { runCatching { it.root }.getOrNull() }.filter { it.packageName != packageName }.flatMap { allNodes(it, 500) }
+
+    fun labelOfNode(n: AccessibilityNodeInfo): String = (clean(n.text) + " " + clean(n.contentDescription)).trim()
+
+    suspend fun clickNode(n: AccessibilityNodeInfo): Boolean {
+        val ok = runCatching { clickableAncestor(n)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }.getOrDefault(false)
+        if (ok) return true
+        val b = boundsOf(n)
+        return gesture(b.exactCenterX(), b.exactCenterY(), 60)
+    }
+
+    /** Drags from the node's centre in a direction, far enough to complete a "slide to power off" control. */
+    suspend fun dragNode(n: AccessibilityNodeInfo, direction: String): Boolean {
+        val b = boundsOf(n)
+        val d = displaySize()
+        val x = b.exactCenterX(); val y = b.exactCenterY()
+        val path = Path().apply {
+            moveTo(x, y)
+            when (direction) {
+                "up" -> lineTo(x, (y - d.y * 0.6f).coerceAtLeast(5f))
+                "left" -> lineTo(5f, y)
+                "right" -> lineTo(d.x - 5f, y)
+                else -> lineTo(x, (y + d.y * 0.6f).coerceAtMost(d.y - 5f))
+            }
+        }
+        return dispatch(GestureDescription.StrokeDescription(path, 0, 650))
+    }
+
+    suspend fun dragDisplayFraction(x: Float, y: Float, direction: String): Boolean {
+        val d = displaySize()
+        val px = x * d.x; val py = y * d.y
+        val path = Path().apply {
+            moveTo(px, py)
+            when (direction) {
+                "up" -> lineTo(px, (py - d.y * 0.6f).coerceAtLeast(5f))
+                "left" -> lineTo(5f, py)
+                "right" -> lineTo(d.x - 5f, py)
+                else -> lineTo(px, (py + d.y * 0.6f).coerceAtMost(d.y - 5f))
+            }
+        }
+        return dispatch(GestureDescription.StrokeDescription(path, 0, 650))
+    }
+
     private fun allNodes(root: AccessibilityNodeInfo, limit: Int = 800): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
         val stack = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()

@@ -209,6 +209,10 @@
                 android:resource="@xml/recognition_service" />
         </service>
 
+        <receiver
+            android:name=".screen.PowerReceiver"
+            android:exported="false" />
+
         <!-- Phase 9: self-update -->
         <receiver
             android:name=".update.InstallReceiver"
