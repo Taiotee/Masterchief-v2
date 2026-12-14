@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Spartan OS</string>
     <string name="a11y_description">Lets Cortana read your screen and Master Chief operate apps for you (tap, type, scroll) when you ask. Anything that sends, posts, pays, books or deletes asks for your approval and fingerprint first. Nothing is recorded in the background.</string>
+    <string name="widget_description">Talk to Cortana or Master Chief, SOL price and your next reminder</string>
 </resources>

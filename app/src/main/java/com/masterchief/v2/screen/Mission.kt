@@ -75,6 +75,7 @@ object Mission {
     fun end(reply: String) {
         if (!active) return
         active = false
+        if (!stopped && !reply.startsWith("⚠")) runCatching { com.masterchief.v2.extras.Medals.add(SpartanApp.instance, "operator") }
         SpartanApp.instance.sounds.play(
             if (stopped || reply.startsWith("⚠")) com.masterchief.v2.sound.Sfx.SESSION_END else com.masterchief.v2.sound.Sfx.MISSION_DONE
         )

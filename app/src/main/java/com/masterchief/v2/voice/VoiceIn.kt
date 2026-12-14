@@ -26,6 +26,18 @@ object VoiceIn {
      * Listens for one utterance. [onPartial] receives live text, [onLevel] the input
      * level 0..1 for animations. Must be called with RECORD_AUDIO granted.
      */
+    /**
+     * The phone's real speech recogniser. When Spartan OS is the default assistant, Android would otherwise route
+     * recognition to Spartan's own placeholder service, so pick another one explicitly (Google's first).
+     */
+    private fun recognizerComponent(context: Context): android.content.ComponentName? = runCatching {
+        context.packageManager.queryIntentServices(android.content.Intent("android.speech.RecognitionService"), 0)
+            .map { it.serviceInfo }
+            .filter { it.packageName != context.packageName }
+            .sortedByDescending { it.packageName == "com.google.android.googlequicksearchbox" || it.packageName == "com.google.android.tts" }
+            .firstOrNull()?.let { android.content.ComponentName(it.packageName, it.name) }
+    }.getOrNull()
+
     suspend fun listen(
         context: Context,
         onPartial: (String) -> Unit = {},
@@ -33,7 +45,8 @@ object VoiceIn {
     ): Result = withContext<Result>(Dispatchers.Main) {
         if (!available(context)) return@withContext Result.Failed("Speech recognition isn't available. Install or update the Google app.")
         suspendCancellableCoroutine<Result> { cont ->
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            val recognizer = recognizerComponent(context)?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
+                ?: SpeechRecognizer.createSpeechRecognizer(context)
             fun finish(r: Result) {
                 if (cont.isActive) cont.resume(r)
                 runCatching { recognizer.destroy() }

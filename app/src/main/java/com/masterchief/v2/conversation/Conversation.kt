@@ -101,7 +101,8 @@ class Conversation(
             }
         }
         return try {
-            val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, clean) }.getOrDefault("") }
+            val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, clean) }.getOrDefault("") } +
+                runCatching { com.masterchief.v2.skills.Skills.context(appContext) }.getOrDefault("")
             val reply = if (p == Persona.CORTANA) {
                 router.chat(Role.CORTANA, Personas.cortana(memory), history, kit)
             } else {
@@ -115,6 +116,7 @@ class Conversation(
             persist(p, answer)
             com.masterchief.v2.screen.Mission.end(reply.text)
             Learner.learn(appContext, clean, reply.text)
+            runCatching { com.masterchief.v2.extras.Medals.add(appContext, "first_contact"); com.masterchief.v2.extras.Medals.add(appContext, "hundred") }
             sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
             when {
                 speak == true || (speak == null && speakReplies()) -> speaker(p, reply.text)

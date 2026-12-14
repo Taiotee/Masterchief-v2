@@ -36,6 +36,7 @@ object Budgets {
         val o = JSONObject(prefs.getString("budgets", "{}") ?: "{}")
         if (amount <= 0) o.remove(cat) else o.put(cat, JSONObject().put("a", amount).put("c", currency ?: mainCurrency(c)))
         prefs.edit().putString("budgets", o.toString()).apply()
+        if (amount > 0) runCatching { com.masterchief.v2.extras.Medals.award(c, "budget_hawk") }
         return if (amount <= 0) "Removed the $cat budget." else "Budget set: $cat ${Ledger.money(amount, currency ?: mainCurrency(c))} a month.\n" + status(c)
     }
 

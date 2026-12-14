@@ -84,6 +84,7 @@ object Briefing {
     suspend fun deliver(context: Context): String {
         val text = compose(context)
         AutoPrefs.setLastBriefing(context, text)
+        if (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) < 8) runCatching { com.masterchief.v2.extras.Medals.add(context, "early_riser") }
         notify(context, text)
         runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "☀ MORNING BRIEFING\n$text") }
         if (AutoPrefs.briefingSpeak(context)) Routines.say(text)

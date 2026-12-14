@@ -202,6 +202,7 @@ object SendFlow {
     private fun success(c: Context, app: String, msg: String, how: String, proof: String): String {
         record(c, Record(System.currentTimeMillis(), app, msg, true, "${how.replaceFirstChar { it.uppercase() }} — $proof"))
         SpartanApp.instance.sounds.play(Sfx.SENT)
+        runCatching { com.masterchief.v2.extras.Medals.add(context, "courier") }
         return "SENT in $app ✓ — I $how and tapped it myself; verified: $proof. Tell the user it's sent."
     }
 

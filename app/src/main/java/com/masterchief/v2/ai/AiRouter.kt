@@ -57,15 +57,24 @@ class AiRouter(private val settings: SettingsRepository) {
         if (primary == null && backup == null) {
             throw AiException("No AI model selected yet. Open Settings → AI Core and pick a model for Cortana.")
         }
+        val inChars = system.length + history.sumOf { it.text.length }
         if (primary != null) {
             try {
                 val text = run(providerFor(primary.provider, s), primary.modelId, system, history, kit)
+                com.masterchief.v2.extras.Rampancy.record(role.name, primary.label, inChars, text.length, ok = true, backup = false)
                 return AiReply(text, primary, usedBackup = false)
             } catch (e: Exception) {
+                com.masterchief.v2.extras.Rampancy.record(role.name, primary.label, inChars, 0, ok = false, backup = false)
                 if (backup == null) throw e
             }
         }
-        val text = run(providerFor(backup!!.provider, s), backup.modelId, system, history, kit)
-        return AiReply(text, backup, usedBackup = primary != null)
+        val b = backup!!
+        val text = try {
+            run(providerFor(b.provider, s), b.modelId, system, history, kit)
+        } catch (e: Exception) {
+            com.masterchief.v2.extras.Rampancy.record(role.name, b.label, inChars, 0, ok = false, backup = true); throw e
+        }
+        com.masterchief.v2.extras.Rampancy.record(role.name, b.label, inChars, text.length, ok = true, backup = true)
+        return AiReply(text, b, usedBackup = primary != null)
     }
 }

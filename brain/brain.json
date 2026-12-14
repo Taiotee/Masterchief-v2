@@ -1,0 +1,27 @@
+{
+  "version": "2026.12.14",
+  "scamPhrases": [
+    "your account has been (suspended|restricted|locked)",
+    "verify your (bvn|nin|account|identity) (now|immediately|within)",
+    "you have won",
+    "claim your (prize|reward|gift)",
+    "send (your )?(otp|pin|code) to",
+    "do not share this code.{0,40}(agent|staff|official) will call",
+    "click (the )?link (below )?to (unlock|reactivate|update) your",
+    "investment.{0,30}(guaranteed|double|200%|300%)",
+    "pay a (small )?(processing|release|clearance) fee",
+    "your parcel (is|was) (held|on hold|undelivered).{0,40}(fee|pay)",
+    "airdrop.{0,40}(connect|claim).{0,20}wallet",
+    "(enter|share|send|submit|type|import) (your )?(12|24|seed|recovery|secret)[ -]?(word )?(phrase|words)",
+    "validate your wallet",
+    "customs (duty|fee).{0,30}(package|parcel)",
+    "loan (approved|disbursed).{0,40}(fee|pay)"
+  ],
+  "badDomains": [
+    "bit.do",
+    "grabify.link",
+    "iplogger.org",
+    "2no.co",
+    "cutt.us"
+  ]
+}

@@ -278,6 +278,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
         }
         if (intent?.action == Intent.ACTION_SEND) handleShare(intent)
+        // Widget mic buttons, the assist gesture (long-press home / power) and the default-assistant session.
+        if (intent != null && (intent.getBooleanExtra(EXTRA_LISTEN, false) || intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND)) {
+            val p = if (intent.getStringExtra(EXTRA_OPEN) == OPEN_CHIEF) Persona.CHIEF else Persona.CORTANA
+            intent.removeExtra(EXTRA_LISTEN); intent.action = Intent.ACTION_MAIN
+            tab.value = if (p == Persona.CHIEF) Tab.CHIEF else Tab.CORTANA; booted.value = true
+            if (!locked.value) window.decorView.postDelayed({ withMic { chat.listen(p) } }, 500)
+        }
         intent?.getStringExtra(EXTRA_ASK)?.takeIf { it.isNotBlank() }?.let { ask ->
             intent.getStringExtra(EXTRA_NUDGE)?.let { key ->
                 com.masterchief.v2.auto.Proactive.feedback(this, key, "asked")
@@ -362,6 +369,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         const val EXTRA_ASK = "spartan_ask"
         const val EXTRA_NUDGE = "spartan_nudge"
         const val EXTRA_PERSONA = "spartan_persona"
+        const val EXTRA_LISTEN = "spartan_listen"
     }
 }
 

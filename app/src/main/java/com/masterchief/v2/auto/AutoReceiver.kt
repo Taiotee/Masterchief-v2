@@ -112,5 +112,9 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { CleanupWorker.schedule(context.applicationContext) }
         runCatching { Proactive.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.finance.FinanceWorker.schedule(context.applicationContext) }
+        runCatching { com.masterchief.v2.update.Updater.schedule(context.applicationContext) }
+        runCatching { com.masterchief.v2.skills.Skills.schedule(context.applicationContext) }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) runCatching { com.masterchief.v2.extras.LostPhone.checkSim(context.applicationContext) }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) runCatching { com.masterchief.v2.update.Updater.installed(context.applicationContext) }
     }
 }

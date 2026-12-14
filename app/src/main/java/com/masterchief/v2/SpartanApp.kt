@@ -27,6 +27,7 @@ class SpartanApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.masterchief.v2.update.CrashWatch.install(this)
         com.masterchief.v2.phone.NotificationStore.load(this)
         com.masterchief.v2.voice.Listening.load(this)
         runCatching { com.masterchief.v2.docs.IndexWorker.schedule(this) }
@@ -35,6 +36,9 @@ class SpartanApp : Application() {
         runCatching { com.masterchief.v2.auto.Reminders.rescheduleAll(this) }
         runCatching { com.masterchief.v2.auto.Routines.schedule(this) }
         runCatching { com.masterchief.v2.auto.Proactive.schedule(this) }
+        runCatching { com.masterchief.v2.update.Updater.schedule(this) }
+        runCatching { com.masterchief.v2.skills.Skills.schedule(this) }
+        runCatching { com.masterchief.v2.update.CrashWatch.checkOnStart(this) }
         settings = SettingsRepository(this, SecureStore())
         router = AiRouter(settings)
         sounds = SoundFx(this, settings)

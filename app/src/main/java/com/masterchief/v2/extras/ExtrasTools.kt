@@ -1,0 +1,114 @@
+package com.masterchief.v2.extras
+
+import android.content.Context
+import com.masterchief.v2.ai.ToolSpec
+import com.masterchief.v2.docs.Docs
+import com.masterchief.v2.selfbuild.SelfBuild
+import com.masterchief.v2.skills.Skills
+import com.masterchief.v2.update.Brain
+import com.masterchief.v2.update.Updater
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+
+/** Phase 8 and 9 tools: scam checks, audio, wellbeing, medals, updates, skills and self-build. */
+object ExtrasTools {
+
+    private fun schema(vararg props: Triple<String, String, String>, required: List<String> = emptyList()) = buildJsonObject {
+        put("type", "object")
+        put("properties", buildJsonObject {
+            props.forEach { (n, t, d) ->
+                put(n, buildJsonObject {
+                    put("type", t); put("description", d)
+                    if (t == "array") put("items", buildJsonObject { put("type", "string") })
+                })
+            }
+        })
+        if (required.isNotEmpty()) put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
+    }
+
+    val specs = listOf(
+        ToolSpec("scam_check", "Check a message, link or offer for scam signs (rules + your judgement). Use when the user asks 'is this a scam?'.",
+            schema(Triple("text", "string", "The message or link"), required = listOf("text")), "scam check"),
+        ToolSpec("transcribe_voice_notes", "Transcribe and summarise the latest WhatsApp/Telegram voice notes on the phone.",
+            schema(Triple("count", "integer", "How many (default 3, max 8)"), Triple("from", "string", "Only from this sender (optional)")), "voice notes"),
+        ToolSpec("transcribe_audio", "Transcribe an audio file on the phone and give summary + to-dos.",
+            schema(Triple("path", "string", "File path or name"), required = listOf("path")), "audio"),
+        ToolSpec("start_recording", "Record a meeting/lecture/memo with the microphone (up to 70 min). It is transcribed, summarised and to-dos listed when stopped.",
+            schema(Triple("title", "string", "A name for the recording")), "recorder"),
+        ToolSpec("stop_recording", "Stop the current recording and transcribe it.", schema(), "recorder"),
+        ToolSpec("screen_time", "Screen time: total, per app, unlocks, late-night use.", schema(Triple("days", "integer", "1 = today (default), up to 14")), "screen time"),
+        ToolSpec("steps", "Steps walked per day.", schema(Triple("days", "integer", "How many days (default 7)")), "steps"),
+        ToolSpec("phone_health", "Battery level/temperature/health, storage, data use this month, and AI health (rampancy).", schema(), "phone health"),
+        ToolSpec("weekly_debrief", "The weekly debrief: screen time, steps, money, medals, suggestions.", schema(), "debrief"),
+        ToolSpec("medals", "The user's service medals and progress.", schema(), "medals"),
+        ToolSpec("check_for_update", "Check GitHub for a newer Spartan OS build and what's new.", schema(), "updates"),
+        ToolSpec("install_update", "Download the newest build, verify it's signed with the same key, and show Android's install prompt (the user confirms).", schema(), "updates"),
+        ToolSpec("update_brain", "Fetch the latest scam patterns / blocked domains without reinstalling.", schema(), "updates"),
+        ToolSpec("create_skill",
+            "Draft a new skill the user is teaching you: a trigger phrase and the steps to carry out (in plain words, each doable with your tools). " +
+                "Optional daily time. It stays inactive until the USER approves it in Systems → Updates & Skills — you cannot approve it.",
+            schema(
+                Triple("name", "string", "Short name, e.g. Wind down"),
+                Triple("trigger", "string", "Phrase that runs it, e.g. 'wind down'"),
+                Triple("steps", "array", "Steps in order"),
+                Triple("time", "string", "Optional HH:mm to run automatically"),
+                Triple("days", "string", "Optional: weekdays, weekends, mon-fri, sat,sun (default every day)"),
+                Triple("persona", "string", "cortana (default) or chief (for steps that operate other apps)"),
+                required = listOf("name", "steps"),
+            ), "skills"),
+        ToolSpec("list_skills", "The user's skills, with steps and whether approved.", schema(), "skills"),
+        ToolSpec("run_skill", "Run one of the user's approved skills: returns its steps for you to carry out now.",
+            schema(Triple("name", "string", "Skill name or trigger"), required = listOf("name")), "skills"),
+        ToolSpec("delete_skill", "Delete a skill.", schema(Triple("name", "string", "Skill name"), required = listOf("name")), "skills"),
+        ToolSpec("propose_app_change",
+            "Change Spartan OS's own code (a new feature, a fix, a crash). Writes the change and builds it on GitHub on a side branch; " +
+                "NOTHING changes on the phone until the user reviews and approves it with their fingerprint. Protected core (wallet, security, " +
+                "updates, self-build, build files, manifest) can't be changed. Use only when the user asks for a change to the app or to fix a crash.",
+            schema(Triple("request", "string", "What to change, in clear detail"), required = listOf("request")), "self-build"),
+        ToolSpec("self_build_status", "Progress of the current self-build change.", schema(), "self-build"),
+    )
+
+    private val names = specs.map { it.name }.toSet()
+    fun handles(name: String) = name in names
+
+    suspend fun run(c: Context, name: String, args: JsonObject): String {
+        fun str(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        fun int(k: String, d: Int) = (args[k] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() } ?: d
+        fun list(k: String): List<String> = when (val v = args[k]) {
+            is JsonArray -> v.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            is JsonPrimitive -> v.contentOrNull.orEmpty().split('\n', ';').map { it.trim().removePrefix("-").trim() }.filter { it.isNotBlank() }
+            else -> emptyList()
+        }
+        return when (name) {
+            "scam_check" -> ScamShield.explain(str("text") ?: return "Give me the message to check.")
+            "transcribe_voice_notes" -> Audio.transcribeVoiceNotes(c, int("count", 3).coerceIn(1, 8), str("from"))
+            "transcribe_audio" -> {
+                val f = Docs.resolve(c, str("path") ?: return "Which file?") ?: return "File not found: ${str("path")}"
+                Audio.transcribe(c, f).also { Medals.award(c, "field_notes") }
+            }
+            "start_recording" -> RecorderService.start(c, str("title") ?: "Recording")
+            "stop_recording" -> RecorderService.stop(c)
+            "screen_time" -> Wellbeing.screenTime(c, int("days", 1))
+            "steps" -> { Wellbeing.sampleSteps(c); Wellbeing.steps(c, int("days", 7)) }
+            "phone_health" -> Wellbeing.phoneHealth(c)
+            "weekly_debrief" -> Wellbeing.debrief(c, deliver = false)
+            "medals" -> Medals.text(c)
+            "check_for_update" -> Updater.check(c, notify = false)
+            "install_update" -> Updater.install(c)
+            "update_brain" -> Brain.refresh(c, force = true)
+            "create_skill" -> Skills.create(c, str("name") ?: "", str("trigger"), list("steps"), str("time"), str("days"), str("persona"))
+            "list_skills" -> Skills.listText(c)
+            "run_skill" -> Skills.run(c, str("name") ?: return "Which skill?")
+            "delete_skill" -> Skills.delete(c, str("name") ?: return "Which skill?")
+            "propose_app_change" -> SelfBuild.propose(c, str("request") ?: return "Describe the change.")
+            "self_build_status" -> SelfBuild.statusText(c)
+            else -> "Unknown tool $name"
+        }
+    }
+}

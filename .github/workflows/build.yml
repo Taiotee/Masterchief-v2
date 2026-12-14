@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - 'brain/**'
   workflow_dispatch:
 
 permissions:
@@ -81,4 +82,4 @@ jobs:
         run: |
           gh release create "v0.2.${{ github.run_number }}" out/*.apk \
             --title "Spartan OS v0.2.${{ github.run_number }}" \
-            --notes "Automatic build of ${GITHUB_SHA::7}. Download the APK below and open it on your phone to install."
+            --notes "$(git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' ; echo ; echo "Build ${GITHUB_SHA::7}. Download the APK below and open it on your phone to install, or use Systems → Updates in the app.")"

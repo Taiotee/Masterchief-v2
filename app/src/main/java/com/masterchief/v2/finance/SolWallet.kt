@@ -93,6 +93,7 @@ object SolWallet {
         save(c, watched(c).filterNot { it.address == a } + Watched(a, label?.trim().orEmpty().ifEmpty { "Wallet ${watched(c).size + 1}" }, lamports))
         Market.setWatch(c, Market.SOL, true)
         FinanceWorker.schedule(c)
+        runCatching { com.masterchief.v2.extras.Medals.award(c, "watchkeeper") }
         return "Watching ${short(a)} (watch-only — no keys, nothing can be sent from it). It holds ${sol(lamports)} SOL. " +
             "I'll tell you when its balance changes.\n\n" + report(c, a)
     }

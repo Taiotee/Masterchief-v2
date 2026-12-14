@@ -227,6 +227,7 @@ object Duplicates {
             if (record) p.edit().putLong("last", System.currentTimeMillis()).putInt("lastRemoved", removed.size).putLong("lastFreed", freed)
                 .putInt("totalRemoved", p.getInt("totalRemoved", 0) + removed.size)
                 .putLong("totalFreed", p.getLong("totalFreed", 0) + freed).apply()
+            if (freed > 0) runCatching { com.masterchief.v2.extras.Medals.add(context, "clean_sweep", (freed / 1_048_576L).toInt().coerceAtLeast(1)) }
 
             val summary = if (removed.isEmpty()) "No duplicate files found${folder?.let { " in $it" } ?: ""} — nothing removed. (${_status.value.scanned} files checked)"
             else "Removed ${removed.size} duplicate files and freed ${PhoneData.size(freed)}. One copy of each was kept." +

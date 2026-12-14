@@ -42,6 +42,9 @@ class FinanceWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             runCatching { Ledger.scanSms(c) }
         }
         if (MoneyWatch.weeklyDue(c)) runCatching { MoneyWatch.weekly(c, deliver = true) }
+        runCatching { com.masterchief.v2.extras.Wellbeing.sampleSteps(c) }
+        if (com.masterchief.v2.extras.Wellbeing.debriefDue(c)) runCatching { com.masterchief.v2.extras.Wellbeing.debrief(c, deliver = true) }
+        runCatching { com.masterchief.v2.widget.SpartanWidget.refresh(c) }
         return Result.success()
     }
 

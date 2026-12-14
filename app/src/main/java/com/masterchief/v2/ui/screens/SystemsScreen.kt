@@ -142,6 +142,10 @@ fun SystemsScreen(
         AutomationsPanel()
         Spacer(Modifier.height(14.dp))
         FinancePanel()
+        Spacer(Modifier.height(16.dp))
+        ExtrasPanel()
+        Spacer(Modifier.height(16.dp))
+        UpdatesPanel()
 
         EmailPanel(settings)
 

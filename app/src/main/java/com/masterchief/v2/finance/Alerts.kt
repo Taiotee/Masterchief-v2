@@ -110,6 +110,7 @@ object PriceAlerts {
             }
             if (hit == null) { next += a; continue }
             fired += hit
+            runCatching { com.masterchief.v2.extras.Medals.award(c, "spotter") }
             MoneyWatch.notify(
                 c, "${if (up) "▲" else "▼"} ${a.symbol} alert", hit, 48000 + a.id,
                 if (up) Sfx.MARKET_UP else Sfx.MARKET_DOWN,
