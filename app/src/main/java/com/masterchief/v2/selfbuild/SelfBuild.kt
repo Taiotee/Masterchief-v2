@@ -73,7 +73,8 @@ object SelfBuild {
     fun hasToken(c: Context) = c.getSharedPreferences(PREFS, 0).getString("token", "").orEmpty().isNotEmpty()
     fun setToken(c: Context, token: String) =
         c.getSharedPreferences(PREFS, 0).edit().putString("token", if (token.isBlank()) "" else SecureStore().encrypt(token.trim())).apply()
-    private fun token(c: Context) = SecureStore().decrypt(c.getSharedPreferences(PREFS, 0).getString("token", "").orEmpty())
+    /** Also used by the updater, so updates keep working when the repo is private. */
+    internal fun token(c: Context) = SecureStore().decrypt(c.getSharedPreferences(PREFS, 0).getString("token", "").orEmpty())
 
     // ------------------------------------------------------------------ state
 

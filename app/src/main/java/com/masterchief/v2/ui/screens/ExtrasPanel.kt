@@ -296,7 +296,7 @@ fun UpdatesPanel() {
         var token by remember { mutableStateOf("") }
         if (!hasToken) {
             Text("Needs a GitHub fine-grained token for the Masterchief-v2 repo only, with Contents: Read and write and Actions: Read. " +
-                "github.com → Settings → Developer settings → Fine-grained tokens. It's stored encrypted on this phone.",
+                "github.com → Settings → Developer settings → Fine-grained tokens. It's stored encrypted on this phone, and also lets updates work while the repo is private.",
                 style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold, modifier = Modifier.padding(top = 4.dp))
             XField(token, { token = it.trim() }, "github_pat_…", Modifier.fillMaxWidth().padding(top = 6.dp), secret = true)
             HoloButton("SAVE TOKEN", Modifier.fillMaxWidth().padding(top = 6.dp), accent = accent, enabled = token.length > 20) {

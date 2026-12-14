@@ -37,6 +37,13 @@ import java.util.concurrent.TimeUnit
 object Repo {
     const val OWNER_REPO = "Taiotee/Masterchief-v2"
     const val API = "https://api.github.com/repos/$OWNER_REPO"
+
+    /** GitHub headers, signed in with the user's token when there is one (needed once the repo is private). */
+    fun headers(accept: String = "application/vnd.github+json"): Map<String, String> {
+        val c = runCatching { com.masterchief.v2.SpartanApp.instance }.getOrNull()
+        val t = c?.let { runCatching { com.masterchief.v2.selfbuild.SelfBuild.token(it) }.getOrNull() }.orEmpty()
+        return mapOf("Accept" to accept, "X-GitHub-Api-Version" to "2022-11-28") + (if (t.isNotEmpty()) mapOf("Authorization" to "Bearer $t") else emptyMap())
+    }
 }
 
 /**
@@ -62,7 +69,8 @@ object Brain {
         val p = c.getSharedPreferences(PREFS, 0)
         if (!force && System.currentTimeMillis() - p.getLong("checked", 0) < 20 * 3_600_000L) return "Brain is up to date (${version(c)})."
         p.edit().putLong("checked", System.currentTimeMillis()).apply()
-        val text = runCatching { Http.text("https://raw.githubusercontent.com/${Repo.OWNER_REPO}/main/brain/brain.json") }.getOrNull()
+        val text = runCatching { Http.text("${Repo.API}/contents/brain/brain.json?ref=main", Repo.headers("application/vnd.github.raw")) }.getOrNull()
+            ?: runCatching { Http.text("https://raw.githubusercontent.com/${Repo.OWNER_REPO}/main/brain/brain.json") }.getOrNull()
             ?: return "Couldn't reach the brain update."
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return "The brain update was unreadable."
         p.edit().putString("json", o.toString()).putString("version", o.optString("version", "?")).apply()
@@ -88,18 +96,19 @@ object Updater {
     fun current() = BuildConfig.VERSION_CODE
 
     suspend fun latest(): Release? = runCatching {
-        val o = Http.get("${Repo.API}/releases/latest", mapOf("Accept" to "application/vnd.github+json")).jsonObject
+        val o = Http.get("${Repo.API}/releases/latest", Repo.headers()).jsonObject
         val tag = (o["tag_name"] as JsonPrimitive).content
         val asset = o["assets"]!!.jsonArray.map { it.jsonObject }.first { (it["name"] as JsonPrimitive).content.endsWith(".apk") }
         Release(
             tag.substringAfterLast('.').toInt(), tag, (o["body"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
-            (asset["browser_download_url"] as JsonPrimitive).content, (asset["size"] as JsonPrimitive).content.toLong(),
+            (asset["url"] as JsonPrimitive).content, (asset["size"] as JsonPrimitive).content.toLong(),
         )
     }.getOrNull()
 
     /** Checks for a newer build; tells the user (never installs by itself). */
     suspend fun check(c: Context, notify: Boolean): String {
-        val r = latest() ?: return "Couldn't reach GitHub to check for updates.".also { status(c, it) }
+        val r = latest() ?: return ("Couldn't reach GitHub to check for updates." +
+            (if (!com.masterchief.v2.selfbuild.SelfBuild.hasToken(c)) " If the repo is private, add your GitHub token in Systems → Updates & Skills." else "")).also { status(c, it) }
         if (r.number <= current()) return "You're on the latest version (v${BuildConfig.VERSION_NAME}).".also { status(c, it) }
         val msg = "Update ${r.tag} is ready (you have v${BuildConfig.VERSION_NAME}). What's new: ${r.notes.lineSequence().firstOrNull { it.isNotBlank() } ?: "improvements"}"
         status(c, msg)
@@ -135,7 +144,9 @@ object Updater {
         val f = File(c.cacheDir, "update.apk")
         val ok = withContext(Dispatchers.IO) {
             runCatching {
-                Http.client.newCall(Request.Builder().url(r.apkUrl).build()).execute().use { resp ->
+                // The API asset URL works for private repos; GitHub redirects to the file (and the token isn't passed on to the redirect).
+                val req = Request.Builder().url(r.apkUrl).apply { Repo.headers("application/octet-stream").forEach { (k, v) -> header(k, v) } }.build()
+                Http.client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     f.outputStream().use { out -> resp.body!!.byteStream().copyTo(out) }
                 }
