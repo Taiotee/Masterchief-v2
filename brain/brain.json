@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.14",
+  "version": "2026.12.14b",
   "scamPhrases": [
     "your account has been (suspended|restricted|locked)",
     "verify your (bvn|nin|account|identity) (now|immediately|within)",
@@ -12,7 +12,7 @@
     "pay a (small )?(processing|release|clearance) fee",
     "your parcel (is|was) (held|on hold|undelivered).{0,40}(fee|pay)",
     "airdrop.{0,40}(connect|claim).{0,20}wallet",
-    "(enter|share|send|submit|type|import) (your )?(12|24|seed|recovery|secret)[ -]?(word )?(phrase|words)",
+    "(?<!never )(?<!not )(?<!n't )(enter|share|send|submit|type|import) (your )?(12|24|seed|recovery|secret)[ -]?(word )?(phrase|words)",
     "validate your wallet",
     "customs (duty|fee).{0,30}(package|parcel)",
     "loan (approved|disbursed).{0,40}(fee|pay)"
