@@ -70,10 +70,16 @@ data class VoiceSettings(
     val wakeWord: Boolean = false,
     val cortanaVoice: String = "",
     val chiefVoice: String = "",
-    val cortanaPitch: Float = 1.08f,
+    val cortanaPitch: Float = 1.03f,
     val cortanaRate: Float = 1.0f,
-    val chiefPitch: Float = 0.78f,
-    val chiefRate: Float = 0.92f,
+    val chiefPitch: Float = 0.9f,
+    val chiefRate: Float = 0.96f,
+    /** "natural" = Gemini neural voices (needs a Gemini key; falls back to the phone), "phone" = the phone's TTS. */
+    val engine: String = "natural",
+    val cortanaNeural: String = "Kore",
+    val chiefNeural: String = "Algenib",
+    /** Character effects strength: 0 off, 1 subtle, 2 full. */
+    val fxLevel: Int = 1,
 )
 
 class SettingsRepository(private val context: Context, private val secure: SecureStore) {
@@ -95,10 +101,14 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val wake = booleanPreferencesKey("voice_wake")
         val cVoice = stringPreferencesKey("voice_cortana")
         val mVoice = stringPreferencesKey("voice_chief")
-        val cPitch = floatPreferencesKey("voice_cortana_pitch")
-        val cRate = floatPreferencesKey("voice_cortana_rate")
-        val mPitch = floatPreferencesKey("voice_chief_pitch")
-        val mRate = floatPreferencesKey("voice_chief_rate")
+        val cPitch = floatPreferencesKey("voice_cortana_pitch2")
+        val cRate = floatPreferencesKey("voice_cortana_rate2")
+        val mPitch = floatPreferencesKey("voice_chief_pitch2")
+        val mRate = floatPreferencesKey("voice_chief_rate2")
+        val engine = stringPreferencesKey("voice_engine")
+        val cNeural = stringPreferencesKey("voice_cortana_neural")
+        val mNeural = stringPreferencesKey("voice_chief_neural")
+        val fxLevel = androidx.datastore.preferences.core.intPreferencesKey("voice_fx_level")
         val mailAddress = stringPreferencesKey("mail_address")
         val mailPassword = stringPreferencesKey("mail_password_enc")
         val mailImap = stringPreferencesKey("mail_imap")
@@ -158,6 +168,10 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 cortanaRate = this[Keys.cRate] ?: d.cortanaRate,
                 chiefPitch = this[Keys.mPitch] ?: d.chiefPitch,
                 chiefRate = this[Keys.mRate] ?: d.chiefRate,
+                engine = this[Keys.engine] ?: d.engine,
+                cortanaNeural = this[Keys.cNeural] ?: d.cortanaNeural,
+                chiefNeural = this[Keys.mNeural] ?: d.chiefNeural,
+                fxLevel = this[Keys.fxLevel] ?: d.fxLevel,
             )
         },
     )
@@ -197,6 +211,10 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.cRate] = v.cortanaRate
             it[Keys.mPitch] = v.chiefPitch
             it[Keys.mRate] = v.chiefRate
+            it[Keys.engine] = v.engine
+            it[Keys.cNeural] = v.cortanaNeural
+            it[Keys.mNeural] = v.chiefNeural
+            it[Keys.fxLevel] = v.fxLevel
         }
     }
 

@@ -64,7 +64,18 @@ fun VoicePanel(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Toggle("Character effects", "Holographic shimmer (Cortana) · helmet radio (Chief)", voice.effects) { onChange(voice.copy(effects = it)) }
+        Text("CHARACTER EFFECTS", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+        Text(
+            "Subtle keeps the voices natural with a hint of hologram (Cortana) and helmet (Chief). Full is the heavy sci-fi radio sound.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(4.dp))
+        val level = if (!voice.effects) 0 else voice.fxLevel
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Off", 1 to "Subtle", 2 to "Full").forEach { (l, label) ->
+                HoloButton(label, Modifier.weight(1f), filled = level == l) { onChange(voice.copy(effects = l > 0, fxLevel = if (l == 0) voice.fxLevel else l)) }
+            }
+        }
 
         Spacer(Modifier.height(10.dp))
         Text("WAKE WORD", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
@@ -126,6 +137,33 @@ fun VoicePanel(
         }
 
         Spacer(Modifier.height(14.dp))
+        Text("VOICE ENGINE", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+        val hasGemini by androidx.compose.runtime.produceState(false) {
+            value = runCatching { com.masterchief.v2.SpartanApp.instance.settings.current().geminiKey.isNotBlank() }.getOrDefault(false)
+        }
+        Text(
+            if (hasGemini) "Natural uses Google's neural voices through your Gemini key: real intonation and expression, like a person talking. " +
+                "It needs internet and costs roughly 1–2 cents per minute of speech; offline or at a limit it switches to the phone voice by itself."
+            else "Natural voices need a Gemini API key (Systems → AI Core). Until then the improved phone voice is used.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            HoloButton("Natural", Modifier.weight(1f), filled = voice.engine == "natural", enabled = hasGemini) { onChange(voice.copy(engine = "natural")) }
+            HoloButton("Phone voice", Modifier.weight(1f), filled = voice.engine != "natural" || !hasGemini) { onChange(voice.copy(engine = "phone")) }
+        }
+        com.masterchief.v2.voice.NeuralVoice.lastError.takeIf { it.isNotBlank() && voice.engine == "natural" }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+        }
+        if (voice.engine == "natural" && hasGemini) {
+            Spacer(Modifier.height(10.dp))
+            NeuralPicker("Cortana", Spartan.Holo, voice.cortanaNeural, { onChange(voice.copy(cortanaNeural = it)) }) { onTest(Persona.CORTANA) }
+            Spacer(Modifier.height(10.dp))
+            NeuralPicker("Master Chief", Spartan.Armor, voice.chiefNeural, { onChange(voice.copy(chiefNeural = it)) }) { onTest(Persona.CHIEF) }
+            Spacer(Modifier.height(10.dp))
+            Text("PHONE VOICE (used offline)", style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
+        }
+        Spacer(Modifier.height(8.dp))
         CharacterVoice(
             "Cortana", Spartan.Holo, voice.cortanaVoice, voice.cortanaPitch, voice.cortanaRate, voices,
             onVoice = { onChange(voice.copy(cortanaVoice = it)) },
@@ -225,5 +263,22 @@ private fun Toggle(title: String, sub: String, checked: Boolean, onChange: (Bool
                 uncheckedThumbColor = Spartan.TextDim, uncheckedTrackColor = Spartan.Panel, uncheckedBorderColor = Spartan.TextDim,
             )
         )
+    }
+}
+
+@Composable
+private fun NeuralPicker(name: String, accent: Color, selected: String, onPick: (String) -> Unit, onTest: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$name — ${selected}", style = MaterialTheme.typography.titleSmall, color = accent, modifier = Modifier.weight(1f))
+        HoloButton("Test", accent = accent, onClick = onTest)
+    }
+    Spacer(Modifier.height(4.dp))
+    com.masterchief.v2.voice.NeuralVoice.voices.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { (id, feel) ->
+                HoloButton("$id · $feel", Modifier.weight(1f), accent = accent, filled = id == selected) { onPick(id) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
     }
 }

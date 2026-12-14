@@ -272,8 +272,8 @@ class SettingsViewModel : ViewModel() {
     fun updateVoice(v: VoiceSettings) = viewModelScope.launch { app.settings.setVoice(v) }
 
     fun testVoice(p: Persona) = viewModelScope.launch {
-        val line = if (p == Persona.CORTANA) "Cortana online. All systems green, Spartan. What do you need?"
-        else "Master Chief reporting. Standing by for orders."
+        val line = if (p == Persona.CORTANA) "Hey, I'm here. Quiet morning so far — nothing urgent came in, and your afternoon is clear. Want me to keep an eye on anything?"
+        else "Chief here. Ready when you are. Give me the objective, and I'll take care of it."
         WakeWord.pausedWhile { app.voice.speak(p, line, settings.value.voice) }
     }
 
