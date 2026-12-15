@@ -1,0 +1,384 @@
+package com.masterchief.v2.voice
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.masterchief.v2.conversation.Persona
+import com.masterchief.v2.data.VoiceSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import org.vosk.Recognizer
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * Natural voice conversation on one microphone that stays open for the whole exchange — the way a person
+ * listens. While Cortana or Chief speaks, the mic keeps listening (with the phone's echo cancelling): talk over
+ * them and they stop at once, and what you said is kept from the first syllable. When they finish, there's no
+ * gap before listening — anything you say straight away is caught. The end of your turn is a natural pause
+ * (longer if you trail off on "and…", "but…"). Quiet voices are boosted, and the recording is written down by
+ * Gemini (the user's key) for accuracy; without a key, the phone's recogniser is given the recording instead.
+ */
+object LiveEar {
+
+    private const val RATE = 16000
+    private const val FRAME = 640              // 40 ms
+    private const val FRAME_MS = 40
+    private const val MIN_THR = 0.0035f        // ≈ −49 dBFS: soft speech still counts
+    private const val MAX_FRAMES = 3 * 60 * 1000 / FRAME_MS
+
+    /** What the user said: the audio from its very start, the offline engine's rough guess, and whether they cut in. */
+    class Captured(val audio: ShortArray, val rough: String, val interrupted: Boolean)
+
+    @Volatile private var tap = false
+
+    /** Tapping the mic while she talks: stop her and listen, as if the user had spoken over her. */
+    fun interrupt() { tap = true }
+
+    private val CUT_WORDS = setOf(
+        "stop", "wait", "no", "nope", "hold", "actually", "cortana", "chief", "sorry", "hang", "enough", "quiet", "pause", "shut", "okay", "ok", "hey",
+    )
+    private val ECHO_JUNK = setOf("the", "a", "an", "uh", "um", "huh", "ah", "oh", "eh", "hmm", "mm", "is", "it", "in", "of", "to", "and")
+    private val TRAILING = setOf("and", "but", "so", "or", "um", "uh", "the", "a", "an", "to", "of", "because", "like", "i", "my", "for", "with", "then", "if", "that", "is")
+
+    private fun words(t: String) = Regex("[a-z']+").findAll(t.lowercase()).map { it.value }.filter { it != "unk" }.toList()
+
+    /** Natural conversation can run: it's switched on, the mic is allowed, and something can write speech down. */
+    fun usable(context: Context, settings: VoiceSettings): Boolean {
+        if (!settings.naturalListening) return false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (runCatching { WakeWord.loadModel(context) }.getOrNull() == null) return false
+        val gemini = runCatching { com.masterchief.v2.SpartanApp.instance.settings.current().geminiKey.isNotBlank() }.getOrDefault(false)
+        return gemini || (Build.VERSION.SDK_INT >= 33 && pipeState(context) >= 0)
+    }
+
+    // ---------------------------------------------------------------- the two moves of a conversation
+
+    /** Listens for one request (nothing is being spoken). [VoiceIn.Result.Nothing] if the user stays quiet for [waitMs]. */
+    suspend fun listen(
+        context: Context,
+        waitMs: Long,
+        ignoreMs: Long,
+        lastReply: String,
+        onPartial: (String) -> Unit,
+        onProcessing: (String) -> Unit = {},
+    ): VoiceIn.Result {
+        val cap: Captured? = try {
+            capture(context, null, {}, "", true, waitMs, ignoreMs, {}, onPartial)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return VoiceIn.listen(context, onPartial = onPartial)   // mic couldn't open this way: the phone's recogniser
+        }
+        if (cap == null) return VoiceIn.Result.Nothing
+        onProcessing(cap.rough)
+        val text = transcribe(context, cap, lastReply)
+        return if (text.isBlank()) VoiceIn.Result.Nothing else VoiceIn.Result.Heard(text)
+    }
+
+    /**
+     * Speaks [reply] with the mic open. Returns what the user said next — over the top of her, or straight after —
+     * and whether they cut in. [VoiceIn.Result.Nothing] if she finished and they stayed quiet for [waitMs].
+     */
+    suspend fun speakThenListen(
+        context: Context,
+        voice: VoiceOut,
+        persona: Persona,
+        reply: String,
+        settings: VoiceSettings,
+        waitMs: Long,
+        onListening: () -> Unit,
+        onPartial: (String) -> Unit,
+        onProcessing: (String) -> Unit = {},
+    ): Pair<VoiceIn.Result, Boolean> = coroutineScope {
+        val speaking = launch { voice.speak(persona, reply, settings) }
+        val cap = try {
+            capture(context, speaking, { voice.stop() }, reply, settings.bargeIn, waitMs, 0, onListening, onPartial)
+        } catch (e: CancellationException) {
+            voice.stop()
+            throw e
+        } catch (e: Exception) {
+            speaking.join()   // no mic: just finish speaking
+            return@coroutineScope VoiceIn.Result.Nothing to false
+        }
+        if (speaking.isActive) { voice.stop(); speaking.join() }
+        if (cap == null) return@coroutineScope VoiceIn.Result.Nothing to false
+        onProcessing(cap.rough)
+        val text = transcribe(context, cap, reply)
+        (if (text.isBlank()) VoiceIn.Result.Nothing else VoiceIn.Result.Heard(text)) to cap.interrupted
+    }
+
+    // ---------------------------------------------------------------- the open microphone
+
+    private enum class Phase { SPEAK, WAIT, UTTER }
+
+    private class Shorts {
+        var a = ShortArray(RATE * 8); var size = 0
+        fun add(b: ShortArray, n: Int) {
+            if (size + n > a.size) a = a.copyOf(maxOf(a.size * 2, size + n))
+            System.arraycopy(b, 0, a, size, n); size += n
+        }
+    }
+
+    private class Floats {
+        var a = FloatArray(512); var size = 0
+        fun add(v: Float) { if (size == a.size) a = a.copyOf(a.size * 2); a[size++] = v }
+        operator fun get(i: Int) = a[i]
+    }
+
+    private fun rms(b: ShortArray, n: Int): Float {
+        var s = 0.0
+        for (i in 0 until n) { val v = b[i] / 32768.0; s += v * v }
+        return sqrt(s / n.coerceAtLeast(1)).toFloat()
+    }
+
+    /** Where the speech that is going on at frame [t] began: back through it until a clear pause, plus a little lead-in. */
+    private fun onsetOf(levels: Floats, t: Int, thr: Float, floor: Int): Int {
+        var i = t
+        var start = t
+        var quiet = 0
+        while (i > floor && t - i < 2500 / FRAME_MS) {
+            i--
+            if (levels[i] > thr) { start = i; quiet = 0 } else if (++quiet > 8) break
+        }
+        return maxOf(floor, start - 5)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun capture(
+        context: Context,
+        speaking: Job?,
+        stop: () -> Unit,
+        reply: String,
+        allowBargeIn: Boolean,
+        waitMs: Long,
+        ignoreMs: Long,
+        onListening: () -> Unit,
+        onPartial: (String) -> Unit,
+    ): Captured? = withContext(Dispatchers.IO) {
+        val model = WakeWord.loadModel(context) ?: throw IllegalStateException("speech engine not ready")
+        tap = false
+        val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        // VOICE_COMMUNICATION: the phone's echo cancelling removes her own voice from what the mic hears
+        val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, RATE))
+        if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); throw IllegalStateException("microphone unavailable") }
+        val effects = listOfNotNull<AudioEffect>(
+            if (AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null,
+            if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null,
+            if (AutomaticGainControl.isAvailable()) runCatching { AutomaticGainControl.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null,
+        )
+        val rec = Recognizer(model, RATE.toFloat())
+        val replyWords = words(VoiceOut.cleanForSpeech(reply)).toSet()
+        val audio = Shorts()
+        val levels = Floats()
+        val buf = ShortArray(FRAME)
+        val g = ShortArray(FRAME)
+        var phase = if (speaking?.isActive == true) Phase.SPEAK else Phase.WAIT
+        var limit = 0
+        var waitFrom = 0
+        var onset = -1
+        var lastVoiced = 0
+        var voicedFrames = 0
+        var voicedRun = 0
+        var loudRun = 0
+        var interrupted = false
+        var noise = 0.002f
+        var echo = 0f
+        val finals = StringBuilder()
+        var partial = ""
+        var shown = ""
+        var quiet = false
+
+        fun ui(block: () -> Unit) { launch(Dispatchers.Main) { runCatching(block) } }
+        fun louder(src: ShortArray, from: Int, n: Int, dst: ShortArray) {
+            for (i in 0 until n) dst[i] = (src[from + i] * 2).coerceIn(-32768, 32767).toShort()
+        }
+        fun startUtterance(from: Int, now: Int) {
+            onset = from
+            phase = Phase.UTTER
+            lastVoiced = now
+            voicedFrames = 0
+            finals.setLength(0); partial = ""
+            rec.reset()
+            // let the offline engine hear the user's words from their start (for the live caption and as a fallback)
+            var p = from * FRAME
+            val tmp = ShortArray(FRAME)
+            while (p < audio.size) {
+                val n = minOf(FRAME, audio.size - p)
+                louder(audio.a, p, n, tmp)
+                if (rec.acceptWaveForm(tmp, n)) runCatching { JSONObject(rec.result).optString("text") }.getOrNull()?.let { finals.append(' ').append(it) }
+                p += n
+            }
+            partial = runCatching { JSONObject(rec.partialResult).optString("partial") }.getOrDefault("")
+            ui(onListening)
+        }
+
+        try {
+            ar.startRecording()
+            while (isActive) {
+                val n = ar.read(buf, 0, FRAME)
+                if (n < 0) break
+                if (n == 0) continue
+                audio.add(buf, n)
+                val level = rms(buf, n)
+                levels.add(level)
+                val t = levels.size - 1
+                if (t >= MAX_FRAMES) break
+                louder(buf, 0, n, g)
+                val fin = rec.acceptWaveForm(g, n)
+                val text = runCatching {
+                    if (fin) JSONObject(rec.result).optString("text") else JSONObject(rec.partialResult).optString("partial")
+                }.getOrDefault("")
+                val thr = maxOf(MIN_THR, noise * 3f)
+
+                when (phase) {
+                    Phase.SPEAK -> {
+                        val fresh = words(text).filter { it !in replyWords }
+                        val meaningful = fresh.filter { it !in ECHO_JUNK }
+                        if (fresh.isEmpty()) echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
+                        loudRun = if (level > maxOf(thr, echo * 2.5f)) loudRun + 1 else 0
+                        val settled = t * FRAME_MS >= 300
+                        val cut = tap || (allowBargeIn && settled &&
+                            (fresh.any { it in CUT_WORDS } || meaningful.size >= 2 || (meaningful.isNotEmpty() && loudRun >= 8)))
+                        val finished = speaking?.isActive != true
+                        when {
+                            cut -> {
+                                stop()                       // she stops mid-word, like a person would
+                                interrupted = true
+                                startUtterance(if (tap) t else onsetOf(levels, t, maxOf(thr, echo * 2f), 0), t)
+                            }
+                            finished && meaningful.isNotEmpty() -> startUtterance(onsetOf(levels, t, maxOf(thr, echo * 2f), 0), t)
+                            finished -> {
+                                phase = Phase.WAIT
+                                limit = t; waitFrom = t
+                                rec.reset(); voicedRun = 0
+                                ui(onListening)
+                            }
+                        }
+                    }
+                    Phase.WAIT -> {
+                        noise = if (level < thr) noise * 0.95f + level * 0.05f else noise * 0.998f + level * 0.002f
+                        if (t * FRAME_MS < ignoreMs) continue
+                        voicedRun = if (level > thr) voicedRun + 1 else 0
+                        if (voicedRun >= 3 || words(text).isNotEmpty()) {
+                            startUtterance(onsetOf(levels, t, thr, limit), t)
+                        } else if ((t - waitFrom).toLong() * FRAME_MS > waitMs) {
+                            quiet = true
+                            break
+                        }
+                    }
+                    Phase.UTTER -> {
+                        if (fin) {
+                            if (text.isNotBlank()) { finals.append(' ').append(text); lastVoiced = t }
+                            partial = ""
+                        } else if (text != partial) {
+                            if (words(text).size > words(partial).size) lastVoiced = t
+                            partial = text
+                        }
+                        if (level > thr) { lastVoiced = t; voicedFrames++ }
+                        val so = (finals.toString() + " " + partial).trim()
+                        if (so != shown) { shown = so; ui { onPartial(so) } }
+                        val trailing = words(so).lastOrNull()?.let { it in TRAILING } == true
+                        val pause = if (trailing) 1800 else 1000
+                        if ((t - lastVoiced) * FRAME_MS >= pause) {
+                            if (!interrupted && voicedFrames < 5 && words(so).isEmpty()) {
+                                // a bump or a click, not speech: keep waiting
+                                phase = Phase.WAIT; onset = -1; voicedRun = 0; limit = t
+                                rec.reset(); finals.setLength(0); partial = ""
+                                if (so != shown) { shown = ""; ui { onPartial("") } }
+                                if ((t - waitFrom).toLong() * FRAME_MS > waitMs) { quiet = true; break }
+                                continue
+                            }
+                            break
+                        }
+                        if ((t - onset) * FRAME_MS > 45_000) break
+                    }
+                }
+            }
+            if (quiet || onset < 0) return@withContext null
+            val rough = (finals.toString() + " " + partial + " " +
+                runCatching { JSONObject(rec.finalResult).optString("text") }.getOrDefault("")).replace(Regex("\\s+"), " ").trim()
+            val from = onset * FRAME
+            val to = minOf(audio.size, (lastVoiced + 8) * FRAME).coerceAtLeast(from)
+            Captured(audio.a.copyOfRange(from, to), rough, interrupted)
+        } finally {
+            runCatching { ar.stop() }
+            ar.release()
+            effects.forEach { runCatching { it.release() } }
+            rec.close()
+        }
+    }
+
+    // ---------------------------------------------------------------- writing it down
+
+    /** The user's words: Gemini first (best with accents and soft voices), then the phone's recogniser, then the offline guess. */
+    suspend fun transcribe(context: Context, cap: Captured, lastReply: String): String {
+        val pcm = boost(cap.audio)
+        if (pcm.size < RATE / 4) return cap.rough
+        val gemini = withTimeoutOrNull(9000) { com.masterchief.v2.extras.Audio.hear(context, wav(pcm), lastReply) }
+        if (gemini != null) return gemini
+        if (Build.VERSION.SDK_INT >= 33 && pipeState(context) >= 0) {
+            val r = withTimeoutOrNull(pcm.size * 1000L / RATE + 5000) { VoiceIn.fromAudio(context, pcm, RATE) }
+            if (r is VoiceIn.Result.Heard) { setPipe(context, ok = true); return r.text }
+            if (words(cap.rough).size >= 2) setPipe(context, ok = false)
+        }
+        return cap.rough
+    }
+
+    /** Lifts quiet speech to a steady level (up to ×10), so a soft voice is heard as clearly as a loud one. */
+    private fun boost(x: ShortArray): ShortArray {
+        if (x.isEmpty()) return x
+        val hist = IntArray(32769)
+        for (v in x) hist[minOf(32768, abs(v.toInt()))]++
+        val target = (x.size * 0.999).toInt()
+        var count = 0
+        var peak = 32768
+        for (i in hist.indices) { count += hist[i]; if (count >= target) { peak = i; break } }
+        val gain = (0.6f * 32767f / maxOf(peak, 300)).coerceIn(1f, 10f)
+        if (gain <= 1.05f) return x
+        return ShortArray(x.size) { (x[it] * gain).toInt().coerceIn(-32768, 32767).toShort() }
+    }
+
+    private fun wav(pcm: ShortArray): ByteArray {
+        val data = pcm.size * 2
+        val out = ByteArrayOutputStream(44 + data)
+        fun i32(v: Int) { out.write(v and 255); out.write(v shr 8 and 255); out.write(v shr 16 and 255); out.write(v shr 24 and 255) }
+        fun i16(v: Int) { out.write(v and 255); out.write(v shr 8 and 255) }
+        out.write("RIFF".toByteArray()); i32(36 + data); out.write("WAVE".toByteArray())
+        out.write("fmt ".toByteArray()); i32(16); i16(1); i16(1); i32(RATE); i32(RATE * 2); i16(2); i16(16)
+        out.write("data".toByteArray()); i32(data)
+        val bytes = ByteArray(data)
+        for (i in pcm.indices) { bytes[2 * i] = (pcm[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (pcm[i].toInt() shr 8 and 255).toByte() }
+        out.write(bytes)
+        return out.toByteArray()
+    }
+
+    // Whether the phone's recogniser accepts a recording (Android 13+): 1 yes, 0 not known yet, −1 no.
+    private fun pipeState(c: Context) = c.getSharedPreferences("live_ear", 0).getInt("pipe", 0)
+
+    private fun setPipe(c: Context, ok: Boolean) {
+        val p = c.getSharedPreferences("live_ear", 0)
+        if (ok) { p.edit().putInt("pipe", 1).putInt("fails", 0).apply(); return }
+        if (p.getInt("pipe", 0) == 1) return
+        val fails = p.getInt("fails", 0) + 1
+        p.edit().putInt("fails", fails).putInt("pipe", if (fails >= 2) -1 else 0).apply()
+    }
+}

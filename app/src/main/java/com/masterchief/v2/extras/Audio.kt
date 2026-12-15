@@ -66,6 +66,53 @@ object Audio {
         return pick
     }
 
+    /**
+     * Live conversation: a word-for-word transcript of one short spoken request (16 kHz WAV), fast — no summary,
+     * no "thinking". Null when there's no Gemini key or it fails (the caller falls back); "" when nothing was said.
+     */
+    suspend fun hear(c: Context, wav: ByteArray, lastReply: String): String? {
+        val key = SpartanApp.instance.settings.current().geminiKey
+        if (key.isBlank()) return null
+        val m = model(c, key) ?: return null
+        val p = c.getSharedPreferences("audio", 0)
+        val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
+        val prompt = "This is someone talking to their phone assistant (called Cortana or Master Chief). " +
+            "Write down exactly what they say, word for word, in the language they speak (English, Nigerian Pidgin, Yoruba…). " +
+            "They may speak softly, change their mind or correct themselves mid-sentence: keep all of it as said. " +
+            "Output only their words: no quotes, labels, notes or translation. " +
+            "The assistant's own voice may be faintly audible at the very start: leave it out. " +
+            "If there is no clear speech, output exactly: [none]" +
+            (if (lastReply.isNotBlank()) "\nFor context, the assistant had just said: \"${lastReply.takeLast(300).replace("\"", "'")}\"" else "")
+        fun body(noThink: Boolean) = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("inline_data", buildJsonObject { put("mime_type", "audio/wav"); put("data", b64) }) })
+                        add(buildJsonObject { put("text", prompt) })
+                    })
+                })
+            })
+            put("generationConfig", buildJsonObject {
+                put("temperature", 0)
+                put("maxOutputTokens", 1024)
+                if (noThink) put("thinkingConfig", buildJsonObject { put("thinkingBudget", 0) })
+            })
+        }
+        suspend fun ask(noThink: Boolean) =
+            Http.post("$BASE/models/$m:generateContent", body(noThink), mapOf("x-goog-api-key" to key)).jsonObject
+        val noThink = p.getBoolean("hearNoThink", true)
+        val r = runCatching { ask(noThink) }.recoverCatching { e ->
+            // some models can't switch thinking off; remember that and ask normally
+            if (noThink && (e.message ?: "").contains("think", ignoreCase = true)) {
+                p.edit().putBoolean("hearNoThink", false).apply(); ask(false)
+            } else throw e
+        }.getOrNull() ?: return null
+        val text = r["candidates"]?.jsonArray?.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
+            ?.mapNotNull { (it.jsonObject["text"] as? JsonPrimitive)?.contentOrNull }?.joinToString(" ")?.trim() ?: return null
+        val clean = text.replace(Regex("\\s+"), " ").trim().trim('"', '“', '”').trim()
+        return if (clean.isBlank() || clean.contains("[none]", ignoreCase = true) && clean.length < 12) "" else clean
+    }
+
     /** Transcript + summary + to-dos for one audio file. */
     suspend fun transcribe(c: Context, f: File, context: String = ""): String {
         val key = SpartanApp.instance.settings.current().geminiKey

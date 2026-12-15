@@ -42,6 +42,61 @@ object VoiceIn {
             .firstOrNull()?.let { android.content.ComponentName(it.packageName, it.name) }
     }.getOrNull()
 
+    /**
+     * Android 13+: gives the phone's recogniser a recording made by Spartan (so nothing said before it was ready
+     * is lost). Recognisers that don't support this hear nothing and report Nothing.
+     */
+    @androidx.annotation.RequiresApi(33)
+    suspend fun fromAudio(context: Context, pcm: ShortArray, rate: Int): Result = withContext<Result>(Dispatchers.Main) {
+        if (!available(context)) return@withContext Result.Failed("no recogniser")
+        suspendCancellableCoroutine<Result> { cont ->
+            val pipe = android.os.ParcelFileDescriptor.createPipe()
+            val recognizer = (if (isDefaultAssistant(context)) recognizerComponent(context) else null)
+                ?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
+                ?: SpeechRecognizer.createSpeechRecognizer(context)
+            fun finish(r: Result) {
+                if (cont.isActive) cont.resume(r)
+                runCatching { recognizer.destroy() }
+                runCatching { pipe[0].close() }
+            }
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) { finish(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) Result.Nothing else Result.Failed("error $error")) }
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    finish(if (text.isBlank()) Result.Nothing else Result.Heard(text))
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, rate)
+            recognizer.startListening(intent)
+            Thread {
+                runCatching {
+                    android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { out ->
+                        val bytes = ByteArray((pcm.size + rate) * 2)   // the recording, then a second of silence to end it
+                        for (i in pcm.indices) { bytes[2 * i] = (pcm[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (pcm[i].toInt() shr 8 and 255).toByte() }
+                        out.write(bytes)
+                    }
+                }
+            }.start()
+            cont.invokeOnCancellation {
+                runCatching { recognizer.cancel(); recognizer.destroy() }
+                runCatching { pipe[0].close() }
+            }
+        }
+    }
+
     suspend fun listen(
         context: Context,
         onPartial: (String) -> Unit = {},

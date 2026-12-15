@@ -49,6 +49,13 @@ fun VoicePanel(
     HudPanel(title = "Voice", accent = Spartan.Holo) {
         Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
         Toggle("Confirm hands-free", "Wake word: shows what it heard for 2 seconds at the start of a conversation — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
+        Toggle(
+            "Natural conversation",
+            "One microphone stays open the whole time, like a person listening: talk over Cortana or Chief and they stop at once, " +
+                "and nothing you say right after is cut off. Soft voices are boosted, and your words are written down by Gemini " +
+                "(your key) for accuracy. Off = the phone's own speech recogniser.",
+            voice.naturalListening
+        ) { onChange(voice.copy(naturalListening = it)) }
         Toggle("Talk over to interrupt", "Speak while Cortana or Chief is talking and they stop and listen — for corrections. (Or tap Mic.) Needs the wake word engine.", voice.bargeIn) { onChange(voice.copy(bargeIn = it)) }
         Spacer(Modifier.height(4.dp))
         Text("KEEP LISTENING AFTER A REPLY", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)

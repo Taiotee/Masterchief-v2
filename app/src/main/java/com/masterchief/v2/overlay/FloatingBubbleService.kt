@@ -178,14 +178,32 @@ class FloatingBubbleService : Service() {
         val name = if (p == Persona.CORTANA) "Cortana" else "Chief"
         var turn = 0
         var followUntil = 0L
+        // Natural conversation: one open mic, so nothing said while/after the reply is lost.
+        val live = com.masterchief.v2.voice.LiveEar.usable(this, settings.voice)
+        var next: VoiceIn.Result? = null
+        var lastReply = ""
         try {
             // One wake word opens a conversation: keep listening after each reply until the user goes quiet.
             session@ while (true) {
                 val following = turn > 0
                 app.conversation.setHolo(p, HoloState.LISTENING)
-                showCaption(p, if (following) "LISTENING · OR STAY QUIET TO END" else "LISTENING", "")
-                delay(if (following) 150 else 300) // let the chime finish before the mic opens
-                when (val r = VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) })) {
+                val heardAlready = next
+                next = null
+                if (heardAlready == null) showCaption(p, if (following) "LISTENING · OR STAY QUIET TO END" else "LISTENING", "")
+                val r = heardAlready ?: if (live) {
+                    com.masterchief.v2.voice.LiveEar.listen(
+                        this,
+                        waitMs = if (!following) 8000L else maxOf(3000L, followUntil - System.currentTimeMillis()),
+                        ignoreMs = if (!following) 350L else 0L,   // the chime
+                        lastReply = lastReply,
+                        onPartial = { showCaption(p, "LISTENING", it) },
+                        onProcessing = { showCaption(p, "HEARING", it) },
+                    )
+                } else {
+                    delay(if (following) 150 else 300) // let the chime finish before the mic opens
+                    VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) })
+                }
+                when (r) {
                     VoiceIn.Result.Nothing -> {
                         if (following && System.currentTimeMillis() < followUntil) continue@session
                         app.conversation.setHolo(p, HoloState.IDLE)
@@ -248,6 +266,37 @@ class FloatingBubbleService : Service() {
                         if (reply.isBlank()) break@session
                         showCaption(p, "TRANSMITTING · TALK TO INTERRUPT", reply)
                         app.conversation.setHolo(p, HoloState.SPEAKING)
+                        if (live) {
+                            val (heard, interrupted) = com.masterchief.v2.voice.LiveEar.speakThenListen(
+                                this, app.voice, p, reply, settings.voice,
+                                waitMs = if (settings.voice.followUpSeconds <= 0) 0L else settings.voice.followUpSeconds * 1000L,
+                                onListening = {
+                                    app.conversation.setHolo(p, HoloState.LISTENING)
+                                    showCaption(p, "LISTENING · OR STAY QUIET TO END", "")
+                                },
+                                onPartial = { showCaption(p, "LISTENING", it) },
+                                onProcessing = { showCaption(p, "HEARING", it) },
+                            )
+                            turn++
+                            lastReply = reply
+                            when {
+                                heard is VoiceIn.Result.Heard && interrupted && com.masterchief.v2.voice.BargeIn.isJustStop(heard.text) -> {
+                                    followUntil = System.currentTimeMillis() + 10_000L
+                                    continue@session
+                                }
+                                heard is VoiceIn.Result.Heard -> { next = heard; continue@session }
+                                interrupted -> { followUntil = System.currentTimeMillis() + 10_000L; continue@session }
+                                else -> {
+                                    app.conversation.setHolo(p, HoloState.IDLE)
+                                    if (settings.voice.followUpSeconds > 0) {
+                                        app.sounds.play(Sfx.SESSION_END, 0.5f)
+                                        showCaption(p, "STANDING BY", "Say “$name” when you need me.")
+                                        hideCaptionLater(1800)
+                                    } else hideCaptionLater(4000)
+                                    break@session
+                                }
+                            }
+                        }
                         val out = com.masterchief.v2.voice.BargeIn.speak(this, app.voice, p, reply, settings.voice)
                         app.conversation.setHolo(p, HoloState.IDLE)
                         turn++

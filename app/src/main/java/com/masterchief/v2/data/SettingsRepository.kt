@@ -64,6 +64,8 @@ data class VoiceSettings(
     val confirmHandsFree: Boolean = true,
     /** Talk over Cortana/Chief to stop them and say something new. */
     val bargeIn: Boolean = true,
+    /** One open mic for the whole conversation, written down by Gemini: no gaps, nothing cut off, soft voices heard. */
+    val naturalListening: Boolean = true,
     /** After a reply, keep listening this long for a follow-up without the wake word (0 = off). */
     val followUpSeconds: Int = 15,
     val effects: Boolean = true,
@@ -96,6 +98,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val review = booleanPreferencesKey("voice_review")
         val confirmHf = booleanPreferencesKey("voice_confirm_hf")
         val bargeIn = booleanPreferencesKey("voice_barge_in")
+        val naturalListening = booleanPreferencesKey("voice_natural_listening")
         val followUp = androidx.datastore.preferences.core.intPreferencesKey("voice_follow_up")
         val fx = booleanPreferencesKey("voice_fx")
         val wake = booleanPreferencesKey("voice_wake")
@@ -159,6 +162,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 reviewVoice = this[Keys.review] ?: d.reviewVoice,
                 confirmHandsFree = this[Keys.confirmHf] ?: d.confirmHandsFree,
                 bargeIn = this[Keys.bargeIn] ?: d.bargeIn,
+                naturalListening = this[Keys.naturalListening] ?: d.naturalListening,
                 followUpSeconds = this[Keys.followUp] ?: d.followUpSeconds,
                 effects = this[Keys.fx] ?: d.effects,
                 wakeWord = this[Keys.wake] ?: d.wakeWord,
@@ -202,6 +206,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.review] = v.reviewVoice
             it[Keys.confirmHf] = v.confirmHandsFree
             it[Keys.bargeIn] = v.bargeIn
+            it[Keys.naturalListening] = v.naturalListening
             it[Keys.followUp] = v.followUpSeconds
             it[Keys.fx] = v.effects
             it[Keys.wake] = v.wakeWord

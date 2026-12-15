@@ -70,19 +70,36 @@ class ChatViewModel : ViewModel() {
     fun listen(persona: Persona) {
         if (session?.isActive == true) {
             // tapping the mic while she talks interrupts her and listens again
-            if (speakingNow) { tappedToInterrupt = true; app.voice.stop() }
+            if (speakingNow) { tappedToInterrupt = true; com.masterchief.v2.voice.LiveEar.interrupt(); app.voice.stop() }
             return
         }
         session = viewModelScope.launch {
             WakeWord.pausedWhile {
                 var turn = 0
                 var followUntil = 0L
+                // Natural conversation: one open mic, so nothing said while/after she speaks is lost.
+                val live = com.masterchief.v2.voice.LiveEar.usable(app, app.settings.current().voice)
+                var next: VoiceIn.Result? = null
+                var lastReply = ""
                 while (true) {
                     _listening.value = persona
                     conv.setHolo(persona, HoloState.LISTENING)
-                    if (turn == 0) app.sounds.play(Sfx.WAKE)
-                    kotlinx.coroutines.delay(250)
-                    val result = VoiceIn.listen(app, onPartial = { _partial.value = it })
+                    val result = next ?: run {
+                        if (turn == 0) app.sounds.play(Sfx.WAKE)
+                        if (live) {
+                            com.masterchief.v2.voice.LiveEar.listen(
+                                app,
+                                waitMs = if (turn == 0) 8000L else maxOf(3000L, followUntil - System.currentTimeMillis()),
+                                ignoreMs = if (turn == 0) 350L else 0L,
+                                lastReply = lastReply,
+                                onPartial = { _partial.value = it },
+                            )
+                        } else {
+                            kotlinx.coroutines.delay(250)
+                            VoiceIn.listen(app, onPartial = { _partial.value = it })
+                        }
+                    }
+                    next = null
                     _listening.value = null
                     _partial.value = ""
                     conv.setHolo(persona, HoloState.IDLE)
@@ -96,6 +113,40 @@ class ChatViewModel : ViewModel() {
                             conv.setHolo(persona, HoloState.SPEAKING)
                             tappedToInterrupt = false
                             speakingNow = true
+                            if (live) {
+                                val (heard, interrupted) = try {
+                                    com.masterchief.v2.voice.LiveEar.speakThenListen(
+                                        app, app.voice, persona, reply, vs,
+                                        waitMs = if (vs.followUpSeconds <= 0) 0L else vs.followUpSeconds * 1000L,
+                                        onListening = {
+                                            speakingNow = false
+                                            _listening.value = persona
+                                            conv.setHolo(persona, HoloState.LISTENING)
+                                        },
+                                        onPartial = { _partial.value = it },
+                                    )
+                                } finally {
+                                    speakingNow = false
+                                }
+                                turn++
+                                lastReply = reply
+                                when {
+                                    // "stop" / "wait" on its own: she has stopped; listen for what comes next
+                                    heard is VoiceIn.Result.Heard && interrupted && com.masterchief.v2.voice.BargeIn.isJustStop(heard.text) -> {
+                                        followUntil = System.currentTimeMillis() + 10_000L
+                                        continue
+                                    }
+                                    heard is VoiceIn.Result.Heard -> { next = heard; continue }
+                                    interrupted -> { followUntil = System.currentTimeMillis() + 10_000L; continue }
+                                    else -> {
+                                        _listening.value = null
+                                        _partial.value = ""
+                                        conv.setHolo(persona, HoloState.IDLE)
+                                        if (vs.followUpSeconds > 0) app.sounds.play(Sfx.SESSION_END, 0.5f)
+                                        break
+                                    }
+                                }
+                            }
                             val out = try {
                                 com.masterchief.v2.voice.BargeIn.speak(app, app.voice, persona, reply, vs)
                             } finally {
