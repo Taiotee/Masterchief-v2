@@ -62,7 +62,7 @@ object LiveEar {
     private fun words(t: String) = Regex("[a-z']+").findAll(t.lowercase()).map { it.value }.filter { it != "unk" }.toList()
 
     /** Natural conversation can run: it's switched on, the mic is allowed, and something can write speech down. */
-    fun usable(context: Context, settings: VoiceSettings): Boolean {
+    suspend fun usable(context: Context, settings: VoiceSettings): Boolean {
         if (!settings.naturalListening) return false
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         if (runCatching { WakeWord.loadModel(context) }.getOrNull() == null) return false
