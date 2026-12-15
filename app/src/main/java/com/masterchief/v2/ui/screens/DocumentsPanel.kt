@@ -168,7 +168,14 @@ fun DocumentsPanel() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("AUTO-REMOVE DUPLICATES", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
-                Text("Runs by itself about every 12 hours (not on low battery).", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                Text("Runs by itself about every 12 hours, and catches up when you open the app if the phone skipped it.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                val (lastAuto, lastAutoResult) = remember(dup.lastRun, dup.running) { com.masterchief.v2.auto.CleanupWorker.lastAuto(context) }
+                Text(
+                    if (lastAuto == 0L) "Last automatic run: not yet" + (if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) " — needs All files access (Phone Access)" else "")
+                    else "Last automatic run: " + SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(lastAuto)) + " · " + lastAutoResult,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (lastAuto == 0L || System.currentTimeMillis() - lastAuto > 26 * 3_600_000L) Spartan.Visorgold else Spartan.Armor
+                )
             }
             Spacer(Modifier.width(10.dp))
             Switch(

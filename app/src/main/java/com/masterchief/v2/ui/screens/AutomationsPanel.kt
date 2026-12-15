@@ -192,6 +192,19 @@ fun AutomationsPanel() {
         Readout("Muted apps", if (muted.isEmpty()) "NONE" else muted.joinToString(", "))
         if (!Capability.NOTIFICATIONS.granted(context)) {
             Text("Needs notification access (Phone Access).", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+        } else {
+            val linked = remember(tick, change) { NotificationTidy.connected() }
+            val (tidied, tidyLast) = remember(tick, change) { NotificationTidy.tidiedToday(context) }
+            Readout("Listener", if (linked) "CONNECTED" else "NOT CONNECTED")
+            Readout("Tidied today", if (tidied == 0) "0" else "$tidied · last " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(tidyLast)))
+            if (!linked) {
+                Text("Android disconnected Spartan from your notifications (this happens on ColorOS after updates). Reconnect it:", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+                Spacer(Modifier.height(4.dp))
+                HoloButton("Reconnect", Modifier.fillMaxWidth(), accent = accent) {
+                    NotificationTidy.ensureListener(context.applicationContext)
+                    changed()
+                }
+            }
         }
 
         // ---------------- reminders

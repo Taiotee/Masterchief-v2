@@ -110,6 +110,8 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { Reminders.rescheduleAll(context.applicationContext) }
         runCatching { Routines.schedule(context.applicationContext) }
         runCatching { CleanupWorker.schedule(context.applicationContext) }
+        runCatching { CleanupWorker.catchUp(context.applicationContext) }
+        runCatching { NotificationTidy.ensureListener(context.applicationContext) }
         runCatching { Proactive.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.finance.FinanceWorker.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.update.Updater.schedule(context.applicationContext) }

@@ -25,7 +25,7 @@ object AutoPrefs {
     fun nightOn(c: Context) = p(c).getBoolean("nightOn", false)
     fun setNightOn(c: Context, v: Boolean) = p(c).edit().putBoolean("nightOn", v).apply()
 
-    fun tidyOn(c: Context) = p(c).getBoolean("tidy", false)
+    fun tidyOn(c: Context) = p(c).getBoolean("tidy", true)
     fun setTidyOn(c: Context, v: Boolean) = p(c).edit().putBoolean("tidy", v).apply()
     fun muted(c: Context): Set<String> = p(c).getStringSet("muted", emptySet())!!.toSet()
     fun setMuted(c: Context, v: Set<String>) = p(c).edit().putStringSet("muted", v).apply()

@@ -41,6 +41,36 @@ object NotificationTidy {
 
     @Volatile var listener: NotificationListenerService? = null
 
+    /** True while Android has Spartan's notification listener connected (tidying only works then). */
+    fun connected() = listener != null
+
+    /**
+     * ColorOS sometimes leaves the notification listener unbound after an app update or a background kill,
+     * which silently stops tidying. Ask Android to reconnect it whenever access is granted but it isn't bound.
+     */
+    fun ensureListener(c: Context) {
+        if (listener != null || !com.masterchief.v2.phone.Capability.NOTIFICATIONS.granted(c)) return
+        runCatching {
+            NotificationListenerService.requestRebind(
+                android.content.ComponentName(c, com.masterchief.v2.phone.SpartanNotificationListener::class.java)
+            )
+        }
+    }
+
+    private fun counted(c: Context) {
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val p = c.getSharedPreferences(PREFS, 0)
+        val n = if (p.getString("tidyDay", "") == day) p.getInt("tidyCount", 0) + 1 else 1
+        p.edit().putString("tidyDay", day).putInt("tidyCount", n).putLong("tidyLast", System.currentTimeMillis()).apply()
+    }
+
+    /** How many notifications were tidied away today, and when the last one was. */
+    fun tidiedToday(c: Context): Pair<Int, Long> {
+        val p = c.getSharedPreferences(PREFS, 0)
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        return (if (p.getString("tidyDay", "") == day) p.getInt("tidyCount", 0) else 0) to p.getLong("tidyLast", 0)
+    }
+
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification, item: NotificationItem) {
         val ctx = service.applicationContext
         runCatching { com.masterchief.v2.finance.Ledger.onNotification(ctx, item.pkg, item.app, item.title, item.text, item.time) }
@@ -53,6 +83,7 @@ object NotificationTidy {
             if (item.pkg in AutoPrefs.muted(ctx)) {
                 addDigest(ctx, item)
                 runCatching { service.cancelNotification(sbn.key) }
+                runCatching { counted(ctx) }
                 return
             }
             val sig = item.pkg + "|" + item.title + "|" + item.text
@@ -60,6 +91,7 @@ object NotificationTidy {
             val now = System.currentTimeMillis()
             if (prev != null && prev.first != sbn.key && now - prev.second < 30 * 60_000L) {
                 runCatching { service.cancelNotification(sbn.key) }   // an exact repeat of one already showing
+                runCatching { counted(ctx) }
                 return
             }
             recent[sig] = sbn.key to now

@@ -45,6 +45,8 @@ class FinanceWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         runCatching { com.masterchief.v2.extras.Wellbeing.sampleSteps(c) }
         if (com.masterchief.v2.extras.Wellbeing.debriefDue(c)) runCatching { com.masterchief.v2.extras.Wellbeing.debrief(c, deliver = true) }
         runCatching { com.masterchief.v2.widget.SpartanWidget.refresh(c) }
+        runCatching { com.masterchief.v2.auto.NotificationTidy.ensureListener(c) }
+        runCatching { com.masterchief.v2.auto.CleanupWorker.catchUp(c) }
         return Result.success()
     }
 

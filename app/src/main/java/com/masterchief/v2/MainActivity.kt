@@ -272,6 +272,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         super.onResume()
         // The wake word was getting silence from a background restart: now that the app is on screen, re-arm it.
         if (com.masterchief.v2.voice.WakeWord.silenced.value) com.masterchief.v2.overlay.FloatingBubbleService.rearm(this)
+        // Keep the background tidy-up and duplicate clean-up alive even if the phone stopped them.
+        runCatching { com.masterchief.v2.auto.NotificationTidy.ensureListener(this) }
+        runCatching { com.masterchief.v2.auto.CleanupWorker.catchUp(this) }
     }
 
     override fun onNewIntent(intent: Intent) {
