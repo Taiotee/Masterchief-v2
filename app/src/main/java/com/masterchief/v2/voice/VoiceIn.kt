@@ -30,6 +30,10 @@ object VoiceIn {
      * The phone's real speech recogniser. When Spartan OS is the default assistant, Android would otherwise route
      * recognition to Spartan's own placeholder service, so pick another one explicitly (Google's first).
      */
+    private fun isDefaultAssistant(context: Context): Boolean = runCatching {
+        context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)
+    }.getOrDefault(false)
+
     private fun recognizerComponent(context: Context): android.content.ComponentName? = runCatching {
         context.packageManager.queryIntentServices(android.content.Intent("android.speech.RecognitionService"), 0)
             .map { it.serviceInfo }
@@ -45,7 +49,10 @@ object VoiceIn {
     ): Result = withContext<Result>(Dispatchers.Main) {
         if (!available(context)) return@withContext Result.Failed("Speech recognition isn't available. Install or update the Google app.")
         suspendCancellableCoroutine<Result> { cont ->
-            val recognizer = recognizerComponent(context)?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
+            // The phone's normal recogniser, as before — unless Spartan OS is the default assistant, when Android would
+            // send recognition to Spartan's own placeholder service; then name a real one explicitly.
+            val recognizer = (if (isDefaultAssistant(context)) recognizerComponent(context) else null)
+                ?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
                 ?: SpeechRecognizer.createSpeechRecognizer(context)
             fun finish(r: Result) {
                 if (cont.isActive) cont.resume(r)

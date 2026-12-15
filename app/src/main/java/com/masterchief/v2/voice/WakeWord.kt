@@ -72,6 +72,9 @@ object WakeWord {
         "[unk]",
     )
 
+    /** Chief's detector, exactly as it has always been (it worked well): fires on the first partial hit. */
+    private const val CHIEF_GRAMMAR = """["cortana", "hey cortana", "chief", "master chief", "[unk]"]"""
+
     /** Wake phrases plus decoys, as a Vosk grammar. Words missing from the model are ignored by it. */
     val GRAMMAR: String = org.json.JSONArray(GRAMMAR_WORDS).toString()
 
@@ -190,8 +193,11 @@ object WakeWord {
 
         @android.annotation.SuppressLint("MissingPermission")
         private fun loop() {
+            // Two small recognisers on the same audio: Cortana's (tuned look-alikes) and Chief's (unchanged).
             val rec = runCatching { Recognizer(model, 16000f, GRAMMAR).apply { setMaxAlternatives(ALTERNATIVES) } }
                 .getOrElse { e -> failed(e.message ?: "Wake word error"); return }
+            val recChief = runCatching { Recognizer(model, 16000f, CHIEF_GRAMMAR) }
+                .getOrElse { e -> rec.close(); failed(e.message ?: "Wake word error"); return }
             val minBuf = android.media.AudioRecord.getMinBufferSize(16000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
             val ar = android.media.AudioRecord(
                 android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
@@ -231,7 +237,7 @@ object WakeWord {
                     val finished = rec.acceptWaveForm(chunk, chunk.size)
                     if (finished) {
                         val (w, h) = personaInResult(rec.result)
-                        who = w; heard = h
+                        if (w == Persona.CORTANA) { who = w; heard = h }
                         partialRun = 0
                         if (w == null && personaIn(h) != null) _lastHeard.value = "${stamp()} heard “$h” → not sure enough, ignored"
                     } else {
@@ -239,6 +245,16 @@ object WakeWord {
                         partialRun = if (has(partial, CORTANA_ALIASES)) partialRun + 1 else 0
                         if (partialRun >= PARTIAL_RUN) { who = Persona.CORTANA; heard = partial; partialRun = 0; rec.reset() }
                     }
+                    // Chief, as before: any voice → first partial hit; voice lock → the finished phrase.
+                    if (who == null) {
+                        if (recChief.acceptWaveForm(chunk, chunk.size)) {
+                            val t = runCatching { org.json.JSONObject(recChief.result).optString("text") }.getOrDefault("")
+                            if (lock != null && has(t, CHIEF_ALIASES)) { who = Persona.CHIEF; heard = t }
+                        } else if (lock == null) {
+                            val t = runCatching { org.json.JSONObject(recChief.partialResult).optString("partial") }.getOrDefault("")
+                            if (has(t, CHIEF_ALIASES)) { who = Persona.CHIEF; heard = t; recChief.reset() }
+                        }
+                    } else recChief.acceptWaveForm(chunk, chunk.size)
                     if (who != null) {
                         if (lock == null) {
                             _lastHeard.value = "${stamp()} heard “$heard” → answered"
@@ -260,6 +276,7 @@ object WakeWord {
                 runCatching { ar.stop() }
                 ar.release()
                 rec.close()
+                recChief.close()
                 if (silenced) _silenced.value = false
             }
         }
