@@ -1,6 +1,7 @@
 package com.masterchief.v2.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -68,6 +72,7 @@ fun SystemsScreen(
     onCropSave: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onCropCancel: () -> Unit = {},
     voicePanel: @Composable () -> Unit = {},
+    onAskCortana: (String) -> Unit = {},
 ) {
     var picking by remember { mutableStateOf<Role?>(null) }
 
@@ -90,12 +95,46 @@ fun SystemsScreen(
         return
     }
 
+    // ---------------- search: jump to any setting, or hand the question to Cortana
+    var query by rememberSaveable { mutableStateOf("") }
+    val scroll = rememberScrollState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val anchors = remember { androidx.compose.runtime.mutableStateMapOf<SysPanel, Int>() }
+    var flash by remember { mutableStateOf<SysPanel?>(null) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val results = remember(query) { SystemsIndex.search(query) }
+    androidx.compose.runtime.LaunchedEffect(flash) { if (flash != null) { kotlinx.coroutines.delay(1800); flash = null } }
+    fun jump(p: SysPanel) {
+        keyboard?.hide(); query = ""
+        com.masterchief.v2.SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.SCAN, 0.5f)
+        scope.launch { scroll.animateScrollTo(((anchors[p] ?: 0) - 24).coerceAtLeast(0)) }
+        flash = p
+    }
+    fun ask(q: String) { keyboard?.hide(); query = ""; onAskCortana("Find this for me: $q") }
+    @Composable
+    fun Anchor(p: SysPanel, content: @Composable () -> Unit) {
+        Box(
+            Modifier.fillMaxWidth()
+                .onGloballyPositioned { anchors[p] = it.positionInParent().y.toInt() }
+                .then(if (flash == p) Modifier.border(2.dp, Spartan.Holo) else Modifier)
+        ) { content() }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+        Text("SYSTEMS", style = MaterialTheme.typography.headlineMedium, color = Spartan.Text)
+        Spacer(Modifier.height(8.dp))
+        SystemsSearchBar(query, { query = it }, focus) {
+            results.firstOrNull()?.let { jump(it.panel) } ?: if (query.isNotBlank()) ask(query) else Unit
+        }
+    }
+    Box(Modifier.fillMaxWidth().weight(1f)) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("SYSTEMS", style = MaterialTheme.typography.headlineMedium, color = Spartan.Text)
-
+        Anchor(SysPanel.PROVIDERS) {
         HudPanel(title = "AI Providers", accent = Spartan.HoloViolet) {
             ProviderRow(Provider.OPENROUTER, settings.openRouterKey, "OpenRouter API key (sk-or-…)", true, models, onSaveKey, onFetch)
             Spacer(Modifier.height(14.dp))
@@ -109,6 +148,9 @@ fun SystemsScreen(
             )
         }
 
+        }
+
+        Anchor(SysPanel.CORE) {
         HudPanel(title = "AI Core — model per role", accent = Spartan.Holo) {
             Role.entries.forEach { r ->
                 val c = settings.choices[r]
@@ -133,28 +175,28 @@ fun SystemsScreen(
             }
         }
 
-        MemoryPanel()
+        }
 
-        PhoneAccessPanel()
+        Anchor(SysPanel.MEMORY) { MemoryPanel() }
 
-        DocumentsPanel()
+        Anchor(SysPanel.PHONE) { PhoneAccessPanel() }
 
-        AutomationsPanel()
-        Spacer(Modifier.height(14.dp))
-        FinancePanel()
-        Spacer(Modifier.height(16.dp))
-        ExtrasPanel()
-        Spacer(Modifier.height(16.dp))
-        UpdatesPanel()
+        Anchor(SysPanel.DOCS) { DocumentsPanel() }
 
-        EmailPanel(settings)
+        Anchor(SysPanel.AUTO) { AutomationsPanel() }
+        Anchor(SysPanel.FINANCE) { FinancePanel() }
+        Anchor(SysPanel.EXTRAS) { ExtrasPanel() }
+        Anchor(SysPanel.UPDATES) { UpdatesPanel() }
 
-        SecurityPanel(settings.security)
+        Anchor(SysPanel.EMAIL) { EmailPanel(settings) }
 
-        voicePanel()
+        Anchor(SysPanel.SECURITY) { SecurityPanel(settings.security) }
 
-        PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait)
+        Anchor(SysPanel.VOICE) { voicePanel() }
 
+        Anchor(SysPanel.PORTRAITS) { PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait) }
+
+        Anchor(SysPanel.INTERFACE) {
         HudPanel(title = "Interface", accent = Spartan.Armor) {
             ToggleRow("Floating icons", "Over every app. Drag an icon onto ✕ to close" + if (!overlayGranted) " (needs permission)" else "", settings.overlayOn && overlayGranted, onOverlay)
             ToggleRow("Sound effects", "Futuristic interface sounds", settings.soundsOn, onSounds)
@@ -232,12 +274,21 @@ fun SystemsScreen(
             }
         }
 
+        }
+
+        Anchor(SysPanel.ABOUT) {
         HudPanel(title = "About", accent = Spartan.TextDim) {
             Readout("Build", "v${BuildConfig.VERSION_NAME}")
             Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "6 — Automations")
+            Readout("Phase", "9 of 9 — complete")
+        }
         }
         Spacer(Modifier.height(8.dp))
+    }
+    if (query.isNotBlank()) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        SystemsSearchResults(query, results, onPick = { jump(it.panel) }, onAsk = { ask(it) })
+    }
+    }
     }
 
 }

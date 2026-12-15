@@ -236,6 +236,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                             cropping = cropping,
                                             onCropSave = systems::saveCrop,
                                             onCropCancel = systems::cancelCrop,
+                                            onAskCortana = { q -> tab.value = Tab.CORTANA; chat.send(Persona.CORTANA, q) },
                                             voicePanel = {
                                                 VoicePanel(
                                                     voice = settings.voice,
