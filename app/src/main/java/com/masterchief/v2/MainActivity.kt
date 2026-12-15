@@ -268,6 +268,12 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The wake word was getting silence from a background restart: now that the app is on screen, re-arm it.
+        if (com.masterchief.v2.voice.WakeWord.silenced.value) com.masterchief.v2.overlay.FloatingBubbleService.rearm(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleOpen(intent)
@@ -279,6 +285,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
         }
         if (intent?.action == Intent.ACTION_SEND) handleShare(intent)
+        if (intent?.getBooleanExtra(EXTRA_REARM, false) == true) {
+            intent.removeExtra(EXTRA_REARM)
+            com.masterchief.v2.overlay.FloatingBubbleService.rearm(this)
+        }
         // Widget mic buttons, the assist gesture (long-press home / power) and the default-assistant session.
         if (intent != null && (intent.getBooleanExtra(EXTRA_LISTEN, false) || intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND)) {
             val p = if (intent.getStringExtra(EXTRA_OPEN) == OPEN_CHIEF) Persona.CHIEF else Persona.CORTANA
@@ -371,6 +381,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         const val EXTRA_NUDGE = "spartan_nudge"
         const val EXTRA_PERSONA = "spartan_persona"
         const val EXTRA_LISTEN = "spartan_listen"
+        const val EXTRA_REARM = "spartan_rearm"
     }
 }
 

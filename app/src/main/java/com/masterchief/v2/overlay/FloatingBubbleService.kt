@@ -144,6 +144,7 @@ class FloatingBubbleService : Service() {
                     this,
                     onWake = { p -> scope.launch { converse(p) } },
                     onError = { scope.launch { delay(8000); applyWake() } },   // e.g. mic briefly busy: try again
+                    onSilenced = { blocked -> micBlockedNotice(blocked) },
                     lock = lock,
                     onRejected = { d, lim ->
                         app.sounds.play(Sfx.TICK)
@@ -308,6 +309,29 @@ class FloatingBubbleService : Service() {
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_OPEN, if (p == Persona.CHIEF) MainActivity.OPEN_CHIEF else MainActivity.OPEN_CORTANA)
+        )
+    }
+
+    /**
+     * Android gives a listener restarted in the background (ColorOS often kills and restarts it) nothing but silence.
+     * Say so, instead of quietly not hearing: opening Spartan OS re-arms the microphone.
+     */
+    private fun micBlockedNotice(blocked: Boolean) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (!blocked) { nm.cancel(MIC_BLOCKED_ID); return }
+        val ch = com.masterchief.v2.sound.Tones.channel(this, "mic_blocked", "Wake word problems", NotificationManager.IMPORTANCE_DEFAULT, Sfx.NUDGE)
+        val open = PendingIntent.getActivity(
+            this, 9, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_REARM, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        nm.notify(
+            MIC_BLOCKED_ID,
+            NotificationCompat.Builder(this, ch).setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("Cortana can't hear you right now")
+                .setContentText("Android blocked the microphone in the background. Tap to re-arm the wake word.")
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Android blocked the microphone in the background (this happens after ColorOS restarts Spartan OS, or if the microphone privacy switch is off). Tap to re-arm the wake word."))
+                .setContentIntent(open).setAutoCancel(true).build()
         )
     }
 
@@ -489,6 +513,16 @@ class FloatingBubbleService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, FloatingBubbleService::class.java))
+        }
+
+        private const val MIC_BLOCKED_ID = 57001
+
+        /** Restarts the service while the app is on screen, so Android lets it use the microphone again. */
+        fun rearm(context: Context) {
+            WakeWord.stop()
+            context.stopService(Intent(context, FloatingBubbleService::class.java))
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { start(context) } }, 600)
+            context.getSystemService(NotificationManager::class.java).cancel(MIC_BLOCKED_ID)
         }
     }
 }

@@ -110,7 +110,16 @@ fun VoicePanel(
                             android.widget.Toast.makeText(vctx, msg, android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
-                    if (heard.isNotBlank()) Text(heard, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                    Text(if (heard.isNotBlank()) "Last heard: $heard" else "Tip: say “Cortana” (or “Chief”) on its own, then pause for the chime.",
+                        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                    val blocked by WakeWord.silenced.collectAsState()
+                    if (blocked) {
+                        val rctx = androidx.compose.ui.platform.LocalContext.current
+                        Spacer(Modifier.height(6.dp))
+                        HoloButton("Re-arm the microphone", Modifier.fillMaxWidth(), accent = Spartan.Danger) {
+                            com.masterchief.v2.overlay.FloatingBubbleService.rearm(rctx.applicationContext)
+                        }
+                    }
                     if (isPaused) {
                         val ctx = androidx.compose.ui.platform.LocalContext.current
                         val sc = androidx.compose.runtime.rememberCoroutineScope()
