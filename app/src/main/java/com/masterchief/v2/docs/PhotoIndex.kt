@@ -160,6 +160,21 @@ object PhotoIndex {
         ByteArrayOutputStream().use { out -> b.compress(Bitmap.CompressFormat.JPEG, 82, out); b.recycle(); out.toByteArray() }
     }
 
+    /** Text already read from this picture by the photo index, if it has been indexed. */
+    fun textOf(context: Context, path: String): String? = runCatching {
+        db(context).readableDatabase.rawQuery("SELECT txt FROM meta WHERE path = ? LIMIT 1", arrayOf(path)).use { if (it.moveToFirst()) it.getString(0).orEmpty() else null }
+    }.getOrNull()
+
+    /** Reads the text in a picture, on the phone. */
+    suspend fun readText(path: String): String {
+        val b = load(path, 1024) ?: return ""
+        return try {
+            runCatching { reader.process(InputImage.fromBitmap(b, 0)).await().text }.getOrDefault("").replace(Regex("\\s+"), " ").take(1500)
+        } finally {
+            b.recycle()
+        }
+    }
+
     private suspend fun analyse(path: String): Pair<String, String> {
         val b = load(path, 1024) ?: return "" to ""
         return try {

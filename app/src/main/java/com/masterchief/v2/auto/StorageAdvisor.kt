@@ -124,6 +124,11 @@ object StorageAdvisor {
             sb.append('\n')
         }
         sb.append("Up to ${PhoneData.size(total)} could be freed in total.\n")
+        runCatching {
+            val sc = SmartClean.status.value
+            sb.append("Smart clean is ${if (SmartClean.enabled(context)) "ON — it already clears junk and probably-useless files by itself (smart_clean)" else "OFF"}; " +
+                "Spartan Bin holds ${sc.binCount} files, ${PhoneData.size(sc.binBytes)} (spartan_bin).\n")
+        }
 
         sb.append("\nBIGGEST FOLDERS:\n")
         topFolders.entries.sortedByDescending { it.value }.take(10).forEach { sb.append("• ${it.key}: ${PhoneData.size(it.value)}\n") }

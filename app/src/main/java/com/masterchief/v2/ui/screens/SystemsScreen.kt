@@ -183,6 +183,8 @@ fun SystemsScreen(
 
         Anchor(SysPanel.DOCS) { DocumentsPanel() }
 
+        Anchor(SysPanel.CLEAN) { SmartCleanPanel() }
+
         Anchor(SysPanel.AUTO) { AutomationsPanel() }
         Anchor(SysPanel.FINANCE) { FinancePanel() }
         Anchor(SysPanel.EXTRAS) { ExtrasPanel() }

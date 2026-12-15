@@ -35,6 +35,10 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     .putLong("lastAuto", System.currentTimeMillis()).putString("lastAutoResult", r.substringBefore('\n').take(160)).apply()
             }
         }
+        if (SmartClean.enabled(ctx) && Capability.FILES.granted(ctx)) {
+            runCatching { SmartClean.run(ctx) }
+        }
+        ctx.getSharedPreferences(AUTO_PREFS, 0).edit().putLong("lastWorker", System.currentTimeMillis()).apply()
         runCatching { StorageAdvisor.checkLow(ctx) }
         return Result.success()
     }
@@ -54,8 +58,8 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
          * run it now (called on app start, after updates and from the 15-minute worker).
          */
         fun catchUp(context: Context) {
-            if (!Duplicates.autoEnabled(context) || !Capability.FILES.granted(context)) return
-            val last = lastAuto(context).first
+            if (!(Duplicates.autoEnabled(context) || SmartClean.enabled(context)) || !Capability.FILES.granted(context)) return
+            val last = context.getSharedPreferences(AUTO_PREFS, 0).getLong("lastWorker", 0)
             if (System.currentTimeMillis() - last > 13 * 3_600_000L) runNow(context)
         }
 

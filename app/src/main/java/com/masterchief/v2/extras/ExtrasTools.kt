@@ -80,6 +80,20 @@ object ExtrasTools {
                 Triple("restart", "boolean", "true to restart instead of powering off"),
                 Triple("at", "string", "Optional: a time like 23:00 / 11pm or 'in 30 minutes'. Leave out for right now."),
             ), "power"),
+        ToolSpec("smart_clean",
+            "Smart clean: by itself, finds and clears useless files — junk (thumbnails, viewed statuses, installers of installed apps, " +
+                "unfinished downloads, empty folders) is deleted; probably-useless files (near-identical burst shots, black/blurry " +
+                "photos, old OTP/delivery/ticket/payment screenshots, forwarded greeting images, old WhatsApp GIFs) go to the Spartan Bin " +
+                "for 30 days. action: run (now), status (what it did + bin contents), on, off.",
+            schema(Triple("action", "string", "run (default), status, on, off")), "smart clean"),
+        ToolSpec("spartan_bin",
+            "The Spartan Bin (files Smart clean moved out, kept 30 days). action: list, restore (match by file name, folder, reason or id), " +
+                "restore_all, empty (deletes for good — only when the user clearly asks).",
+            schema(Triple("action", "string", "list, restore, restore_all, empty"), Triple("query", "string", "For restore: file name, folder, reason or id"),
+                required = listOf("action")), "smart clean"),
+        ToolSpec("protect_folder", "Stop Smart clean from ever touching a folder (or remove that protection).",
+            schema(Triple("folder", "string", "Folder name or path, e.g. DCIM/Camera or WhatsApp Images"), Triple("remove", "boolean", "true to remove protection"),
+                required = listOf("folder")), "smart clean"),
         ToolSpec("cancel_power_off", "Cancel a scheduled power off / restart.", schema(), "power"),
         ToolSpec("schedule_power",
             "Set the phone to switch itself ON (and/or OFF) at set times, using the phone's built-in Scheduled power on/off setting " +
@@ -125,6 +139,20 @@ object ExtrasTools {
             "delete_skill" -> Skills.delete(c, str("name") ?: return "Which skill?")
             "propose_app_change" -> SelfBuild.propose(c, str("request") ?: return "Describe the change.")
             "self_build_status" -> SelfBuild.statusText(c)
+            "smart_clean" -> when (str("action")?.lowercase() ?: "run") {
+                "status" -> com.masterchief.v2.auto.SmartClean.report(c)
+                "on" -> { com.masterchief.v2.auto.SmartClean.setEnabled(c, true); "Smart clean is on — it runs by itself about twice a day." }
+                "off" -> { com.masterchief.v2.auto.SmartClean.setEnabled(c, false); "Smart clean is off. Duplicates are still removed automatically." }
+                else -> com.masterchief.v2.auto.SmartClean.run(c, manual = true)
+            }
+            "spartan_bin" -> when (str("action")?.lowercase()) {
+                "restore" -> com.masterchief.v2.auto.SmartClean.restoreMatching(c, str("query") ?: return "What should I restore?")
+                "restore_all" -> com.masterchief.v2.auto.SmartClean.restore(c, null)
+                "empty" -> com.masterchief.v2.auto.SmartClean.emptyBin(c)
+                else -> com.masterchief.v2.auto.SmartClean.report(c)
+            }
+            "protect_folder" -> com.masterchief.v2.auto.SmartClean.protect(c, str("folder") ?: return "Which folder?",
+                on = (args["remove"] as? JsonPrimitive)?.contentOrNull != "true")
             "power_off" -> {
                 val restart = (args["restart"] as? JsonPrimitive)?.contentOrNull == "true"
                 val at = str("at")

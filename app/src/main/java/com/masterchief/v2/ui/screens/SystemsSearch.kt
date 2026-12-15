@@ -30,7 +30,7 @@ import com.masterchief.v2.ui.theme.Spartan
 
 /** Sections of the Systems screen that search can jump to. */
 enum class SysPanel(val title: String) {
-    PROVIDERS("AI Providers"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"),
+    PROVIDERS("AI Providers"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
     AUTO("Automations"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
     SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), INTERFACE("Interface"), ABOUT("About"),
 }
@@ -57,6 +57,9 @@ object SystemsIndex {
         SysEntry("Test sending in Muse", SysPanel.PHONE, "send test"),
         SysEntry("Last sends", SysPanel.PHONE, "history sent messages"),
         // Documents
+        SysEntry("Smart clean (removes useless files by itself)", SysPanel.CLEAN, "junk clean cleaner useless blurry burst screenshots otp greetings gif thumbnails apk empty folders storage space"),
+        SysEntry("Spartan Bin — restore cleaned files", SysPanel.CLEAN, "recycle trash undo restore recover deleted bin"),
+        SysEntry("Protected folders", SysPanel.CLEAN, "never touch keep safe exclude"),
         SysEntry("Remove duplicate files", SysPanel.DOCS, "duplicates clean up storage delete copies"),
         SysEntry("Auto-remove duplicates", SysPanel.DOCS, "automatic cleanup"),
         SysEntry("Read text in pictures", SysPanel.DOCS, "ocr photos text images"),
