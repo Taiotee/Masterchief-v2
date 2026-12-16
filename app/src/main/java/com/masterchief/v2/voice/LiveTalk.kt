@@ -92,34 +92,52 @@ object LiveTalk {
         return runCatching { SpartanApp.instance.settings.current().geminiKey.isNotBlank() }.getOrDefault(false)
     }
 
-    /** The newest model this key can hold a live conversation with (cached for 3 days). */
-    private suspend fun model(c: Context, key: String): String {
+    /** Live models that can't hold a conversation (translation, music, images…). */
+    private val NOT_FOR_TALK = Regex("translat|music|image|video|tts|embed|transcri|robot|computer|lyria|veo|imagen", RegexOption.IGNORE_CASE)
+
+    /** The live models this key can use for a conversation, best first (cached for a day). */
+    private suspend fun candidates(c: Context, key: String): List<String> {
         val p = c.getSharedPreferences(PREFS, 0)
-        p.getString("model", null)?.let { if (System.currentTimeMillis() - p.getLong("model_t", 0) < 3 * 86_400_000L) return it }
-        val names = runCatching {
+        val bad = p.getStringSet("bad", emptySet()).orEmpty()
+        val cached = p.getString("list", null)?.takeIf { System.currentTimeMillis() - p.getLong("list_t", 0) < 86_400_000L }
+        val names = cached?.split(',')?.filter { it.isNotBlank() } ?: runCatching {
             Http.get(MODELS, mapOf("x-goog-api-key" to key)).jsonObject["models"]!!.jsonArray.mapNotNull { m ->
                 val o = m.jsonObject
                 val name = (o["name"] as? JsonPrimitive)?.contentOrNull?.removePrefix("models/") ?: return@mapNotNull null
                 val methods = o["supportedGenerationMethods"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                name.takeIf { "bidiGenerateContent" in methods && name.startsWith("gemini") }
+                name.takeIf { "bidiGenerateContent" in methods && name.startsWith("gemini") && !NOT_FOR_TALK.containsMatchIn(name) }
             }
-        }.getOrNull().orEmpty()
+        }.getOrNull()?.also { p.edit().putString("list", it.joinToString(",")).putLong("list_t", System.currentTimeMillis()).apply() }
         fun ver(n: String) = Regex("gemini-(\\d+(?:\\.\\d+)?)").find(n)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
-        val pick = names.sortedWith(
-            compareByDescending<String> { ver(it) }
-                .thenByDescending { it.contains("native-audio") || it.contains("live") }
+        val ranked = names.orEmpty().sortedWith(
+            compareByDescending<String> { it.contains("live") || it.contains("native-audio") || it.contains("dialog") }
+                .thenByDescending { ver(it) }
+                .thenByDescending { it.contains("flash") }
                 .thenBy { it.contains("exp") }
                 .thenByDescending { it }
-        ).firstOrNull() ?: return FALLBACK_MODEL
-        p.edit().putString("model", pick).putLong("model_t", System.currentTimeMillis()).apply()
-        return pick
+        )
+        val good = ranked.filter { it !in bad }.ifEmpty { ranked }
+        return (listOfNotNull(p.getString("model", null)?.takeIf { it in good }) + good + FALLBACK_MODEL).distinct()
+    }
+
+    private suspend fun model(c: Context, key: String): String = candidates(c, key).first()
+
+    /** This model didn't work for talking: don't pick it again. */
+    private fun markBad(c: Context, model: String) {
+        val p = c.getSharedPreferences(PREFS, 0)
+        p.edit().putStringSet("bad", p.getStringSet("bad", emptySet()).orEmpty() + model).apply()
+        if (p.getString("model", null) == model) p.edit().remove("model").apply()
+    }
+
+    private fun markGood(c: Context, model: String) {
+        c.getSharedPreferences(PREFS, 0).edit().putString("model", model).apply()
     }
 
     private fun isNetwork(e: String) = Regex("resolve host|UnknownHost|No address|unreachable|timed? ?out|failed to connect|Connection reset|Software caused|ECONN|ENET", RegexOption.IGNORE_CASE).containsMatchIn(e)
 
     private fun failed(c: Context, why: String) {
         lastError = why
-        c.getSharedPreferences(PREFS, 0).edit().remove("model").putLong("cool", System.currentTimeMillis() + 10 * 60_000L).apply()
+        c.getSharedPreferences(PREFS, 0).edit().putLong("cool", System.currentTimeMillis() + 10 * 60_000L).apply()
     }
 
     // ---------------------------------------------------------------- what happened (shown in Voice)
@@ -139,7 +157,7 @@ object LiveTalk {
     }
 
     /** Clears a failure pause so live conversation is tried again straight away. */
-    fun retryNow(c: Context) { c.getSharedPreferences(PREFS, 0).edit().remove("cool").remove("model").apply(); lastError = "" }
+    fun retryNow(c: Context) { c.getSharedPreferences(PREFS, 0).edit().remove("cool").remove("list").apply(); lastError = "" }
 
     // ---------------------------------------------------------------- the connection
 
@@ -278,9 +296,9 @@ object LiveTalk {
                     context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
                     return true
                 }
+                Outcome.NO_RESPONSE -> { markBad(context, model); failed(context, "Gemini ($model) didn't respond to your voice — a different model will be tried next time"); return false }
                 Outcome.NO_CONNECT -> if (lite) { failed(context, lastError.ifBlank { "Gemini Live didn't accept the connection" }); return false }
                 Outcome.NO_MIC -> { failed(context, "the microphone gave no sound"); return false }
-                Outcome.NO_RESPONSE -> { failed(context, "Gemini didn't respond to your voice"); return false }
             }
             if (endRequested) return true
         }
@@ -307,7 +325,7 @@ object LiveTalk {
         var firstVoice = 0L
         var micPeak = 0f
         val mic = launch(Dispatchers.IO) {
-            try { micLoop(out, micState, onChunk = { msg ->
+            try { micLoop(out, micState, source = micSource(context), onChunk = { msg ->
                 if (connected.get()) ws.send(msg) else synchronized(pending) { if (connected.get()) ws.send(msg) else if (pending.size < 200) pending += msg }
             }, onLevel = { level ->
                 micPeak = maxOf(micPeak, level)
@@ -494,64 +512,94 @@ object LiveTalk {
         }
         line("✓ Gemini server reachable")
         retryNow(context)
-        val model = model(context, key)
-        line("Model: $model")
         val settings = app.settings.current().voice
         val kit = app.conversation.toolKit()
-        for (lite in listOf(false, true)) {
-            val label = if (lite) "simple setup (no tools)" else "full setup (${kit?.first?.size ?: 0} tools)"
-            val conn = connect(key, setupJson(model, "You are a helpful assistant. Answer in one short sentence.", settings.cortanaNeural, kit?.first, lite))
-            val ok = withTimeoutOrNull(12_000) { conn.ready.await() } == true
-            if (!ok) {
-                line("✗ $label rejected: ${conn.closeReason.ifBlank { "no answer in 12 s" }}")
-                conn.ws.cancel()
-                continue
-            }
-            line("✓ $label accepted")
-            var audioBytes = 0
-            val said = StringBuilder()
-            suspend fun waitReply(ms: Long): Boolean = withTimeoutOrNull(ms) {
-                for (o in conn.incoming) {
-                    val sc = o["serverContent"] as? JsonObject ?: continue
-                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { said.append(it) }
-                    ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { p ->
-                        ((p as? JsonObject)?.get("inlineData") as? JsonObject)?.str("data")?.let { audioBytes += it.length * 3 / 4 }
-                    }
-                    if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) return@withTimeoutOrNull true
+        val models = candidates(context, key)
+        line("Conversation models available: " + models.take(4).joinToString(", "))
+        var working: String? = null
+        modelLoop@ for (model in models.take(3)) {
+            line("Trying $model…")
+            for (lite in listOf(false, true)) {
+                val label = if (lite) "simple setup (no tools)" else "full setup (${kit?.first?.size ?: 0} tools)"
+                val conn = connect(key, setupJson(model, "You are a helpful assistant. Answer in one short sentence.", settings.cortanaNeural, kit?.first, lite))
+                val ok = withTimeoutOrNull(12_000) { conn.ready.await() } == true
+                if (!ok) {
+                    line("  ✗ $label rejected: ${conn.closeReason.ifBlank { "no answer in 12 s" }.take(160)}")
+                    conn.ws.cancel()
+                    continue
                 }
-                false
-            } == true
-            conn.ws.send("""{"realtimeInput":{"text":"Say: live conversation is working."}}""")
-            var replied = waitReply(10_000) && audioBytes > 0
-            if (!replied) {
-                conn.ws.send("""{"clientContent":{"turns":[{"role":"user","parts":[{"text":"Say: live conversation is working."}]}],"turnComplete":true}}""")
-                replied = waitReply(10_000) && audioBytes > 0
+                var audioBytes = 0
+                val said = StringBuilder()
+                suspend fun waitReply(ms: Long): Boolean = withTimeoutOrNull(ms) {
+                    for (o in conn.incoming) {
+                        val sc = o["serverContent"] as? JsonObject ?: continue
+                        (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { said.append(it) }
+                        ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { p ->
+                            ((p as? JsonObject)?.get("inlineData") as? JsonObject)?.str("data")?.let { audioBytes += it.length * 3 / 4 }
+                        }
+                        if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) return@withTimeoutOrNull true
+                    }
+                    false
+                } == true
+                conn.ws.send("""{"realtimeInput":{"text":"Say: live conversation is working."}}""")
+                var replied = waitReply(10_000) && audioBytes > 0
+                if (!replied && conn.closeReason.isBlank()) {
+                    conn.ws.send("""{"clientContent":{"turns":[{"role":"user","parts":[{"text":"Say: live conversation is working."}]}],"turnComplete":true}}""")
+                    replied = waitReply(10_000) && audioBytes > 0
+                }
+                conn.ws.close(1000, "test done")
+                if (replied) {
+                    line("  ✓ $label: spoken reply (${"%.1f".format(audioBytes / 48_000.0)} s)" + (if (said.isNotBlank()) " “${said.toString().trim()}”" else ""))
+                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
+                    markGood(context, model)
+                    working = model
+                    break@modelLoop
+                }
+                line("  ✗ $label: no spoken reply" + (if (conn.closeReason.isNotBlank()) " — ${conn.closeReason.take(160)}" else ""))
+                if (conn.closeReason.contains("only audio", ignoreCase = true) || conn.closeReason.contains("not supported", ignoreCase = true)) {
+                    markBad(context, model)
+                    continue@modelLoop
+                }
             }
-            line(if (replied) "✓ Spoken reply received (${"%.1f".format(audioBytes / 48_000.0)} s of audio)" + (if (said.isNotBlank()) ": “${said.toString().trim()}”" else "")
-                 else "✗ No spoken reply" + (if (conn.closeReason.isNotBlank()) " — ${conn.closeReason}" else ""))
-            conn.ws.close(1000, "test done")
-            if (replied) {
-                context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
+        }
+        line(if (working != null) "✓ Live conversation will use $working" else "✗ No live model replied — the standard way of listening will be used")
+
+        // the microphone, the way live conversation opens it; if that's silent, the phone's other speech input
+        val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION to "call mic (with echo cancelling)",
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "speech mic",
+            MediaRecorder.AudioSource.MIC to "plain mic",
+        )
+        app.sounds.play(com.masterchief.v2.sound.Sfx.WAKE)
+        for ((src, label) in sources) {
+            val micState = CompletableDeferred<Boolean>()
+            var peak = 0f
+            var micOk = false
+            val out = Player()
+            coroutineScope {
+                val job = launch(Dispatchers.IO) {
+                    try { micLoop(out, micState, source = src, onChunk = {}, onLevel = { peak = maxOf(peak, it) }) }
+                    catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; micState.complete(false) }
+                }
+                micOk = micState.await()
+                if (micOk) {
+                    for (left in 5 downTo 1) {
+                        onStatus(sb.toString().trim() + "\n🎙 MICROPHONE TEST ($label): talk now — count to five out loud… $left")
+                        delay(1000)
+                    }
+                }
+                job.cancel()
+            }
+            out.release()
+            if (!micOk) { line("✗ $label couldn't start"); continue }
+            val heard = peak >= 0.003f
+            line("Microphone ($label) loudest: ${"%.3f".format(peak)} " + if (heard) "✓" else "✗ silent")
+            if (heard) {
+                context.getSharedPreferences(PREFS, 0).edit().putInt("mic", src).apply()
+                if (src != MediaRecorder.AudioSource.VOICE_COMMUNICATION) line("→ Live conversation will use the $label")
                 break
             }
         }
-        // the microphone, the way live conversation opens it
-        val micState = CompletableDeferred<Boolean>()
-        var peak = 0f
-        var micOk = false
-        val out = Player()
-        coroutineScope {
-            val job = launch(Dispatchers.IO) {
-                try { micLoop(out, micState, onChunk = {}, onLevel = { peak = maxOf(peak, it) }) }
-                catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; micState.complete(false) }
-            }
-            micOk = micState.await()
-            if (micOk) { onStatus(sb.toString().trim() + "\nMicrophone: say something…"); delay(3000) }
-            job.cancel()
-        }
-        out.release()
-        line(if (!micOk) "✗ Microphone couldn't start (another app may be using it)"
-             else "Microphone loudest: ${"%.3f".format(peak)}" + if (peak < 0.003f) " ✗ almost silent" else " ✓")
         return sb.toString().trim()
     }
 
@@ -565,15 +613,18 @@ object LiveTalk {
      * still gets through.
      */
     @SuppressLint("MissingPermission")
-    private suspend fun micLoop(out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit) = coroutineScope {
+    private suspend fun micLoop(
+        out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit,
+        source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+    ) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        var ar = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
+        var ar = AudioRecord(source, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
         if (ar.state != AudioRecord.STATE_INITIALIZED) {
             ar.release()
-            ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
+            ar = AudioRecord(MediaRecorder.AudioSource.MIC, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
             if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); started.complete(false); return@coroutineScope }
         }
-        val aec = if (AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
+        val aec = if (source == MediaRecorder.AudioSource.VOICE_COMMUNICATION && AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
         val buf = ShortArray(CHUNK)
         val bytes = ByteArray(CHUNK * 2)
         val silence = Base64.encodeToString(ByteArray(CHUNK * 2), Base64.NO_WRAP)
@@ -607,6 +658,9 @@ object LiveTalk {
             runCatching { aec?.release() }
         }
     }
+
+    /** The microphone input that gives sound on this phone (the self-test switches it if the first is silent). */
+    private fun micSource(c: Context) = c.getSharedPreferences(PREFS, 0).getInt("mic", MediaRecorder.AudioSource.VOICE_COMMUNICATION)
 
     private fun msg(b64: String) = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$IN_RATE"}}}"""
 
