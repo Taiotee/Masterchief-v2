@@ -70,19 +70,17 @@ object Audio {
      * Live conversation: a word-for-word transcript of one short spoken request (16 kHz WAV), fast — no summary,
      * no "thinking". Null when there's no Gemini key or it fails (the caller falls back); "" when nothing was said.
      */
-    suspend fun hear(c: Context, wav: ByteArray, lastReply: String): String? {
+    suspend fun hear(c: Context, wav: ByteArray): String? {
         val key = SpartanApp.instance.settings.current().geminiKey
         if (key.isBlank()) return null
         val m = model(c, key) ?: return null
         val p = c.getSharedPreferences("audio", 0)
         val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
-        val prompt = "This is someone talking to their phone assistant (called Cortana or Master Chief). " +
-            "Write down exactly what they say, word for word, in the language they speak (English, Nigerian Pidgin, Yoruba…). " +
-            "They may speak softly, change their mind or correct themselves mid-sentence: keep all of it as said. " +
-            "Output only their words: no quotes, labels, notes or translation. " +
-            "The assistant's own voice may be faintly audible at the very start: leave it out. " +
-            "If there is no clear speech, output exactly: [none]" +
-            (if (lastReply.isNotBlank()) "\nFor context, the assistant had just said: \"${lastReply.takeLast(300).replace("\"", "'")}\"" else "")
+        val prompt = "Transcribe this short recording verbatim. It is one person speaking to their phone assistant " +
+            "(the assistant's names are Cortana and Master Chief). The speaker may have a Nigerian accent and usually speaks English, " +
+            "sometimes Nigerian Pidgin. Write exactly the words spoken, with normal punctuation. Do not guess, complete, correct, " +
+            "summarise or rephrase anything, and never add words that were not spoken. Output only the transcript. " +
+            "If nothing intelligible is said, output exactly: [none]"
         fun body(noThink: Boolean) = buildJsonObject {
             put("contents", buildJsonArray {
                 add(buildJsonObject {

@@ -52,10 +52,11 @@ fun VoicePanel(
         Toggle(
             "Natural conversation",
             "One microphone stays open the whole time, like a person listening: talk over Cortana or Chief and they stop at once, " +
-                "and nothing you say right after is cut off. Soft voices are boosted, and your words are written down by Gemini " +
-                "(your key) for accuracy. Off = the phone's own speech recogniser.",
+                "and nothing you say right after is cut off. Your words go to the phone's own recogniser (or Gemini as backup). " +
+                "Off = the phone's recogniser listens by itself, as before.",
             voice.naturalListening
         ) { onChange(voice.copy(naturalListening = it)) }
+        HearingTest()
         Toggle("Talk over to interrupt", "Speak while Cortana or Chief is talking and they stop and listen — for corrections. (Or tap Mic.) Needs the wake word engine.", voice.bargeIn) { onChange(voice.copy(bargeIn = it)) }
         Spacer(Modifier.height(4.dp))
         Text("KEEP LISTENING AFTER A REPLY", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
@@ -297,4 +298,29 @@ private fun NeuralPicker(name: String, accent: Color, selected: String, onPick: 
         }
         Spacer(Modifier.height(4.dp))
     }
+}
+
+
+/** Records one sentence and shows what each speech engine wrote, plus what was heard last in conversation. */
+@Composable
+private fun HearingTest() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var status by rememberSaveable { mutableStateOf("") }
+    var running by rememberSaveable { mutableStateOf(false) }
+    val last by com.masterchief.v2.voice.LiveEar.last.collectAsState()
+    if (last.isNotBlank()) Text("Last heard — $last", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+    Spacer(Modifier.height(4.dp))
+    HoloButton(if (running) "Listening… say a sentence" else "Test how well I hear you", Modifier.fillMaxWidth(), enabled = !running) {
+        running = true
+        status = "Say a normal sentence, then pause."
+        scope.launch {
+            status = com.masterchief.v2.voice.WakeWord.pausedWhile {
+                com.masterchief.v2.voice.LiveEar.hearingTest(context.applicationContext) { status = it }
+            }
+            running = false
+        }
+    }
+    if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+    Spacer(Modifier.height(4.dp))
 }
