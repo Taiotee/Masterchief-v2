@@ -57,6 +57,8 @@ class FloatingBubbleService : Service() {
     private var closeTarget: CloseTargetView? = null
     private var caption: CaptionView? = null
     private var captionHide: Job? = null
+    /** Swiped away: stay out of sight until this conversation is over. */
+    private var captionSwiped = false
 
     private var settings = SpartanSettings()
     private var busy = false
@@ -171,6 +173,7 @@ class FloatingBubbleService : Service() {
         if (busy) return
         if (!hasMic()) { openApp(p); return }
         busy = true
+        captionSwiped = false
         WakeWord.stop()
         bubbles[p]?.active = true
         app.sounds.play(Sfx.WAKE)
@@ -356,13 +359,13 @@ class FloatingBubbleService : Service() {
             }
         } finally {
             bubbles[p]?.active = false
-            busy = false
+            busy = false; captionSwiped = false
             applyWake()
         }
     }
 
     private fun showCaption(p: Persona, status: String, text: String) {
-        if (!canOverlay()) return
+        if (!canOverlay() || captionSwiped) return
         captionHide?.cancel()
         val view = caption ?: CaptionView(this).also { v ->
             val dm = resources.displayMetrics
@@ -380,10 +383,55 @@ class FloatingBubbleService : Service() {
                 if (confirming) { cancelled = true; return@setOnClickListener }
                 app.voice.stop(); com.masterchief.v2.voice.LiveTalk.end(); hideCaption(); openApp(p)
             }
+            swipeAway(v)
             wm.addView(v, params)
             caption = v
         }
         view.show(p, status, text)
+    }
+
+    /** Swipe the caption sideways or up to put it away; the conversation carries on. A plain tap still works as before. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun swipeAway(v: View) {
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var x0 = 0f; var y0 = 0f; var dragging = false
+        v.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; dragging = false; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - x0; val dy = e.rawY - y0
+                    if (!dragging && (kotlin.math.abs(dx) > slop || dy < -slop)) dragging = true
+                    if (dragging) {
+                        if (kotlin.math.abs(dx) >= -dy) { view.translationX = dx; view.translationY = 0f }
+                        else { view.translationY = dy.coerceAtMost(0f); view.translationX = 0f }
+                        view.alpha = 1f - (maxOf(kotlin.math.abs(view.translationX) / view.width, -view.translationY / view.height)).coerceIn(0f, 0.8f)
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (!dragging) {
+                        view.translationX = 0f; view.translationY = 0f; view.alpha = 1f
+                        if (e.actionMasked == android.view.MotionEvent.ACTION_UP) view.performClick()
+                    } else {
+                        val gone = kotlin.math.abs(view.translationX) > view.width / 4f || -view.translationY > view.height / 3f
+                        if (gone) {
+                            val sideways = view.translationX != 0f
+                            view.animate()
+                                .translationX(if (sideways) kotlin.math.sign(view.translationX) * view.width else 0f)
+                                .translationY(if (sideways) 0f else -view.height * 1.5f)
+                                .alpha(0f).setDuration(160)
+                                .withEndAction { captionSwiped = busy; captionHide?.cancel(); hideCaption() }
+                                .start()
+                            app.sounds.play(Sfx.TICK, 0.4f)
+                        } else {
+                            view.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(140).start()
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun hideCaptionLater(ms: Long) {
