@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,10 +16,42 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/**
+ * Finds a server's address. The phone's own lookup first; if that fails for a name (it happened for Google's
+ * Gemini server on the user's phone while the internet worked), ask Google's and then Cloudflare's lookup
+ * services directly over HTTPS.
+ */
+internal object SafeDns : okhttp3.Dns {
+    private val boot = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
+    private fun service(url: String, vararg ips: String) = okhttp3.dnsoverhttps.DnsOverHttps.Builder()
+        .client(boot)
+        .url(url.toHttpUrl())
+        .bootstrapDnsHosts(ips.map { java.net.InetAddress.getByName(it) })
+        .includeIPv6(false)
+        .build()
+    private val google by lazy { service("https://dns.google/dns-query", "8.8.8.8", "8.8.4.4") }
+    private val cloudflare by lazy { service("https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1") }
+    private val remembered = java.util.concurrent.ConcurrentHashMap<String, Pair<List<java.net.InetAddress>, Long>>()
+
+    override fun lookup(hostname: String): List<java.net.InetAddress> {
+        try {
+            return okhttp3.Dns.SYSTEM.lookup(hostname)
+        } catch (e: java.net.UnknownHostException) {
+            remembered[hostname]?.let { (a, t) -> if (System.currentTimeMillis() - t < 30 * 60_000L) return a }
+            for (s in listOf(google, cloudflare)) {
+                val a = runCatching { s.lookup(hostname) }.getOrNull()
+                if (!a.isNullOrEmpty()) { remembered[hostname] = a to System.currentTimeMillis(); return a }
+            }
+            throw e
+        }
+    }
+}
+
 internal object Http {
     val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
 
     val client: OkHttpClient = OkHttpClient.Builder()
+        .dns(SafeDns)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
