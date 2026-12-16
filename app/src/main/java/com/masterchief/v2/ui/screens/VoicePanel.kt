@@ -56,10 +56,7 @@ fun VoicePanel(
                 "Uses your Gemini key (audio is streamed to Gemini). Their characters, memory and phone tools all come along.",
             voice.liveVoice
         ) { onChange(voice.copy(liveVoice = it)) }
-        if (com.masterchief.v2.voice.LiveTalk.lastError.isNotBlank()) {
-            Text("Live conversation couldn't start last time: ${com.masterchief.v2.voice.LiveTalk.lastError} — the standard way was used.",
-                style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
-        }
+        LiveCheck()
         Toggle(
             "Natural conversation",
             "When live conversation is off or unavailable: one microphone stays open the whole time: talk over Cortana or Chief and they stop at once, " +
@@ -333,5 +330,40 @@ private fun HearingTest() {
         }
     }
     if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+    Spacer(Modifier.height(4.dp))
+}
+
+
+/** Live conversation: why it last failed, its step-by-step log, and a self-test that checks every step. */
+@Composable
+private fun LiveCheck() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var report by rememberSaveable { mutableStateOf("") }
+    var testing by rememberSaveable { mutableStateOf(false) }
+    var showLog by rememberSaveable { mutableStateOf(false) }
+    val log by com.masterchief.v2.voice.LiveTalk.log.collectAsState()
+    val err = com.masterchief.v2.voice.LiveTalk.lastError
+    if (err.isNotBlank()) {
+        Text("Live conversation didn't work last time: $err — the standard way was used instead.", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HoloButton(if (testing) "Testing…" else "Test live conversation", Modifier.weight(1f), enabled = !testing) {
+            testing = true
+            report = "Checking…"
+            scope.launch {
+                report = runCatching {
+                    com.masterchief.v2.voice.WakeWord.pausedWhile {
+                        com.masterchief.v2.voice.LiveTalk.selfTest(context.applicationContext) { report = it }
+                    }
+                }.getOrElse { "Test failed: ${it.message}" }
+                testing = false
+            }
+        }
+        HoloButton(if (showLog) "Hide log" else "Last session log", Modifier.weight(1f), enabled = log.isNotBlank()) { showLog = !showLog }
+    }
+    if (report.isNotBlank()) Text(report, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+    if (showLog && log.isNotBlank()) Text(log, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
     Spacer(Modifier.height(4.dp))
 }

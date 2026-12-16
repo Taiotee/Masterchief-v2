@@ -204,8 +204,10 @@ class FloatingBubbleService : Service() {
                     }
                     override fun user(text: String) { said = text; showCaption(p, "LIVE · LISTENING", text) }
                     override fun reply(text: String) { replying = text; showCaption(p, "LIVE · TALK TO INTERRUPT", text) }
+                    override fun status(text: String) { if (text.isNotBlank()) showCaption(p, "LIVE", text) }
                 })
                 app.conversation.setHolo(p, HoloState.IDLE)
+                if (!ran) showCaption(p, "LISTENING", "Live couldn't run (${com.masterchief.v2.voice.LiveTalk.lastError}) — listening the standard way")
                 if (ran) {
                     app.sounds.play(Sfx.SESSION_END, 0.5f)
                     showCaption(p, "STANDING BY", "Say “$name” when you need me.")

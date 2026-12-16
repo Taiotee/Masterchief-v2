@@ -97,6 +97,7 @@ class ChatViewModel : ViewModel() {
                                 if (p != com.masterchief.v2.voice.LiveTalk.Phase.LISTENING) _partial.value = ""
                             }
                             override fun user(text: String) { _partial.value = text }
+                            override fun status(text: String) { _partial.value = text }
                         })
                     } finally {
                         liveNow = false

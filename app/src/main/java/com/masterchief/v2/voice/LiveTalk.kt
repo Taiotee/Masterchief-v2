@@ -68,6 +68,7 @@ object LiveTalk {
         fun phase(p: Phase) {}
         fun user(text: String) {}
         fun reply(text: String) {}
+        fun status(text: String) {}
     }
 
     @Volatile private var hushed = false
@@ -119,119 +120,216 @@ object LiveTalk {
         c.getSharedPreferences(PREFS, 0).edit().remove("model").putLong("cool", System.currentTimeMillis() + 10 * 60_000L).apply()
     }
 
-    /**
-     * Runs one live conversation until the user goes quiet, says goodbye, or [end] is called.
-     * Returns false if it couldn't connect — then the caller uses the standard way of listening.
-     */
-    suspend fun converse(context: Context, persona: Persona, settings: VoiceSettings, ui: Ui): Boolean = coroutineScope {
-        val app = SpartanApp.instance
-        val key = app.settings.current().geminiKey
-        if (key.isBlank()) return@coroutineScope false
-        hushed = false
-        endRequested = false
-        val name = if (persona == Persona.CORTANA) "Cortana" else "Chief"
-        val model = model(context, key)
+    // ---------------------------------------------------------------- what happened (shown in Voice)
 
-        // ---- what she knows: character, memory, skills, the recent chat, every phone tool
+    private val logLines = ArrayDeque<String>()
+    private val _log = kotlinx.coroutines.flow.MutableStateFlow("")
+    /** The last live session, step by step, so a failure can be seen and reported. */
+    val log: kotlinx.coroutines.flow.StateFlow<String> = _log
+
+    private fun note(s: String) {
+        val line = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + s
+        synchronized(logLines) {
+            logLines.addLast(line)
+            while (logLines.size > 40) logLines.removeFirst()
+            _log.value = logLines.joinToString("\n")
+        }
+    }
+
+    /** Clears a failure pause so live conversation is tried again straight away. */
+    fun retryNow(c: Context) { c.getSharedPreferences(PREFS, 0).edit().remove("cool").remove("model").apply(); lastError = "" }
+
+    // ---------------------------------------------------------------- the connection
+
+    private class Conn(val ws: WebSocket, val incoming: Channel<JsonObject>, val ready: CompletableDeferred<Boolean>) {
+        @Volatile var closeReason = ""
+    }
+
+    private fun connect(key: String, setup: JsonObject): Conn {
+        val incoming = Channel<JsonObject>(Channel.UNLIMITED)
+        val ready = CompletableDeferred<Boolean>()
+        lateinit var conn: Conn
+        val client = Http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
+        val ws = client.newWebSocket(
+            Request.Builder().url(WS).header("x-goog-api-key", key).build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) { note("Connected to Gemini; sending setup…") }
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val o = runCatching { Http.json.parseToJsonElement(text).jsonObject }.getOrNull()
+                    if (o == null) { note("Unreadable message: ${text.take(120)}"); return }
+                    if (o.containsKey("setupComplete")) { note("Setup accepted ✓"); ready.complete(true) }
+                    else {
+                        (o["error"] as? JsonObject)?.let { note("Gemini error: ${it.toString().take(300)}") }
+                        incoming.trySend(o)
+                    }
+                }
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) = onMessage(webSocket, bytes.utf8())
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    conn.closeReason = "$code ${reason.take(300)}".trim()
+                    note("Gemini closed the connection: ${conn.closeReason}")
+                    ready.complete(false); incoming.close()
+                    webSocket.close(1000, null)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { ready.complete(false); incoming.close() }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val body = runCatching { response?.body?.string()?.take(300) }.getOrNull().orEmpty()
+                    conn.closeReason = response?.let { "HTTP ${it.code} ${it.message} $body".trim() } ?: (t.message ?: "connection failed")
+                    note("Connection failed: ${conn.closeReason}")
+                    ready.complete(false); incoming.close()
+                }
+            }
+        )
+        conn = Conn(ws, incoming, ready)
+        ws.send(setup.toString())
+        return conn
+    }
+
+    private fun setupJson(model: String, system: String, voiceName: String, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
+        put("setup", buildJsonObject {
+            put("model", "models/$model")
+            put("generationConfig", buildJsonObject {
+                put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
+                put("speechConfig", buildJsonObject {
+                    put("voiceConfig", buildJsonObject { put("prebuiltVoiceConfig", buildJsonObject { put("voiceName", voiceName) }) })
+                })
+            })
+            put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", system) }) }) })
+            if (!lite && !tools.isNullOrEmpty()) put("tools", buildJsonArray {
+                add(buildJsonObject {
+                    put("functionDeclarations", buildJsonArray {
+                        tools.forEach { t ->
+                            add(buildJsonObject {
+                                put("name", t.name); put("description", t.description.take(400))
+                                val props = t.parameters["properties"] as? JsonObject
+                                if (props != null && props.isNotEmpty()) put("parameters", t.parameters)
+                            })
+                        }
+                    })
+                })
+            })
+            put("inputAudioTranscription", buildJsonObject { })
+            put("outputAudioTranscription", buildJsonObject { })
+            if (!lite) put("contextWindowCompression", buildJsonObject { put("slidingWindow", buildJsonObject { }) })
+        })
+    }
+
+    private suspend fun systemFor(context: Context, persona: Persona): String {
+        val app = SpartanApp.instance
+        val name = if (persona == Persona.CORTANA) "Cortana" else "Chief"
         val memory = withContext(Dispatchers.IO) { runCatching { com.masterchief.v2.memory.MemoryStore.contextFor(context, "") }.getOrDefault("") } +
             runCatching { com.masterchief.v2.skills.Skills.context(context) }.getOrDefault("")
         val recent = app.conversation.recent(persona, 12).joinToString("\n") { (if (it.fromUser) "User: " else "$name: ") + it.text.take(400) }
-        val system = (if (persona == Persona.CORTANA) Personas.cortana(memory) else Personas.chief(memory)) +
+        return (if (persona == Persona.CORTANA) Personas.cortana(memory) else Personas.chief(memory)) +
             "\n\nLIVE VOICE CONVERSATION: you are talking out loud with the user in real time. Speak naturally and briefly, " +
             "like a person on a call — no markdown, lists, emojis or links read out. The user may cut in while you talk; that's " +
             "normal, just respond to what they said. Use your tools whenever they help, and say in a few words what you're doing " +
             "if it will take a moment. Anything that sends a message, pays or deletes still needs the user's approval card. " +
             "If they say goodbye or that's all, sign off in a few words." +
             (if (recent.isNotBlank()) "\n\nRecent conversation:\n$recent" else "")
+    }
+
+    // ---------------------------------------------------------------- a conversation
+
+    private enum class Outcome { RAN, NO_CONNECT, NO_MIC, NO_RESPONSE }
+
+    /**
+     * Runs one live conversation until the user goes quiet, says goodbye, or [end] is called.
+     * Returns false if it couldn't connect, the mic didn't work, or Gemini didn't respond to the user's voice —
+     * then the caller carries straight on with the standard way of listening.
+     */
+    suspend fun converse(context: Context, persona: Persona, settings: VoiceSettings, ui: Ui): Boolean {
+        val app = SpartanApp.instance
+        val key = app.settings.current().geminiKey
+        if (key.isBlank()) return false
+        hushed = false
+        endRequested = false
+        synchronized(logLines) { logLines.clear(); _log.value = "" }
+        ui.status("Connecting…")
+        val model = model(context, key)
+        note("Model: $model")
+        val system = systemFor(context, persona)
         val kit = app.conversation.toolKit()
         val voiceName = if (persona == Persona.CORTANA) settings.cortanaNeural else settings.chiefNeural
-
-        val setup = buildJsonObject {
-            put("setup", buildJsonObject {
-                put("model", "models/$model")
-                put("generationConfig", buildJsonObject {
-                    put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
-                    put("speechConfig", buildJsonObject {
-                        put("voiceConfig", buildJsonObject { put("prebuiltVoiceConfig", buildJsonObject { put("voiceName", voiceName) }) })
-                    })
-                })
-                put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", system) }) }) })
-                if (kit != null) put("tools", buildJsonArray {
-                    add(buildJsonObject {
-                        put("functionDeclarations", buildJsonArray {
-                            kit.first.forEach { t ->
-                                add(buildJsonObject {
-                                    put("name", t.name); put("description", t.description)
-                                    val props = t.parameters["properties"] as? JsonObject
-                                    if (props != null && props.isNotEmpty()) put("parameters", t.parameters)
-                                })
-                            }
-                        })
-                    })
-                })
-                put("inputAudioTranscription", buildJsonObject { })
-                put("outputAudioTranscription", buildJsonObject { })
-                put("contextWindowCompression", buildJsonObject { put("slidingWindow", buildJsonObject { }) })
-            })
-        }
-
-        // ---- the connection
-        val incoming = Channel<JsonObject>(Channel.UNLIMITED)
-        val ready = CompletableDeferred<Boolean>()
-        var closeReason = ""
-        val client = Http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
-        val ws = client.newWebSocket(
-            Request.Builder().url(WS).header("x-goog-api-key", key).build(),
-            object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val o = runCatching { Http.json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
-                    if (o.containsKey("setupComplete")) ready.complete(true) else incoming.trySend(o)
+        val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
+        for (lite in if (liteKnown) listOf(true) else listOf(false, true)) {
+            if (lite) note("Trying a simpler setup (without phone tools)…")
+            val out = session(context, persona, settings, ui, key, setupJson(model, system, voiceName, kit?.first, lite), kit, lite)
+            when (out) {
+                Outcome.RAN -> {
+                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
+                    return true
                 }
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) = onMessage(webSocket, bytes.utf8())
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    closeReason = "$code $reason".trim()
-                    ready.complete(false); incoming.close()
-                    webSocket.close(1000, null)
-                }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { ready.complete(false); incoming.close() }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    closeReason = response?.let { "${it.code} ${it.message}" } ?: (t.message ?: "connection failed")
-                    ready.complete(false); incoming.close()
-                }
+                Outcome.NO_CONNECT -> if (lite) { failed(context, lastError.ifBlank { "Gemini Live didn't accept the connection" }); return false }
+                Outcome.NO_MIC -> { failed(context, "the microphone gave no sound"); return false }
+                Outcome.NO_RESPONSE -> { failed(context, "Gemini didn't respond to your voice"); return false }
             }
-        )
-        ws.send(setup.toString())
+            if (endRequested) return true
+        }
+        return false
+    }
 
-        // ---- the microphone starts at once; anything said while connecting is sent as soon as it's ready
+    private suspend fun session(
+        context: Context, persona: Persona, settings: VoiceSettings, ui: Ui, key: String, setup: JsonObject,
+        kit: Pair<List<com.masterchief.v2.ai.ToolSpec>, com.masterchief.v2.ai.ToolExecutor>?, lite: Boolean,
+    ): Outcome = coroutineScope {
+        val app = SpartanApp.instance
+        val conn = connect(key, setup)
+        val ws = conn.ws
+        val incoming = conn.incoming
+
+        // the microphone starts at once; anything said while connecting is sent as soon as it's ready
         val out = Player()
         player = out
         val pending = ArrayList<String>()
         val connected = java.util.concurrent.atomic.AtomicBoolean(false)
+        val micState = CompletableDeferred<Boolean>()
         var lastActivity = System.currentTimeMillis()
-        var heardAnything = false
+        var voicedMs = 0L
+        var firstVoice = 0L
+        var micPeak = 0f
         val mic = launch(Dispatchers.IO) {
-            micLoop(out, onChunk = { msg ->
+            try { micLoop(out, micState, onChunk = { msg ->
                 if (connected.get()) ws.send(msg) else synchronized(pending) { if (connected.get()) ws.send(msg) else if (pending.size < 200) pending += msg }
-            }, onVoice = { lastActivity = System.currentTimeMillis() })
+            }, onLevel = { level ->
+                micPeak = maxOf(micPeak, level)
+                if (level > 0.012f) lastActivity = System.currentTimeMillis()
+                if (level > 0.02f && connected.get()) { voicedMs += 50; if (firstVoice == 0L) firstVoice = System.currentTimeMillis() }
+            }) } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                note("Microphone error: ${e.message}")
+                micState.complete(false)
+            }
         }
+        if (micState.await() != true) {
+            note("Microphone couldn't start")
+            mic.cancel(); out.release(); player = null; ws.cancel()
+            return@coroutineScope Outcome.NO_MIC
+        }
+        note("Microphone on")
 
-        val ok = withTimeoutOrNull(9000) { ready.await() } == true
+        val ok = withTimeoutOrNull(10_000) { conn.ready.await() } == true
         if (!ok) {
-            mic.cancel()
-            out.release(); player = null
-            ws.cancel()
-            failed(context, closeReason.ifBlank { "Gemini Live didn't answer" })
-            return@coroutineScope false
+            if (conn.closeReason.isBlank()) note("No answer to the setup within 10 s")
+            lastError = conn.closeReason.ifBlank { "Gemini Live didn't answer" }
+            mic.cancel(); out.release(); player = null; ws.cancel()
+            return@coroutineScope Outcome.NO_CONNECT
         }
-        synchronized(pending) { pending.forEach { ws.send(it) }; pending.clear(); connected.set(true) }
+        synchronized(pending) {
+            note("Sending ${pending.size * 50} ms of speech said while connecting")
+            pending.forEach { ws.send(it) }; pending.clear(); connected.set(true)
+        }
         lastError = ""
+        ui.status("")
 
-        // ---- the conversation
         val started = System.currentTimeMillis()
         val idleMs = maxOf(6_000L, settings.followUpSeconds * 1000L)
         var toolsRunning = 0
         var goodbye = false
         var goAway = false
+        var heardAnything = false
+        var serverHeard = false
+        var noResponse = false
+        var micChecked = false
         var phase = Phase.LISTENING
         val userBuf = StringBuilder()
         val replyBuf = StringBuilder()
@@ -252,6 +350,16 @@ object LiveTalk {
             while (isActive) {
                 delay(200)
                 val now = System.currentTimeMillis()
+                if (!micChecked && now - started > 3000) {
+                    micChecked = true
+                    note("Mic loudest so far: ${"%.3f".format(micPeak)}" + if (micPeak < 0.003f) " (almost silent — another app may be holding the mic)" else "")
+                }
+                // the user has clearly been talking, but Gemini hasn't reacted at all: don't leave them talking to nothing
+                if (!serverHeard && firstVoice > 0 && voicedMs >= 1500 && now - firstVoice > 8000) {
+                    note("Heard ${voicedMs} ms of your voice but Gemini sent nothing back")
+                    noResponse = true
+                    ws.close(1000, "no response"); incoming.close(); break
+                }
                 if (out.playing || toolsRunning > 0) lastActivity = now
                 val p = when { out.playing -> Phase.SPEAKING; toolsRunning > 0 -> Phase.THINKING; else -> Phase.LISTENING }
                 if (p != phase) { phase = p; ui.phase(p) }
@@ -266,12 +374,15 @@ object LiveTalk {
             com.masterchief.v2.screen.Mission.begin()
             for (o in incoming) {
                 (o["serverContent"] as? JsonObject)?.let { sc ->
+                    if (!serverHeard) { serverHeard = true; note("Gemini is responding ✓") }
                     (sc["inputTranscription"] as? JsonObject)?.str("text")?.let {
                         userBuf.append(it); lastActivity = System.currentTimeMillis(); ui.user(userBuf.toString().trim())
                     }
                     (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) }
                     ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
-                        val inline = (part as? JsonObject)?.get("inlineData") as? JsonObject ?: return@forEach
+                        val po = part as? JsonObject ?: return@forEach
+                        po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) } }
+                        val inline = po["inlineData"] as? JsonObject ?: return@forEach
                         val data = inline.str("data") ?: return@forEach
                         val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000
                         if (!hushed && !endRequested) out.play(Base64.decode(data, Base64.DEFAULT), rate)
@@ -288,8 +399,10 @@ object LiveTalk {
                     }
                 }
                 (o["toolCall"] as? JsonObject)?.let { tc ->
+                    serverHeard = true
                     val calls = (tc["functionCalls"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
                     if (calls.isNotEmpty() && kit != null) {
+                        note("Using tools: " + calls.joinToString { it.str("name").orEmpty() })
                         toolsRunning++
                         launch {
                             try {
@@ -320,7 +433,7 @@ object LiveTalk {
                 (o["toolCallCancellation"] as? JsonObject)?.let { c ->
                     (c["ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.let { cancelled += it }
                 }
-                if (o.containsKey("goAway")) goAway = true
+                if (o.containsKey("goAway")) { goAway = true; note("Gemini asked to end the session soon") }
             }
             commit(interrupted = false)
         } finally {
@@ -331,8 +444,88 @@ object LiveTalk {
             player = null
             com.masterchief.v2.screen.Mission.end("")
         }
-        if (!heardAnything && closeReason.isNotBlank() && !closeReason.startsWith("1000")) lastError = closeReason
-        true
+        if (!heardAnything && !noResponse && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000")) lastError = conn.closeReason
+        when {
+            noResponse -> Outcome.NO_RESPONSE
+            // closed by Gemini before anything happened (e.g. it rejected the tools): worth the simpler setup
+            !serverHeard && !heardAnything && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000") && !lite && !endRequested -> Outcome.NO_CONNECT
+            else -> Outcome.RAN
+        }
+    }
+
+    // ---------------------------------------------------------------- self-test
+
+    /**
+     * Checks each step of live conversation and reports it: key, model, setup (with and without tools), a spoken
+     * reply to a typed prompt, and the microphone. Doesn't need the user to say anything.
+     */
+    suspend fun selfTest(context: Context, onStatus: (String) -> Unit): String {
+        val app = SpartanApp.instance
+        val sb = StringBuilder()
+        fun line(s: String) { sb.append(s).append('\n'); onStatus(sb.toString().trim()) }
+        val key = app.settings.current().geminiKey
+        if (key.isBlank()) return "✗ No Gemini API key (Systems → AI Providers)."
+        line("✓ Gemini key present")
+        retryNow(context)
+        val model = model(context, key)
+        line("Model: $model")
+        val settings = app.settings.current().voice
+        val kit = app.conversation.toolKit()
+        for (lite in listOf(false, true)) {
+            val label = if (lite) "simple setup (no tools)" else "full setup (${kit?.first?.size ?: 0} tools)"
+            val conn = connect(key, setupJson(model, "You are a helpful assistant. Answer in one short sentence.", settings.cortanaNeural, kit?.first, lite))
+            val ok = withTimeoutOrNull(12_000) { conn.ready.await() } == true
+            if (!ok) {
+                line("✗ $label rejected: ${conn.closeReason.ifBlank { "no answer in 12 s" }}")
+                conn.ws.cancel()
+                continue
+            }
+            line("✓ $label accepted")
+            var audioBytes = 0
+            val said = StringBuilder()
+            suspend fun waitReply(ms: Long): Boolean = withTimeoutOrNull(ms) {
+                for (o in conn.incoming) {
+                    val sc = o["serverContent"] as? JsonObject ?: continue
+                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { said.append(it) }
+                    ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { p ->
+                        ((p as? JsonObject)?.get("inlineData") as? JsonObject)?.str("data")?.let { audioBytes += it.length * 3 / 4 }
+                    }
+                    if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) return@withTimeoutOrNull true
+                }
+                false
+            } == true
+            conn.ws.send("""{"realtimeInput":{"text":"Say: live conversation is working."}}""")
+            var replied = waitReply(10_000) && audioBytes > 0
+            if (!replied) {
+                conn.ws.send("""{"clientContent":{"turns":[{"role":"user","parts":[{"text":"Say: live conversation is working."}]}],"turnComplete":true}}""")
+                replied = waitReply(10_000) && audioBytes > 0
+            }
+            line(if (replied) "✓ Spoken reply received (${"%.1f".format(audioBytes / 48_000.0)} s of audio)" + (if (said.isNotBlank()) ": “${said.toString().trim()}”" else "")
+                 else "✗ No spoken reply" + (if (conn.closeReason.isNotBlank()) " — ${conn.closeReason}" else ""))
+            conn.ws.close(1000, "test done")
+            if (replied) {
+                context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
+                break
+            }
+        }
+        // the microphone, the way live conversation opens it
+        val micState = CompletableDeferred<Boolean>()
+        var peak = 0f
+        var micOk = false
+        val out = Player()
+        coroutineScope {
+            val job = launch(Dispatchers.IO) {
+                try { micLoop(out, micState, onChunk = {}, onLevel = { peak = maxOf(peak, it) }) }
+                catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; micState.complete(false) }
+            }
+            micOk = micState.await()
+            if (micOk) { onStatus(sb.toString().trim() + "\nMicrophone: say something…"); delay(3000) }
+            job.cancel()
+        }
+        out.release()
+        line(if (!micOk) "✗ Microphone couldn't start (another app may be using it)"
+             else "Microphone loudest: ${"%.3f".format(peak)}" + if (peak < 0.003f) " ✗ almost silent" else " ✓")
+        return sb.toString().trim()
     }
 
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
@@ -345,10 +538,14 @@ object LiveTalk {
      * still gets through.
      */
     @SuppressLint("MissingPermission")
-    private suspend fun micLoop(out: Player, onChunk: (String) -> Unit, onVoice: () -> Unit) = coroutineScope {
+    private suspend fun micLoop(out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
-        if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); return@coroutineScope }
+        var ar = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
+        if (ar.state != AudioRecord.STATE_INITIALIZED) {
+            ar.release()
+            ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
+            if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); started.complete(false); return@coroutineScope }
+        }
         val aec = if (AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
         val buf = ShortArray(CHUNK)
         val bytes = ByteArray(CHUNK * 2)
@@ -357,6 +554,7 @@ object LiveTalk {
         var openUntil = 0L
         try {
             ar.startRecording()
+            started.complete(ar.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             while (isActive) {
                 val n = ar.read(buf, 0, CHUNK)
                 if (n < 0) break
@@ -364,7 +562,7 @@ object LiveTalk {
                 var s = 0.0
                 for (i in 0 until n) { val v = buf[i] / 32768.0; s += v * v }
                 val level = sqrt(s / n).toFloat()
-                if (level > 0.012f) onVoice()
+                onLevel(level)
                 val now = System.currentTimeMillis()
                 val send = if (out.playing) {
                     val gate = maxOf(0.01f, echo * 2.2f)
@@ -376,6 +574,7 @@ object LiveTalk {
                 onChunk(msg(Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP)))
             }
         } finally {
+            started.complete(false)
             runCatching { ar.stop() }
             ar.release()
             runCatching { aec?.release() }
