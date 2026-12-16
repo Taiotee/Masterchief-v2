@@ -73,6 +73,25 @@ class Conversation(
         persist(p, m)
     }
 
+    /** The recent messages (no errors or status lines), oldest first. */
+    fun recent(p: Persona, n: Int): List<ChatMessage> =
+        flows.getValue(p).value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(n)
+
+    /** The phone tools and their executor, for live voice mode. */
+    fun toolKit(): Pair<List<ToolSpec>, ToolExecutor>? = tools?.invoke()
+
+    /** A finished exchange from live voice mode (it was already answered out loud): adds it to the chat and memory. */
+    fun record(p: Persona, user: String, reply: String, tag: String) {
+        val add = buildList {
+            if (user.isNotBlank()) add(ChatMessage(true, user))
+            if (reply.isNotBlank()) add(ChatMessage(false, reply, tag))
+        }
+        if (add.isEmpty()) return
+        flows.getValue(p).update { it.copy(messages = it.messages + add) }
+        add.forEach { persist(p, it) }
+        if (user.isNotBlank() && reply.isNotBlank()) scope.launch { runCatching { Learner.learn(appContext, user, reply) } }
+    }
+
     /** Sends from the chat screen (fire and forget). */
     fun send(p: Persona, text: String) {
         scope.launch { ask(p, text, speak = null) }

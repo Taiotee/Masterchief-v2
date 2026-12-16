@@ -183,6 +183,36 @@ class FloatingBubbleService : Service() {
         var next: VoiceIn.Result? = null
         var lastReply = ""
         try {
+            // Live conversation (Gemini Live): a continuous two-way voice stream, like a phone call.
+            if (com.masterchief.v2.voice.LiveTalk.usable(this, settings.voice)) {
+                app.conversation.setHolo(p, HoloState.LISTENING)
+                showCaption(p, "LIVE · LISTENING", "")
+                var said = ""
+                var replying = ""
+                val ran = com.masterchief.v2.voice.LiveTalk.converse(this, p, settings.voice, object : com.masterchief.v2.voice.LiveTalk.Ui {
+                    override fun phase(ph: com.masterchief.v2.voice.LiveTalk.Phase) {
+                        app.conversation.setHolo(p, when (ph) {
+                            com.masterchief.v2.voice.LiveTalk.Phase.LISTENING -> HoloState.LISTENING
+                            com.masterchief.v2.voice.LiveTalk.Phase.THINKING -> HoloState.THINKING
+                            com.masterchief.v2.voice.LiveTalk.Phase.SPEAKING -> HoloState.SPEAKING
+                        })
+                        when (ph) {
+                            com.masterchief.v2.voice.LiveTalk.Phase.LISTENING -> { said = ""; showCaption(p, "LIVE · LISTENING · TALK ANY TIME", "") }
+                            com.masterchief.v2.voice.LiveTalk.Phase.THINKING -> showCaption(p, "LIVE · WORKING", said)
+                            com.masterchief.v2.voice.LiveTalk.Phase.SPEAKING -> { replying = ""; showCaption(p, "LIVE · TALK TO INTERRUPT", "") }
+                        }
+                    }
+                    override fun user(text: String) { said = text; showCaption(p, "LIVE · LISTENING", text) }
+                    override fun reply(text: String) { replying = text; showCaption(p, "LIVE · TALK TO INTERRUPT", text) }
+                })
+                app.conversation.setHolo(p, HoloState.IDLE)
+                if (ran) {
+                    app.sounds.play(Sfx.SESSION_END, 0.5f)
+                    showCaption(p, "STANDING BY", "Say “$name” when you need me.")
+                    hideCaptionLater(1800)
+                    return
+                }
+            }
             // One wake word opens a conversation: keep listening after each reply until the user goes quiet.
             session@ while (true) {
                 val following = turn > 0
@@ -335,7 +365,7 @@ class FloatingBubbleService : Service() {
             }
             v.setOnClickListener {
                 if (confirming) { cancelled = true; return@setOnClickListener }
-                app.voice.stop(); hideCaption(); openApp(p)
+                app.voice.stop(); com.masterchief.v2.voice.LiveTalk.end(); hideCaption(); openApp(p)
             }
             wm.addView(v, params)
             caption = v

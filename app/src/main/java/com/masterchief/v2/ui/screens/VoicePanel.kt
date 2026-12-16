@@ -50,8 +50,19 @@ fun VoicePanel(
         Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
         Toggle("Confirm hands-free", "Wake word: shows what it heard for 2 seconds at the start of a conversation — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
         Toggle(
+            "Live conversation",
+            "Talk with Cortana and Chief like a phone call: Gemini Live hears you the whole time, even while they speak, " +
+                "knows when you've finished, stops the instant you cut in, and answers in a natural voice with almost no delay. " +
+                "Uses your Gemini key (audio is streamed to Gemini). Their characters, memory and phone tools all come along.",
+            voice.liveVoice
+        ) { onChange(voice.copy(liveVoice = it)) }
+        if (com.masterchief.v2.voice.LiveTalk.lastError.isNotBlank()) {
+            Text("Live conversation couldn't start last time: ${com.masterchief.v2.voice.LiveTalk.lastError} — the standard way was used.",
+                style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+        }
+        Toggle(
             "Natural conversation",
-            "One microphone stays open the whole time, like a person listening: talk over Cortana or Chief and they stop at once, " +
+            "When live conversation is off or unavailable: one microphone stays open the whole time: talk over Cortana or Chief and they stop at once, " +
                 "and nothing you say right after is cut off. Your words go to the phone's own recogniser (or Gemini as backup). " +
                 "Off = the phone's recogniser listens by itself, as before.",
             voice.naturalListening

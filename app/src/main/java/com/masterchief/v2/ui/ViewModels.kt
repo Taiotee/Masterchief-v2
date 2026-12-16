@@ -62,6 +62,7 @@ class ChatViewModel : ViewModel() {
     private var session: kotlinx.coroutines.Job? = null
     @Volatile private var speakingNow = false
     @Volatile private var tappedToInterrupt = false
+    @Volatile private var liveNow = false
 
     /**
      * Mic button: a voice conversation. Listens, sends what was heard, speaks the reply (talk over her —
@@ -70,11 +71,43 @@ class ChatViewModel : ViewModel() {
     fun listen(persona: Persona) {
         if (session?.isActive == true) {
             // tapping the mic while she talks interrupts her and listens again
+            if (liveNow) { if (speakingNow) com.masterchief.v2.voice.LiveTalk.hush() else com.masterchief.v2.voice.LiveTalk.end(); return }
             if (speakingNow) { tappedToInterrupt = true; com.masterchief.v2.voice.LiveEar.interrupt(); app.voice.stop() }
             return
         }
         session = viewModelScope.launch {
             WakeWord.pausedWhile {
+                // Live conversation (Gemini Live): one continuous two-way voice stream, like a phone call.
+                val vs0 = app.settings.current().voice
+                if (com.masterchief.v2.voice.LiveTalk.usable(app, vs0)) {
+                    app.sounds.play(Sfx.WAKE)
+                    _listening.value = persona
+                    conv.setHolo(persona, HoloState.LISTENING)
+                    liveNow = true
+                    val ran = try {
+                        com.masterchief.v2.voice.LiveTalk.converse(app, persona, vs0, object : com.masterchief.v2.voice.LiveTalk.Ui {
+                            override fun phase(p: com.masterchief.v2.voice.LiveTalk.Phase) {
+                                speakingNow = p == com.masterchief.v2.voice.LiveTalk.Phase.SPEAKING
+                                _listening.value = if (p == com.masterchief.v2.voice.LiveTalk.Phase.LISTENING) persona else null
+                                conv.setHolo(persona, when (p) {
+                                    com.masterchief.v2.voice.LiveTalk.Phase.LISTENING -> HoloState.LISTENING
+                                    com.masterchief.v2.voice.LiveTalk.Phase.THINKING -> HoloState.THINKING
+                                    com.masterchief.v2.voice.LiveTalk.Phase.SPEAKING -> HoloState.SPEAKING
+                                })
+                                if (p != com.masterchief.v2.voice.LiveTalk.Phase.LISTENING) _partial.value = ""
+                            }
+                            override fun user(text: String) { _partial.value = text }
+                        })
+                    } finally {
+                        liveNow = false
+                        speakingNow = false
+                    }
+                    _listening.value = null
+                    _partial.value = ""
+                    conv.setHolo(persona, HoloState.IDLE)
+                    if (ran) { app.sounds.play(Sfx.SESSION_END, 0.5f); return@pausedWhile }
+                    _notice.value = "Live conversation unavailable (${com.masterchief.v2.voice.LiveTalk.lastError}) — using standard listening"
+                }
                 var turn = 0
                 var followUntil = 0L
                 // Natural conversation: one open mic, so nothing said while/after she speaks is lost.
@@ -180,6 +213,7 @@ class ChatViewModel : ViewModel() {
 
     /** Ends a voice conversation (e.g. the user typed instead). */
     fun endVoice() {
+        com.masterchief.v2.voice.LiveTalk.end()
         session?.cancel()
         app.voice.stop()
         _listening.value = null
