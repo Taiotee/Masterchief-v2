@@ -115,6 +115,8 @@ object LiveTalk {
         return pick
     }
 
+    private fun isNetwork(e: String) = Regex("resolve host|UnknownHost|No address|unreachable|timed? ?out|failed to connect|Connection reset|Software caused|ECONN|ENET", RegexOption.IGNORE_CASE).containsMatchIn(e)
+
     private fun failed(c: Context, why: String) {
         lastError = why
         c.getSharedPreferences(PREFS, 0).edit().remove("model").putLong("cool", System.currentTimeMillis() + 10 * 60_000L).apply()
@@ -251,9 +253,26 @@ object LiveTalk {
         val kit = app.conversation.toolKit()
         val voiceName = if (persona == Persona.CORTANA) settings.cortanaNeural else settings.chiefNeural
         val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
-        for (lite in if (liteKnown) listOf(true) else listOf(false, true)) {
+        var netRetried = false
+        val plan = ArrayDeque(if (liteKnown) listOf(true) else listOf(false, true))
+        while (plan.isNotEmpty()) {
+            val lite = plan.removeFirst()
             if (lite) note("Trying a simpler setup (without phone tools)…")
             val out = session(context, persona, settings, ui, key, setupJson(model, system, voiceName, kit?.first, lite), kit, lite)
+            if (out == Outcome.NO_CONNECT && isNetwork(lastError)) {
+                // the phone couldn't reach Google (signal drop, network switch, app blocked from data): not Gemini's fault
+                if (!netRetried && !endRequested) {
+                    netRetried = true
+                    note("Couldn't reach Google — retrying in a moment…")
+                    ui.status("Connection hiccup — retrying…")
+                    delay(1500)
+                    plan.addFirst(lite)
+                    continue
+                }
+                lastError = "the phone couldn't reach Google's servers (${lastError.take(80)}). Check the internet connection, " +
+                    "and that Spartan OS is allowed to use mobile data and Wi-Fi (Settings → Apps → Spartan OS → Data usage)."
+                return false                      // no pause: the next try goes live again
+            }
             when (out) {
                 Outcome.RAN -> {
                     context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
@@ -466,6 +485,14 @@ object LiveTalk {
         val key = app.settings.current().geminiKey
         if (key.isBlank()) return "✗ No Gemini API key (Systems → AI Providers)."
         line("✓ Gemini key present")
+        val reach = runCatching { Http.get(MODELS, mapOf("x-goog-api-key" to key)) }.exceptionOrNull()
+        if (reach != null) {
+            line("✗ Can't reach Google's Gemini server: ${reach.message?.take(160)}")
+            line(if (isNetwork(reach.message ?: "")) "→ The phone isn't getting through to the internet from Spartan OS. Check the connection, and Settings → Apps → Spartan OS → Data usage (allow mobile data and Wi-Fi). If you use Private DNS or a VPN / ad-blocker, try turning it off."
+                 else "→ Google refused the key or the request (see the message above).")
+            return sb.toString().trim()
+        }
+        line("✓ Gemini server reachable")
         retryNow(context)
         val model = model(context, key)
         line("Model: $model")
