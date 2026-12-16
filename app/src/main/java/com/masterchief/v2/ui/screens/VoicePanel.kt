@@ -395,10 +395,13 @@ private fun LiveVoices(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { id ->
                     HoloButton(id, Modifier.weight(1f), accent = accent, filled = id == selected) {
-                        onChange(if (p == Persona.CORTANA) voice.copy(cortanaLive = id) else voice.copy(chiefLive = id))
                         msg = "Playing $id…"
                         scope.launch {
-                            msg = com.masterchief.v2.voice.LiveTalk.preview(context.applicationContext, p, id)
+                            val r = com.masterchief.v2.voice.LiveTalk.preview(context.applicationContext, p, id)
+                            if (r.isBlank()) {
+                                onChange(if (p == Persona.CORTANA) voice.copy(cortanaLive = id) else voice.copy(chiefLive = id))
+                                msg = "$id is now ${if (p == Persona.CORTANA) "Cortana" else "Chief"}'s live voice."
+                            } else msg = "$id didn't play, so it wasn't chosen: $r"
                         }
                     }
                 }

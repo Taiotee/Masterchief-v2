@@ -98,7 +98,7 @@ object LiveTalk {
     /** The live models this key can use for a conversation, best first (cached for a day). */
     private suspend fun candidates(c: Context, key: String): List<String> {
         val p = c.getSharedPreferences(PREFS, 0)
-        val bad = p.getStringSet("bad", emptySet()).orEmpty()
+        val bad = if (System.currentTimeMillis() - p.getLong("bad_t", 0) < 86_400_000L) p.getStringSet("bad", emptySet()).orEmpty() else emptySet()
         val cached = p.getString("list", null)?.takeIf { System.currentTimeMillis() - p.getLong("list_t", 0) < 86_400_000L }
         val names = cached?.split(',')?.filter { it.isNotBlank() } ?: runCatching {
             Http.get(MODELS, mapOf("x-goog-api-key" to key)).jsonObject["models"]!!.jsonArray.mapNotNull { m ->
@@ -122,22 +122,30 @@ object LiveTalk {
 
     private suspend fun model(c: Context, key: String): String = candidates(c, key).first()
 
-    /** This model didn't work for talking: don't pick it again. */
+    /** This model can't talk at all (e.g. a translation-only model): don't pick it again today. */
     private fun markBad(c: Context, model: String) {
         val p = c.getSharedPreferences(PREFS, 0)
-        p.edit().putStringSet("bad", p.getStringSet("bad", emptySet()).orEmpty() + model).apply()
+        p.edit().putStringSet("bad", p.getStringSet("bad", emptySet()).orEmpty() + model).putLong("bad_t", System.currentTimeMillis()).apply()
         if (p.getString("model", null) == model) p.edit().remove("model").apply()
     }
 
+    /** This model didn't react once; a second time in a day and it's set aside (one hiccup is forgiven). */
+    private fun strike(c: Context, model: String) {
+        val p = c.getSharedPreferences(PREFS, 0)
+        val k = "strike_$model"
+        val recent = System.currentTimeMillis() - p.getLong(k, 0) < 86_400_000L
+        if (recent) markBad(c, model) else p.edit().putLong(k, System.currentTimeMillis()).apply()
+    }
+
     private fun markGood(c: Context, model: String) {
-        c.getSharedPreferences(PREFS, 0).edit().putString("model", model).apply()
+        c.getSharedPreferences(PREFS, 0).edit().putString("model", model).remove("strike_$model").apply()
     }
 
     private fun isNetwork(e: String) = Regex("resolve host|UnknownHost|No address|unreachable|timed? ?out|failed to connect|Connection reset|Software caused|ECONN|ENET", RegexOption.IGNORE_CASE).containsMatchIn(e)
 
     private fun failed(c: Context, why: String) {
         lastError = why
-        c.getSharedPreferences(PREFS, 0).edit().putLong("cool", System.currentTimeMillis() + 10 * 60_000L).apply()
+        c.getSharedPreferences(PREFS, 0).edit().putLong("cool", System.currentTimeMillis() + 2 * 60_000L).apply()
     }
 
     // ---------------------------------------------------------------- what happened (shown in Voice)
@@ -204,12 +212,12 @@ object LiveTalk {
         return conn
     }
 
-    private fun setupJson(model: String, system: String, voiceName: String, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
+    private fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
         put("setup", buildJsonObject {
             put("model", "models/$model")
             put("generationConfig", buildJsonObject {
                 put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
-                put("speechConfig", buildJsonObject {
+                if (voiceName != null) put("speechConfig", buildJsonObject {
                     put("voiceConfig", buildJsonObject { put("prebuiltVoiceConfig", buildJsonObject { put("voiceName", voiceName) }) })
                 })
             })
@@ -265,43 +273,60 @@ object LiveTalk {
         endRequested = false
         synchronized(logLines) { logLines.clear(); _log.value = "" }
         ui.status("Connecting…")
-        val model = model(context, key)
-        note("Model: $model")
         val system = systemFor(context, persona)
         val kit = app.conversation.toolKit()
         val voiceName = liveVoice(persona, settings)
         val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
+        // Every way of getting a live conversation going, most capable first: each model with tools, then without,
+        // then with the model's own default voice (in case the chosen voice isn't one this model has).
+        data class Try(val model: String, val lite: Boolean, val voice: String?)
+        val plan = ArrayDeque<Try>()
+        for (m in candidates(context, key).take(2)) {
+            if (!liteKnown) plan += Try(m, false, voiceName)
+            plan += Try(m, true, voiceName)
+            plan += Try(m, true, null)
+        }
         var netRetried = false
-        val plan = ArrayDeque(if (liteKnown) listOf(true) else listOf(false, true))
-        while (plan.isNotEmpty()) {
-            val lite = plan.removeFirst()
-            if (lite) note("Trying a simpler setup (without phone tools)…")
-            val out = session(context, persona, settings, ui, key, setupJson(model, system, voiceName, kit?.first, lite), kit, lite)
-            if (out == Outcome.NO_CONNECT && isNetwork(lastError)) {
-                // the phone couldn't reach Google (signal drop, network switch, app blocked from data): not Gemini's fault
-                if (!netRetried && !endRequested) {
-                    netRetried = true
-                    note("Couldn't reach Google — retrying in a moment…")
-                    ui.status("Connection hiccup — retrying…")
-                    delay(1500)
-                    plan.addFirst(lite)
-                    continue
-                }
-                lastError = "the phone couldn't reach Google's servers (${lastError.take(80)}). Check the internet connection, " +
-                    "and that Spartan OS is allowed to use mobile data and Wi-Fi (Settings → Apps → Spartan OS → Data usage)."
-                return false                      // no pause: the next try goes live again
-            }
+        var why = ""
+        while (plan.isNotEmpty() && !endRequested) {
+            val t = plan.removeFirst()
+            note("Model: ${t.model}" + (if (t.lite) " · without phone tools" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
+            val out = session(context, persona, settings, ui, key, setupJson(t.model, system, t.voice, kit?.first, t.lite), kit, t.lite)
             when (out) {
                 Outcome.RAN -> {
-                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
+                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", t.lite).apply()
+                    markGood(context, t.model)
                     return true
                 }
-                Outcome.NO_RESPONSE -> { markBad(context, model); failed(context, "Gemini ($model) didn't respond to your voice — a different model will be tried next time"); return false }
-                Outcome.NO_CONNECT -> if (lite) { failed(context, lastError.ifBlank { "Gemini Live didn't accept the connection" }); return false }
                 Outcome.NO_MIC -> { failed(context, "the microphone gave no sound"); return false }
+                Outcome.NO_RESPONSE -> {
+                    strike(context, t.model)
+                    why = "Gemini (${t.model}) didn't respond to your voice"
+                    // the next model gets a fresh start; the user is asked to say it again
+                    plan.removeAll { it.model == t.model }
+                    if (plan.isNotEmpty()) ui.status("Switching to another model — please say that again")
+                }
+                Outcome.NO_CONNECT -> {
+                    if (isNetwork(lastError)) {
+                        // the phone couldn't reach Google (signal drop, network switch): not Gemini's fault
+                        if (!netRetried) {
+                            netRetried = true
+                            note("Couldn't reach Google — retrying in a moment…")
+                            ui.status("Connection hiccup — retrying…")
+                            delay(1500)
+                            plan.addFirst(t)
+                            continue
+                        }
+                        lastError = "the phone couldn't reach Google's servers (${lastError.take(80)}). Check the internet connection, " +
+                            "and that Spartan OS is allowed to use mobile data and Wi-Fi (Settings → Apps → Spartan OS → Data usage)."
+                        return false                      // no pause: the next try goes live again
+                    }
+                    why = lastError.ifBlank { "Gemini Live didn't accept the connection" }
+                }
             }
-            if (endRequested) return true
         }
+        if (endRequested) return true
+        failed(context, why.ifBlank { "Gemini Live couldn't start" })
         return false
     }
 
@@ -392,7 +417,7 @@ object LiveTalk {
                     note("Mic loudest so far: ${"%.3f".format(micPeak)}" + if (micPeak < 0.003f) " (almost silent — another app may be holding the mic)" else "")
                 }
                 // the user has clearly been talking, but Gemini hasn't reacted at all: don't leave them talking to nothing
-                if (!serverHeard && firstVoice > 0 && voicedMs >= 1500 && now - firstVoice > 8000) {
+                if (!serverHeard && firstVoice > 0 && voicedMs >= 2500 && now - firstVoice > 12_000) {
                     note("Heard ${voicedMs} ms of your voice but Gemini sent nothing back")
                     noResponse = true
                     ws.close(1000, "no response"); incoming.close(); break
