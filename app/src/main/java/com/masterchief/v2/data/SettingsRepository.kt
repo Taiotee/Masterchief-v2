@@ -82,6 +82,9 @@ data class VoiceSettings(
     val engine: String = "natural",
     val cortanaNeural: String = "Kore",
     val chiefNeural: String = "Algenib",
+    /** Voices in live conversation (the live model's voices can differ from the natural voices); "" = same as natural. */
+    val cortanaLive: String = "",
+    val chiefLive: String = "",
     /** Character effects strength: 0 off, 1 subtle, 2 full. */
     val fxLevel: Int = 1,
 )
@@ -114,6 +117,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val engine = stringPreferencesKey("voice_engine")
         val cNeural = stringPreferencesKey("voice_cortana_neural")
         val mNeural = stringPreferencesKey("voice_chief_neural")
+        val cLive = stringPreferencesKey("voice_cortana_live")
+        val mLive = stringPreferencesKey("voice_chief_live")
         val fxLevel = androidx.datastore.preferences.core.intPreferencesKey("voice_fx_level")
         val mailAddress = stringPreferencesKey("mail_address")
         val mailPassword = stringPreferencesKey("mail_password_enc")
@@ -179,6 +184,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 engine = this[Keys.engine] ?: d.engine,
                 cortanaNeural = this[Keys.cNeural] ?: d.cortanaNeural,
                 chiefNeural = this[Keys.mNeural] ?: d.chiefNeural,
+                cortanaLive = this[Keys.cLive] ?: d.cortanaLive,
+                chiefLive = this[Keys.mLive] ?: d.chiefLive,
                 fxLevel = this[Keys.fxLevel] ?: d.fxLevel,
             )
         },
@@ -224,6 +231,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.engine] = v.engine
             it[Keys.cNeural] = v.cortanaNeural
             it[Keys.mNeural] = v.chiefNeural
+            it[Keys.cLive] = v.cortanaLive
+            it[Keys.mLive] = v.chiefLive
             it[Keys.fxLevel] = v.fxLevel
         }
     }

@@ -57,6 +57,7 @@ fun VoicePanel(
             voice.liveVoice
         ) { onChange(voice.copy(liveVoice = it)) }
         LiveCheck()
+        LiveVoices(voice, onChange)
         Toggle(
             "Natural conversation",
             "When live conversation is off or unavailable: one microphone stays open the whole time: talk over Cortana or Chief and they stop at once, " +
@@ -366,4 +367,44 @@ private fun LiveCheck() {
     if (report.isNotBlank()) Text(report, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
     if (showLog && log.isNotBlank()) Text(log, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
     Spacer(Modifier.height(4.dp))
+}
+
+
+/** Live conversation voices: tap a name to hear it in live mode, and that becomes the character's live voice. */
+@Composable
+private fun LiveVoices(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var open by rememberSaveable { mutableStateOf(false) }
+    var msg by rememberSaveable { mutableStateOf("") }
+    val cortana = com.masterchief.v2.voice.LiveTalk.liveVoice(Persona.CORTANA, voice)
+    val chief = com.masterchief.v2.voice.LiveTalk.liveVoice(Persona.CHIEF, voice)
+    HoloButton(if (open) "Hide live voices" else "Live voices — Cortana: $cortana · Chief: $chief", Modifier.fillMaxWidth()) { open = !open }
+    if (!open) return
+    Text(
+        "Live conversation uses Gemini Live's own voices, which can sound different from the natural voices with the same name. " +
+            "Tap a name to hear it — the one you tap becomes that character's live voice.",
+        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+    )
+    listOf(Persona.CORTANA to Spartan.Holo, Persona.CHIEF to Spartan.Armor).forEach { (p, accent) ->
+        val selected = if (p == Persona.CORTANA) cortana else chief
+        Spacer(Modifier.height(6.dp))
+        Text((if (p == Persona.CORTANA) "CORTANA" else "MASTER CHIEF") + " — $selected", style = MaterialTheme.typography.titleSmall, color = accent)
+        Spacer(Modifier.height(4.dp))
+        com.masterchief.v2.voice.NeuralVoice.voices.map { it.first }.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { id ->
+                    HoloButton(id, Modifier.weight(1f), accent = accent, filled = id == selected) {
+                        onChange(if (p == Persona.CORTANA) voice.copy(cortanaLive = id) else voice.copy(chiefLive = id))
+                        msg = "Playing $id…"
+                        scope.launch {
+                            msg = com.masterchief.v2.voice.LiveTalk.preview(context.applicationContext, p, id)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+    if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
 }

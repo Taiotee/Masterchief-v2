@@ -269,7 +269,7 @@ object LiveTalk {
         note("Model: $model")
         val system = systemFor(context, persona)
         val kit = app.conversation.toolKit()
-        val voiceName = if (persona == Persona.CORTANA) settings.cortanaNeural else settings.chiefNeural
+        val voiceName = liveVoice(persona, settings)
         val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
         var netRetried = false
         val plan = ArrayDeque(if (liteKnown) listOf(true) else listOf(false, true))
@@ -487,6 +487,47 @@ object LiveTalk {
             // closed by Gemini before anything happened (e.g. it rejected the tools): worth the simpler setup
             !serverHeard && !heardAnything && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000") && !lite && !endRequested -> Outcome.NO_CONNECT
             else -> Outcome.RAN
+        }
+    }
+
+    /** The voice each character speaks with in live conversation. */
+    fun liveVoice(persona: Persona, s: VoiceSettings) =
+        if (persona == Persona.CORTANA) s.cortanaLive.ifBlank { s.cortanaNeural } else s.chiefLive.ifBlank { s.chiefNeural }
+
+    @Volatile private var previewing = false
+
+    /** Plays a short line in [voiceName] through the live model, so the user can pick a live voice by ear. */
+    suspend fun preview(context: Context, persona: Persona, voiceName: String): String {
+        val key = SpartanApp.instance.settings.current().geminiKey
+        if (key.isBlank()) return "Needs a Gemini key."
+        if (previewing) return ""
+        previewing = true
+        val name = if (persona == Persona.CORTANA) "Cortana" else "Master Chief"
+        val model = model(context, key)
+        val conn = connect(key, setupJson(model, "You are $name. Say the line you are given, exactly, in character.", voiceName, null, lite = true))
+        val out = Player()
+        try {
+            if (withTimeoutOrNull(10_000) { conn.ready.await() } != true) return "Couldn't reach Gemini Live: ${conn.closeReason.take(120)}"
+            conn.ws.send("""{"realtimeInput":{"text":"Say exactly: Hi, I'm $name. This is how I'll sound when we talk live."}}""")
+            var got = false
+            withTimeoutOrNull(12_000) {
+                for (o in conn.incoming) {
+                    val sc = o["serverContent"] as? JsonObject ?: continue
+                    ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
+                        val inline = (part as? JsonObject)?.get("inlineData") as? JsonObject ?: return@forEach
+                        val data = inline.str("data") ?: return@forEach
+                        val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000
+                        out.play(Base64.decode(data, Base64.DEFAULT), rate); got = true
+                    }
+                    if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) break
+                }
+            }
+            withTimeoutOrNull(15_000) { while (out.playing) delay(100) }
+            return if (got) "" else "No sound came back: ${conn.closeReason.take(120)}"
+        } finally {
+            conn.ws.close(1000, "preview done")
+            out.release()
+            previewing = false
         }
     }
 
