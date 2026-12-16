@@ -373,7 +373,7 @@ class FloatingBubbleService : Service() {
                 dm.widthPixels - (dm.density * 32).toInt(),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -383,49 +383,76 @@ class FloatingBubbleService : Service() {
                 if (confirming) { cancelled = true; return@setOnClickListener }
                 app.voice.stop(); com.masterchief.v2.voice.LiveTalk.end(); hideCaption(); openApp(p)
             }
-            swipeAway(v)
             wm.addView(v, params)
+            swipeAway(v, params)
             caption = v
         }
         view.show(p, status, text)
     }
 
-    /** Swipe the caption sideways or up to put it away; the conversation carries on. A plain tap still works as before. */
+    /**
+     * Swipe or flick the caption away in any direction; the conversation carries on and it stays hidden until
+     * the conversation ends. The whole banner window moves with the finger. A plain tap still works as before.
+     */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun swipeAway(v: View) {
+    private fun swipeAway(v: View, params: WindowManager.LayoutParams) {
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val fling = resources.displayMetrics.density * 450   // px per second
+        val homeX = params.x; val homeY = params.y
         var x0 = 0f; var y0 = 0f; var dragging = false
+        var tracker: android.view.VelocityTracker? = null
+        fun place(dx: Float, dy: Float) {
+            params.x = homeX + dx.toInt(); params.y = homeY + dy.toInt()
+            v.alpha = 1f - (maxOf(abs(dx) / v.width.coerceAtLeast(1), abs(dy) / (v.height * 1.5f).coerceAtLeast(1f))).coerceIn(0f, 0.85f)
+            runCatching { wm.updateViewLayout(v, params) }
+        }
+        fun animateTo(tx: Float, ty: Float, gone: Boolean) {
+            val sx = (params.x - homeX).toFloat(); val sy = (params.y - homeY).toFloat()
+            android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = if (gone) 170 else 140
+                addUpdateListener { val f = it.animatedValue as Float; if (v.isAttachedToWindow) place(sx + (tx - sx) * f, sy + (ty - sy) * f) }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (gone) {
+                            captionSwiped = busy; captionHide?.cancel()
+                            if (caption === v) hideCaption() else runCatching { wm.removeView(v) }
+                        } else { params.x = homeX; params.y = homeY; v.alpha = 1f; runCatching { wm.updateViewLayout(v, params) } }
+                    }
+                })
+                start()
+            }
+        }
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; dragging = false; true }
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - x0; val dy = e.rawY - y0
-                    if (!dragging && (kotlin.math.abs(dx) > slop || dy < -slop)) dragging = true
-                    if (dragging) {
-                        if (kotlin.math.abs(dx) >= -dy) { view.translationX = dx; view.translationY = 0f }
-                        else { view.translationY = dy.coerceAtMost(0f); view.translationX = 0f }
-                        view.alpha = 1f - (maxOf(kotlin.math.abs(view.translationX) / view.width, -view.translationY / view.height)).coerceIn(0f, 0.8f)
-                    }
+                MotionEvent.ACTION_DOWN -> {
+                    x0 = e.rawX; y0 = e.rawY; dragging = false
+                    tracker?.recycle(); tracker = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
                     true
                 }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(e)
+                    val dx = e.rawX - x0; val dy = e.rawY - y0
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; captionHide?.cancel() }
+                    if (dragging) { if (abs(dx) >= abs(dy)) place(dx, 0f) else place(0f, dy) }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tracker?.addMovement(e)
+                    tracker?.computeCurrentVelocity(1000)
+                    val vx = tracker?.xVelocity ?: 0f; val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle(); tracker = null
                     if (!dragging) {
-                        view.translationX = 0f; view.translationY = 0f; view.alpha = 1f
-                        if (e.actionMasked == android.view.MotionEvent.ACTION_UP) view.performClick()
+                        if (e.actionMasked == MotionEvent.ACTION_UP) view.performClick()
                     } else {
-                        val gone = kotlin.math.abs(view.translationX) > view.width / 4f || -view.translationY > view.height / 3f
+                        val dx = (params.x - homeX).toFloat(); val dy = (params.y - homeY).toFloat()
+                        val sideways = dx != 0f
+                        val gone = if (sideways) abs(dx) > view.width / 5f || (abs(vx) > fling && kotlin.math.sign(vx) == kotlin.math.sign(dx))
+                                   else abs(dy) > view.height / 3f || (abs(vy) > fling && kotlin.math.sign(vy) == kotlin.math.sign(dy))
                         if (gone) {
-                            val sideways = view.translationX != 0f
-                            view.animate()
-                                .translationX(if (sideways) kotlin.math.sign(view.translationX) * view.width else 0f)
-                                .translationY(if (sideways) 0f else -view.height * 1.5f)
-                                .alpha(0f).setDuration(160)
-                                .withEndAction { captionSwiped = busy; captionHide?.cancel(); hideCaption() }
-                                .start()
                             app.sounds.play(Sfx.TICK, 0.4f)
-                        } else {
-                            view.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(140).start()
-                        }
+                            if (sideways) animateTo(kotlin.math.sign(dx) * resources.displayMetrics.widthPixels, 0f, true)
+                            else animateTo(0f, kotlin.math.sign(dy) * view.height * 2f, true)
+                        } else animateTo(0f, 0f, false)
                     }
                     true
                 }
