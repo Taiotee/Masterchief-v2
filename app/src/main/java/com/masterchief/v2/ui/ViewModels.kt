@@ -107,7 +107,18 @@ class ChatViewModel : ViewModel() {
                     _partial.value = ""
                     conv.setHolo(persona, HoloState.IDLE)
                     if (ran) { app.sounds.play(Sfx.SESSION_END, 0.5f); return@pausedWhile }
-                    _notice.value = "Live conversation unavailable (${com.masterchief.v2.voice.LiveTalk.lastError}) — using standard listening"
+                    if (!vs0.liveFallback) {
+                        // the user chose Gemini Live: say why it didn't start rather than switching engines behind their back
+                        _notice.value = "Gemini Live couldn't start: ${com.masterchief.v2.voice.LiveTalk.lastError}. " +
+                            "Try again, or choose the standard engine in Systems → Voice."
+                        app.sounds.play(Sfx.ERROR)
+                        return@pausedWhile
+                    }
+                    _notice.value = "Gemini Live couldn't start (${com.masterchief.v2.voice.LiveTalk.lastError}) — using the standard engine this time"
+                } else if (vs0.liveVoice && !vs0.liveFallback) {
+                    _notice.value = "Gemini Live can't start: ${com.masterchief.v2.voice.LiveTalk.whyNot(app)}. Or choose the standard engine in Systems → Voice."
+                    app.sounds.play(Sfx.ERROR)
+                    return@pausedWhile
                 }
                 var turn = 0
                 var followUntil = 0L

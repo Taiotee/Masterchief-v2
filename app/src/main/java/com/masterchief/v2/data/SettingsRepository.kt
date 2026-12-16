@@ -68,6 +68,10 @@ data class VoiceSettings(
     val naturalListening: Boolean = true,
     /** Live conversation with Gemini Live: a continuous two-way voice stream, like a phone call. */
     val liveVoice: Boolean = true,
+    /** If Gemini Live can't start, carry on with the standard engine (off = say why, don't switch). */
+    val liveFallback: Boolean = false,
+    /** Which Gemini Live model to use; "" = choose automatically. */
+    val liveModel: String = "",
     /** After a reply, keep listening this long for a follow-up without the wake word (0 = off). */
     val followUpSeconds: Int = 15,
     val effects: Boolean = true,
@@ -105,6 +109,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val bargeIn = booleanPreferencesKey("voice_barge_in")
         val naturalListening = booleanPreferencesKey("voice_natural_listening")
         val liveVoice = booleanPreferencesKey("voice_live")
+        val liveFallback = booleanPreferencesKey("voice_live_fallback")
+        val liveModel = stringPreferencesKey("voice_live_model")
         val followUp = androidx.datastore.preferences.core.intPreferencesKey("voice_follow_up")
         val fx = booleanPreferencesKey("voice_fx")
         val wake = booleanPreferencesKey("voice_wake")
@@ -172,6 +178,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 bargeIn = this[Keys.bargeIn] ?: d.bargeIn,
                 naturalListening = this[Keys.naturalListening] ?: d.naturalListening,
                 liveVoice = this[Keys.liveVoice] ?: d.liveVoice,
+                liveFallback = this[Keys.liveFallback] ?: d.liveFallback,
+                liveModel = this[Keys.liveModel] ?: d.liveModel,
                 followUpSeconds = this[Keys.followUp] ?: d.followUpSeconds,
                 effects = this[Keys.fx] ?: d.effects,
                 wakeWord = this[Keys.wake] ?: d.wakeWord,
@@ -219,6 +227,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.bargeIn] = v.bargeIn
             it[Keys.naturalListening] = v.naturalListening
             it[Keys.liveVoice] = v.liveVoice
+            it[Keys.liveFallback] = v.liveFallback
+            it[Keys.liveModel] = v.liveModel
             it[Keys.followUp] = v.followUpSeconds
             it[Keys.fx] = v.effects
             it[Keys.wake] = v.wakeWord

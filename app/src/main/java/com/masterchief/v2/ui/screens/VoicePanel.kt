@@ -49,18 +49,14 @@ fun VoicePanel(
     HudPanel(title = "Voice", accent = Spartan.Holo) {
         Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
         Toggle("Confirm hands-free", "Wake word: shows what it heard for 2 seconds at the start of a conversation — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
-        Toggle(
-            "Live conversation",
-            "Talk with Cortana and Chief like a phone call: Gemini Live hears you the whole time, even while they speak, " +
-                "knows when you've finished, stops the instant you cut in, and answers in a natural voice with almost no delay. " +
-                "Uses your Gemini key (audio is streamed to Gemini). Their characters, memory and phone tools all come along.",
-            voice.liveVoice
-        ) { onChange(voice.copy(liveVoice = it)) }
-        LiveCheck()
-        LiveVoices(voice, onChange)
+        EngineChoice(voice, onChange)
+        if (voice.liveVoice) {
+            LiveCheck()
+            LiveVoices(voice, onChange)
+        }
         Toggle(
             "Natural conversation",
-            "When live conversation is off or unavailable: one microphone stays open the whole time: talk over Cortana or Chief and they stop at once, " +
+            "Standard engine: one microphone stays open the whole time: talk over Cortana or Chief and they stop at once, " +
                 "and nothing you say right after is cut off. Your words go to the phone's own recogniser (or Gemini as backup). " +
                 "Off = the phone's recogniser listens by itself, as before.",
             voice.naturalListening
@@ -410,4 +406,45 @@ private fun LiveVoices(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) 
         }
     }
     if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+}
+
+
+/** Which engine runs voice conversations — the user's choice, never switched behind their back. */
+@Composable
+private fun EngineChoice(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Text("VOICE CONVERSATION ENGINE", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+    Text(
+        "Gemini Live: like a phone call — hears you the whole time, stops the instant you cut in, natural voice, almost no delay " +
+            "(your Gemini key; audio is streamed to Gemini). Standard: your own AI models (OpenRouter etc.) with speech recognition.",
+        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+    )
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HoloButton("Gemini Live", Modifier.weight(1f), filled = voice.liveVoice) { onChange(voice.copy(liveVoice = true)) }
+        HoloButton("Standard", Modifier.weight(1f), filled = !voice.liveVoice) { onChange(voice.copy(liveVoice = false)) }
+    }
+    if (!voice.liveVoice) { Spacer(Modifier.height(6.dp)); return }
+    Spacer(Modifier.height(6.dp))
+    var models by androidx.compose.runtime.remember { mutableStateOf<List<String>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        models = runCatching { com.masterchief.v2.voice.LiveTalk.models(context.applicationContext) }.getOrDefault(emptyList())
+    }
+    Text("LIVE MODEL", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+    Spacer(Modifier.height(4.dp))
+    (listOf("") + models.take(6)).chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { m ->
+                HoloButton(m.ifBlank { "Auto (best available)" }, Modifier.weight(1f), filled = voice.liveModel == m) { onChange(voice.copy(liveModel = m)) }
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+    if (models.isEmpty()) Text("Loading the models your Gemini key can use…", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+    Toggle(
+        "If Gemini Live can't start, use Standard",
+        "Off: you're told why and nothing switches. On: that conversation carries on with the standard engine instead.",
+        voice.liveFallback
+    ) { onChange(voice.copy(liveFallback = it)) }
 }

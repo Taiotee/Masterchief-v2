@@ -85,10 +85,18 @@ object LiveTalk {
     @Volatile var lastError: String = ""
         private set
 
+    /** Why the chosen live engine can't start right now, in plain words. */
+    suspend fun whyNot(context: Context): String =
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            "Spartan doesn't have microphone permission"
+        else if (runCatching { SpartanApp.instance.settings.current().geminiKey.isBlank() }.getOrDefault(true))
+            "no Gemini key is set (Systems → AI)"
+        else "it's paused after a failure; try again in a minute"
+
     suspend fun usable(context: Context, settings: VoiceSettings): Boolean {
         if (!settings.liveVoice) return false
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        if (System.currentTimeMillis() < context.getSharedPreferences(PREFS, 0).getLong("cool", 0)) return false
+        if (settings.liveFallback && System.currentTimeMillis() < context.getSharedPreferences(PREFS, 0).getLong("cool", 0)) return false
         return runCatching { SpartanApp.instance.settings.current().geminiKey.isNotBlank() }.getOrDefault(false)
     }
 
@@ -96,6 +104,13 @@ object LiveTalk {
     private val NOT_FOR_TALK = Regex("translat|music|image|video|tts|embed|transcri|robot|computer|lyria|veo|imagen", RegexOption.IGNORE_CASE)
 
     /** The live models this key can use for a conversation, best first (cached for a day). */
+    /** The live conversation models this key can use, for the Voice panel's choice. */
+    suspend fun models(c: Context): List<String> {
+        val key = SpartanApp.instance.settings.current().geminiKey
+        if (key.isBlank()) return emptyList()
+        return candidates(c, key)
+    }
+
     private suspend fun candidates(c: Context, key: String): List<String> {
         val p = c.getSharedPreferences(PREFS, 0)
         val bad = if (System.currentTimeMillis() - p.getLong("bad_t", 0) < 86_400_000L) p.getStringSet("bad", emptySet()).orEmpty() else emptySet()
@@ -281,7 +296,8 @@ object LiveTalk {
         // then with the model's own default voice (in case the chosen voice isn't one this model has).
         data class Try(val model: String, val lite: Boolean, val voice: String?)
         val plan = ArrayDeque<Try>()
-        for (m in candidates(context, key).take(2)) {
+        val models = if (settings.liveModel.isNotBlank()) listOf(settings.liveModel) else candidates(context, key).take(2)
+        for (m in models) {
             if (!liteKnown) plan += Try(m, false, voiceName)
             plan += Try(m, true, voiceName)
             plan += Try(m, true, null)

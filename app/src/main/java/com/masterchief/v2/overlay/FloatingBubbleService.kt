@@ -207,13 +207,24 @@ class FloatingBubbleService : Service() {
                     override fun status(text: String) { if (text.isNotBlank()) showCaption(p, "LIVE", text) }
                 })
                 app.conversation.setHolo(p, HoloState.IDLE)
-                if (!ran) showCaption(p, "LISTENING", "Live couldn't run (${com.masterchief.v2.voice.LiveTalk.lastError}) — listening the standard way")
+                if (!ran && !settings.voice.liveFallback) {
+                    app.sounds.play(Sfx.ERROR)
+                    showCaption(p, "GEMINI LIVE COULDN'T START", "${com.masterchief.v2.voice.LiveTalk.lastError}. Try again, or choose the standard engine in Systems → Voice.")
+                    hideCaptionLater(6000)
+                    return
+                }
+                if (!ran) showCaption(p, "LISTENING", "Live couldn't run (${com.masterchief.v2.voice.LiveTalk.lastError}) — using the standard engine this time")
                 if (ran) {
                     app.sounds.play(Sfx.SESSION_END, 0.5f)
                     showCaption(p, "STANDING BY", "Say “$name” when you need me.")
                     hideCaptionLater(1800)
                     return
                 }
+            } else if (settings.voice.liveVoice && !settings.voice.liveFallback) {
+                app.sounds.play(Sfx.ERROR)
+                showCaption(p, "GEMINI LIVE CAN'T START", "${com.masterchief.v2.voice.LiveTalk.whyNot(this)}. Or choose the standard engine in Systems → Voice.")
+                hideCaptionLater(6000)
+                return
             }
             // One wake word opens a conversation: keep listening after each reply until the user goes quiet.
             session@ while (true) {
