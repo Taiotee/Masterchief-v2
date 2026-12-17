@@ -189,6 +189,7 @@ fun SystemsScreen(
         Anchor(SysPanel.CLEAN) { SmartCleanPanel() }
 
         Anchor(SysPanel.AUTO) { AutomationsPanel() }
+        Anchor(SysPanel.RESTART) { RestartPanel() }
         Anchor(SysPanel.FINANCE) { FinancePanel() }
         Anchor(SysPanel.EXTRAS) { ExtrasPanel() }
         Anchor(SysPanel.UPDATES) { UpdatesPanel() }

@@ -31,7 +31,7 @@ import com.masterchief.v2.ui.theme.Spartan
 /** Sections of the Systems screen that search can jump to. */
 enum class SysPanel(val title: String) {
     PROVIDERS("AI Providers"), CONNECTIONS("Connections"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
-    AUTO("Automations"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
+    AUTO("Automations"), RESTART("After a restart"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
     SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), INTERFACE("Interface"), ABOUT("About"),
 }
 
@@ -44,6 +44,7 @@ object SystemsIndex {
         SysEntry("OpenRouter API key", SysPanel.PROVIDERS, "key token provider models free"),
         SysEntry("Gemini API key", SysPanel.PROVIDERS, "google ai studio key natural voices transcription"),
         SysEntry("Local AI server (Ollama / LM Studio)", SysPanel.PROVIDERS, "offline computer wifi address"),
+        SysEntry("After a restart — start by itself, wake word, screen control", SysPanel.RESTART, "reboot restart boot auto start autostart auto launch power on turn on startup screen control accessibility switched off wake word not listening"),
         SysEntry("Web search & online answers (on/off)", SysPanel.CONNECTIONS, "internet online web search google browse chatgpt research news"),
         SysEntry("Connections — switch each API on or off", SysPanel.CONNECTIONS, "api apis switch toggle disable enable off on openrouter gemini email prices news weather solana github network privacy block"),
         SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm"),

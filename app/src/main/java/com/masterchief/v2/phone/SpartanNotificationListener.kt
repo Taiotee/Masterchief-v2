@@ -11,6 +11,7 @@ class SpartanNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         com.masterchief.v2.auto.NotificationTidy.listener = this
+        runCatching { com.masterchief.v2.auto.Presence.ensure(this, "notification access") }
         NotificationStore.load(this)
         runCatching { activeNotifications?.forEach { capture(it, fresh = false) } }
         runCatching { watchMusic() }

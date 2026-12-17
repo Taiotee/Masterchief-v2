@@ -106,7 +106,10 @@ class AutoReceiver : BroadcastReceiver() {
 /** Re-arms reminders and routines after a restart or an app update (the only receiver other apps can reach). */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val restart = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action?.endsWith("QUICKBOOT_POWERON") == true
+        if (!restart && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        // Wake word, floating icons and screen control first, so Spartan is responsive straight away.
+        if (restart) runCatching { Presence.ensure(context, "restart") } else runCatching { Presence.start(context) }
         runCatching { Reminders.rescheduleAll(context.applicationContext) }
         runCatching { Routines.schedule(context.applicationContext) }
         runCatching { CleanupWorker.schedule(context.applicationContext) }
@@ -116,7 +119,7 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { com.masterchief.v2.finance.FinanceWorker.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.update.Updater.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.skills.Skills.schedule(context.applicationContext) }
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) runCatching { com.masterchief.v2.extras.LostPhone.checkSim(context.applicationContext) }
+        if (restart) runCatching { com.masterchief.v2.extras.LostPhone.checkSim(context.applicationContext) }
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) runCatching { com.masterchief.v2.update.Updater.installed(context.applicationContext) }
     }
 }

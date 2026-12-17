@@ -31,6 +31,8 @@ class ScreenControl : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         overlay = MissionOverlay(this)
+        runCatching { com.masterchief.v2.auto.ScreenAccess.connected(this) }
+        runCatching { com.masterchief.v2.auto.Presence.ensure(this, "screen control") }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

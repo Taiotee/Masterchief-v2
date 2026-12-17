@@ -100,7 +100,16 @@ class FloatingBubbleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(EXTRA_BOOT, false) == true) winMicAfterRestart()
         when (intent?.action) {
+            ACTION_REARM -> {
+                // started again while Spartan has a window on screen: Android now lets this service use the microphone
+                holdWake = false
+                startInForeground(withMic = wantWake())   // answers this start at once, now with the microphone allowed
+                if (WakeWord.isListening) WakeWord.stop()
+                applyWake()
+                scope.launch { delay(4000); hideAnchor() }
+            }
             ACTION_HIDE -> hideIcons()
             ACTION_TALK -> scope.launch { converse(Persona.CORTANA) }
             ACTION_PAUSE -> scope.launch { app.sounds.play(Sfx.TICK); com.masterchief.v2.voice.Listening.stop(this@FloatingBubbleService, 60) }
@@ -116,6 +125,7 @@ class FloatingBubbleService : Service() {
         bubbles.values.forEach { runCatching { wm.removeView(it) } }
         bubbles.clear()
         listOfNotNull(closeTarget, caption).forEach { runCatching { wm.removeView(it) } }
+        hideAnchor()
         super.onDestroy()
     }
 
@@ -134,8 +144,49 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    /** True while waiting to win the microphone back after a restart (listening before that would hear only silence). */
+    private var holdWake = false
+    private var anchor: View? = null
+
+    /**
+     * After a restart Android starts this service in the background, where it may not use the microphone. A service
+     * started while its app has a window on screen may. So: put a tiny invisible window up, start the service again
+     * (from the service itself, now "visible"), then start listening.
+     */
+    private fun winMicAfterRestart() {
+        if (!canOverlay()) return   // without "display over other apps" the first time Spartan is opened arms it
+        holdWake = true
+        scope.launch {
+            delay(1500)
+            showAnchor()
+            delay(500)
+            runCatching { startForegroundService(Intent(this@FloatingBubbleService, FloatingBubbleService::class.java).setAction(ACTION_REARM)) }
+                .onFailure { holdWake = false; hideAnchor(); applyWake() }
+            delay(15_000)
+            if (holdWake) { holdWake = false; hideAnchor(); applyWake() }   // never stay deaf
+        }
+    }
+
+    private fun showAnchor() {
+        if (anchor != null || !canOverlay()) return
+        val v = View(this).apply { setBackgroundColor(android.graphics.Color.TRANSPARENT) }
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        if (runCatching { wm.addView(v, params) }.isSuccess) anchor = v
+    }
+
+    private fun hideAnchor() {
+        anchor?.let { runCatching { wm.removeView(it) } }
+        anchor = null
+    }
+
     private fun applyWake() {
-        if (busy) return
+        if (busy || holdWake) return
         WakeWord.refresh(this)
         if (wantWake() && WakeWord.state.value == WakeWord.ModelState.Ready) {
             val lock = com.masterchief.v2.voice.VoicePrint.lockFor(this, settings.security)
@@ -674,8 +725,12 @@ class FloatingBubbleService : Service() {
         const val ACTION_PAUSE = "com.masterchief.v2.PAUSE_LISTENING"
         const val ACTION_RESUME = "com.masterchief.v2.RESUME_LISTENING"
 
-        fun start(context: Context) {
-            context.startForegroundService(Intent(context, FloatingBubbleService::class.java))
+        const val ACTION_REARM = "com.masterchief.v2.REARM_MIC"
+        private const val EXTRA_BOOT = "boot"
+
+        /** [boot]: started by the phone after a restart, not by the user — the microphone has to be won back. */
+        fun start(context: Context, boot: Boolean = false) {
+            context.startForegroundService(Intent(context, FloatingBubbleService::class.java).putExtra(EXTRA_BOOT, boot))
         }
 
         fun stop(context: Context) {
