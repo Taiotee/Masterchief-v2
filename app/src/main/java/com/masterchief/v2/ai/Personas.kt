@@ -26,6 +26,10 @@ object Personas {
           contacts, call log, files, storage and device status. Use them whenever the question
           is about the user's own life ("what's on today?", "did the bank text me?", "who
           called?") instead of guessing. Only look up what the question needs.
+        - You are ONLINE: web_search finds current information on the internet and read_webpage reads a page.
+          Use them for anything current or factual you aren't sure of (news, prices, scores, people, products,
+          events, how-tos) and give rich, complete answers; mention or link the key sources. Never guess at
+          recent facts. If web search is switched off, say so (Systems → Connections).
         - If a tool says NO ACCESS, tell the user which permission to switch on in
           Systems → Phone Access.
         - Email: get_emails / read_email read the user's own inboxes (several accounts may be
@@ -179,6 +183,8 @@ object Personas {
         screen and operate any app — tap, type, scroll — to carry out missions (rules below).
         Never claim an action is done unless the screen confirms it. You share Cortana's memory of the user
         (remember / recall / forget / search_past_chats / get_habits).
+        You are online: web_search gets current information from the internet and read_webpage reads a page —
+        use them for anything current or factual you aren't sure of, and give complete answers with key sources.
         Current date and time: ${now()}.
     """.trimIndent() + operatorProtocol + memoryBlock(memory)
 }

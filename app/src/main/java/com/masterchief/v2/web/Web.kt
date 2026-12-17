@@ -1,0 +1,289 @@
+package com.masterchief.v2.web
+
+import android.content.Context
+import com.masterchief.v2.SpartanApp
+import com.masterchief.v2.ai.AiException
+import com.masterchief.v2.ai.ApiSwitch
+import com.masterchief.v2.ai.ChatMessage
+import com.masterchief.v2.ai.Http
+import com.masterchief.v2.ai.Role
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class Source(val title: String, val url: String)
+data class Hit(val title: String, val url: String, val snippet: String)
+data class Answer(val text: String, val sources: List<Source>, val via: String)
+
+/** A file the user attached to a question (copied into Spartan's cache). */
+data class Attachment(val name: String, val mime: String, val file: java.io.File)
+
+/** One earlier exchange, so follow-up questions keep their context. */
+data class Turn(val question: String, val answer: String)
+
+/**
+ * Online answers. With a Gemini key: Gemini answers with live Google Search results (grounding).
+ * Without one: Spartan searches the web itself (DuckDuckGo, Wikipedia), reads the top pages and your
+ * own AI model writes the answer from them. Either way the sources come back with the answer.
+ */
+object Web {
+    private const val GEM = "https://generativelanguage.googleapis.com/v1beta"
+    private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
+
+    private fun today() = SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.getDefault()).format(Date())
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    fun requireOn() {
+        if (!ApiSwitch.on(ApiSwitch.Api.WEB)) throw AiException("Web search is switched off (Systems → Connections)")
+    }
+
+    // ---------------------------------------------------------------- answers
+
+    /** A full, sourced answer to [question], following on from [history]. */
+    suspend fun ask(
+        c: Context, question: String, history: List<Turn> = emptyList(), brief: Boolean = false,
+        files: List<Attachment> = emptyList(),
+    ): Answer {
+        requireOn()
+        val key = runCatching { SpartanApp.instance.settings.current().geminiKey }.getOrDefault("")
+        var why: String? = null
+        if (key.isNotBlank() && ApiSwitch.on(ApiSwitch.Api.GEMINI)) {
+            try { return grounded(c, key, question, history, brief, files) } catch (e: Exception) { why = e.message }
+        }
+        return try {
+            researched(c, question, history, brief, files)
+        } catch (e: Exception) {
+            throw AiException(listOfNotNull(why?.let { "Gemini search: $it" }, e.message).joinToString(" · "))
+        }
+    }
+
+    private fun systemText(brief: Boolean) = """
+        You are the web intelligence of Spartan OS, answering with live information from the internet.
+        It is now ${today()}. Use up-to-date search results, not memory, for anything that can change
+        (news, prices, scores, releases, people, laws, schedules). Give a rich, complete, well-organised answer:
+        lead with the direct answer, then the key details, numbers and dates. Use short headings or bullet points
+        when they help, and plain language. Say clearly when sources disagree or something is uncertain or unconfirmed.
+        ${if (brief) "Keep it compact: the essentials in a short paragraph or a few bullets." else ""}
+        Never invent facts, figures, quotes or links.
+    """.trimIndent()
+
+    /** Gemini + Google Search grounding. */
+    private suspend fun grounded(c: Context, key: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
+        val m = model(c, key) ?: throw AiException("no Gemini model found for your key")
+        val fileParts = files.map { filePart(c, it) }
+        val body = buildJsonObject {
+            put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", systemText(brief)) }) }) })
+            put("contents", buildJsonArray {
+                history.takeLast(6).forEach { t ->
+                    add(turn("user", t.question)); add(turn("model", t.answer.take(4000)))
+                }
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray {
+                        fileParts.forEach { add(it) }
+                        add(buildJsonObject { put("text", question) })
+                    })
+                })
+            })
+            put("tools", buildJsonArray { add(buildJsonObject { put("google_search", buildJsonObject { }) }) })
+        }
+        val r = Http.post("$GEM/models/$m:generateContent", body, mapOf("x-goog-api-key" to key)).jsonObject
+        val cand = (r["candidates"] as? JsonArray)?.firstOrNull()?.jsonObject ?: throw AiException("Gemini gave no answer")
+        val text = (cand["content"] as? JsonObject)?.get("parts")?.jsonArray
+            ?.mapNotNull { (it.jsonObject["text"] as? JsonPrimitive)?.contentOrNull }?.joinToString("")?.trim().orEmpty()
+        if (text.isBlank()) throw AiException("Gemini gave an empty answer")
+        val sources = ((cand["groundingMetadata"] as? JsonObject)?.get("groundingChunks") as? JsonArray).orEmpty().mapNotNull { ch ->
+            val w = ch.jsonObject["web"] as? JsonObject ?: return@mapNotNull null
+            val url = (w["uri"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            Source((w["title"] as? JsonPrimitive)?.contentOrNull ?: hostOf(url), url)
+        }.distinctBy { it.url }
+        return Answer(text, sources, "Gemini · Google Search")
+    }
+
+    /** Gemini reads images, PDFs, text and audio itself; other documents go in as their extracted text. */
+    private suspend fun filePart(c: Context, a: Attachment): JsonObject {
+        val m = a.mime.lowercase()
+        val direct = m.startsWith("image/") || m == "application/pdf" || m.startsWith("text/") || m.startsWith("audio/")
+        if (direct && a.file.length() <= 14L * 1024 * 1024) {
+            val b64 = withContext(Dispatchers.IO) { android.util.Base64.encodeToString(a.file.readBytes(), android.util.Base64.NO_WRAP) }
+            return buildJsonObject {
+                put("inlineData", buildJsonObject { put("mimeType", if (m.startsWith("text/")) "text/plain" else m); put("data", b64) })
+            }
+        }
+        return buildJsonObject { put("text", fileText(c, a)) }
+    }
+
+    /** A file as text for a model that can't open it directly. */
+    private suspend fun fileText(c: Context, a: Attachment): String {
+        val text = runCatching { com.masterchief.v2.docs.DocText.extract(c, a.file, 30_000, ocr = true) }.getOrDefault("")
+        var seen = ""
+        if (a.mime.startsWith("image/")) {
+            seen = runCatching {
+                val bmp = android.graphics.BitmapFactory.decodeFile(a.file.path) ?: return@runCatching ""
+                val out = java.io.ByteArrayOutputStream()
+                val scale = minOf(1f, 1600f / maxOf(bmp.width, bmp.height))
+                android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+                    .compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                SpartanApp.instance.router.vision("Describe this image in full detail, including all text in it.", out.toByteArray())
+            }.getOrDefault("")
+        }
+        return "ATTACHED FILE \"${a.name}\":\n" + listOf(seen, text).filter { it.isNotBlank() }.joinToString("\n\n")
+            .ifBlank { "(no readable text could be taken from this file)" }
+    }
+
+    private fun turn(role: String, text: String) = buildJsonObject {
+        put("role", role); put("parts", buildJsonArray { add(buildJsonObject { put("text", text) }) })
+    }
+
+    /** Spartan searches and reads pages itself; the user's own AI model writes the answer. */
+    private suspend fun researched(c: Context, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
+        val query = if (history.isEmpty()) question else "${history.last().question} — $question"
+        val attached = files.map { fileText(c, it) }
+        val hits = runCatching { search(query, 8) }.getOrDefault(emptyList())
+        if (hits.isEmpty() && attached.isEmpty()) throw AiException("The web search found nothing for that")
+        val pages = coroutineScope {
+            hits.take(3).map { h -> async { withTimeoutOrNull(9000) { runCatching { read(h.url, 3500) }.getOrNull() } } }.awaitAll()
+        }
+        val brief0 = buildString {
+            hits.forEachIndexed { i, h ->
+                append("[${i + 1}] ${h.title} — ${h.url}\n${h.snippet}\n")
+                pages.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { append("Page text: ").append(it).append('\n') }
+                append('\n')
+            }
+        }
+        val system = systemText(brief) + "\nAnswer ONLY from the web sources below; cite them inline like [1], [2]. " +
+            "If they don't cover the question, say what's missing.\n\nWEB SOURCES (searched just now):\n$brief0" +
+            (if (attached.isEmpty()) "" else "\n\nThe user attached these files — answer about them, using the web sources for context:\n" + attached.joinToString("\n\n"))
+        val msgs = history.takeLast(4).flatMap { listOf(ChatMessage(true, it.question), ChatMessage(false, it.answer.take(3000))) } +
+            ChatMessage(true, question)
+        val reply = SpartanApp.instance.router.chat(Role.CORTANA, system, msgs)
+        return Answer(reply.text.trim(), hits.map { Source(it.title, it.url) }, "Web search · ${reply.model.label}")
+    }
+
+    // ---------------------------------------------------------------- search & read
+
+    /** Web results: DuckDuckGo first, Wikipedia as a backup. */
+    suspend fun search(query: String, n: Int = 8): List<Hit> {
+        requireOn()
+        val ddg = runCatching { duck(query) }.getOrDefault(emptyList())
+        if (ddg.size >= 3) return ddg.take(n)
+        val wiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
+        return (ddg + wiki).distinctBy { it.url }.take(n)
+    }
+
+    private suspend fun duck(query: String): List<Hit> {
+        val html = runCatching { Http.text("https://html.duckduckgo.com/html/?q=${enc(query)}", mapOf("User-Agent" to UA)) }.getOrDefault("")
+        val out = mutableListOf<Hit>()
+        val link = Regex("""<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        val snip = Regex("""class="result__snippet"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        val links = link.findAll(html).toList()
+        val snips = snip.findAll(html).toList()
+        links.forEachIndexed { i, m ->
+            val url = realUrl(m.groupValues[1]) ?: return@forEachIndexed
+            if ("duckduckgo.com/y.js" in url) return@forEachIndexed   // adverts
+            out += Hit(clean(m.groupValues[2]), url, snips.getOrNull(i)?.groupValues?.get(1)?.let(::clean).orEmpty())
+        }
+        if (out.isNotEmpty()) return out
+        // the lighter page, if the main one was refused
+        val lite = runCatching { Http.text("https://lite.duckduckgo.com/lite/?q=${enc(query)}", mapOf("User-Agent" to UA)) }.getOrDefault("")
+        val l2 = Regex("""<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL).findAll(lite).toList()
+        val s2 = Regex("""class=['"]result-snippet['"][^>]*>(.*?)</td>""", RegexOption.DOT_MATCHES_ALL).findAll(lite).toList()
+        l2.forEachIndexed { i, m ->
+            val url = realUrl(m.groupValues[1]) ?: return@forEachIndexed
+            out += Hit(clean(m.groupValues[2]), url, s2.getOrNull(i)?.groupValues?.get(1)?.let(::clean).orEmpty())
+        }
+        return out
+    }
+
+    private fun realUrl(href: String): String? {
+        val h = href.replace("&amp;", "&")
+        val u = Regex("[?&]uddg=([^&]+)").find(h)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") }
+            ?: (if (h.startsWith("//")) "https:$h" else h)
+        return u.takeIf { it.startsWith("http") }
+    }
+
+    private suspend fun wikipedia(query: String): List<Hit> {
+        val r = Http.get("https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch=${enc(query)}").jsonObject
+        return ((r["query"] as? JsonObject)?.get("search") as? JsonArray).orEmpty().mapNotNull {
+            val o = it.jsonObject
+            val title = (o["title"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            Hit("$title — Wikipedia", "https://en.wikipedia.org/wiki/" + enc(title.replace(' ', '_')).replace("+", "_"),
+                clean((o["snippet"] as? JsonPrimitive)?.contentOrNull.orEmpty()))
+        }
+    }
+
+    /** The readable text of a web page (scripts, menus and markup removed). */
+    suspend fun read(url: String, max: Int = 8000): String = withContext(Dispatchers.IO) {
+        requireOn()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) throw AiException("Only web (http/https) addresses can be read")
+        val html = Http.text(url, mapOf("User-Agent" to UA))
+        val title = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(html)?.groupValues?.get(1)?.let(::clean)
+        var body = html
+        listOf("script", "style", "noscript", "svg", "nav", "footer", "header", "form", "aside").forEach { t ->
+            body = body.replace(Regex("<$t\\b.*?</$t>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), " ")
+        }
+        body = body.replace(Regex("<(br|/p|/div|/li|/h[1-6]|/tr)[^>]*>", RegexOption.IGNORE_CASE), "\n")
+        val text = clean(body, keepLines = true)
+        ((title?.let { "$it\n\n" } ?: "") + text).take(max)
+    }
+
+    private fun clean(s: String, keepLines: Boolean = false): String {
+        var t = s.replace(Regex("<[^>]+>"), " ")
+            .replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&#39;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">").replace("&rsquo;", "'").replace("&lsquo;", "'").replace("&ldquo;", "\"")
+            .replace("&rdquo;", "\"").replace("&mdash;", "—").replace("&ndash;", "–").replace("&hellip;", "…")
+            .replace(Regex("&#(\\d+);")) { m -> m.groupValues[1].toIntOrNull()?.let { String(Character.toChars(it)) } ?: "" }
+        t = if (keepLines) t.replace(Regex("[ \\t\\x0B\\f\\r]+"), " ").replace(Regex("\\s*\\n\\s*(\\n\\s*)+"), "\n\n").trim()
+        else t.replace(Regex("\\s+"), " ").trim()
+        return t
+    }
+
+    fun hostOf(url: String) = runCatching { java.net.URI(url).host?.removePrefix("www.") }.getOrNull() ?: url
+
+    // ---------------------------------------------------------------- Gemini model
+
+    /** The newest general Gemini Flash model on the key (cached for a week). */
+    private suspend fun model(c: Context, key: String): String? {
+        val p = c.getSharedPreferences("web", 0)
+        p.getString("model", null)?.let { if (System.currentTimeMillis() - p.getLong("t", 0) < 7 * 86_400_000L) return it }
+        val names = runCatching {
+            Http.get("$GEM/models?pageSize=1000", mapOf("x-goog-api-key" to key)).jsonObject["models"]!!.jsonArray.mapNotNull {
+                (it.jsonObject["name"] as? JsonPrimitive)?.contentOrNull?.removePrefix("models/")
+            }
+        }.getOrNull() ?: return null
+        fun ver(n: String) = Regex("gemini-(\\d+(?:\\.\\d+)?)").find(n)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val pick = names.filter {
+            it.startsWith("gemini") && it.contains("flash") &&
+                listOf("tts", "image", "live", "audio", "embedding", "thinking", "translate", "robot", "computer").none { x -> it.contains(x) }
+        }.sortedWith(compareByDescending<String> { ver(it) }.thenBy { it.contains("preview") || it.contains("exp") }.thenBy { it.contains("lite") })
+            .firstOrNull() ?: return null
+        p.edit().putString("model", pick).putLong("t", System.currentTimeMillis()).apply()
+        return pick
+    }
+
+    // ---------------------------------------------------------------- tools for Cortana and Chief
+
+    /** web_search tool: a sourced summary for the AI to use in its reply. */
+    suspend fun toolSearch(c: Context, query: String): String {
+        val a = ask(c, query, brief = false)
+        return a.text + "\n\nSources:\n" + a.sources.take(8).mapIndexed { i, s -> "${i + 1}. ${s.title} — ${s.url}" }.joinToString("\n") +
+            "\n(via ${a.via}; searched ${today()})"
+    }
+}

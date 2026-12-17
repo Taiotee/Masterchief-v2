@@ -321,6 +321,18 @@ object PhoneTools {
                 required = listOf("time"),
             ), "alarm"
         ),
+        ToolSpec(
+            "web_search",
+            "Search the internet for up-to-date information and get a sourced summary. Use for news, current events, prices, " +
+                "sports, people, products, releases, laws, how-tos, facts you're unsure of, or anything after your training. " +
+                "Ask a clear, specific query; search again with different words if the first result is thin.",
+            schema(Triple("query", "string", "What to find out, as a full question or search terms"), required = listOf("query")), "web"
+        ),
+        ToolSpec(
+            "read_webpage",
+            "Read the text of a web page (an address the user gave, or one from web_search sources) to answer about it in detail.",
+            schema(Triple("url", "string", "The full http(s) address"), Triple("max_chars", "integer", "How much text (default 8000)"), required = listOf("url")), "web"
+        ),
         ToolSpec("get_weather", "Weather now, today and tomorrow.", schema(Triple("city", "string", "City (default: the user's city from settings)")), "weather"),
         ToolSpec("morning_briefing", "Give the user's briefing now: weather, schedule, reminders, important notifications and email, phone status.", schema(), "briefing"),
         ToolSpec(
@@ -594,6 +606,8 @@ object PhoneTools {
                     val sc = com.masterchief.v2.screen.ScreenControl.instance
                     if (sc != null && r.startsWith("Opened")) { sc.settle(3500, 700); r + "\n\n" + sc.describe() } else r
                 }
+                "web_search" -> com.masterchief.v2.web.Web.toolSearch(context, str("query") ?: return@executor "Missing query.")
+                "read_webpage" -> com.masterchief.v2.web.Web.read(str("url") ?: return@executor "Missing url.", int("max_chars", 8000).coerceIn(500, 20000))
                 "storage_summary" -> PhoneData.storage(context)
                 "device_status" -> PhoneData.device(context)
                 else -> "Unknown tool $name"

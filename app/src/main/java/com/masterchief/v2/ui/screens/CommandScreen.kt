@@ -54,6 +54,7 @@ fun CommandScreen(
     onTalk: () -> Unit,
     onChief: () -> Unit,
     onSystems: () -> Unit,
+    onWeb: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val battery by remember { DeviceStatus.battery(context) }.collectAsState(initial = BatteryState(0, false, 0f))
@@ -89,6 +90,9 @@ fun CommandScreen(
                 Text("ALL SYSTEMS NOMINAL", style = MaterialTheme.typography.labelSmall, color = Spartan.Ok)
             }
         }
+
+        // Ask anything — online answers
+        CommandAsk(onOpenWeb = onWeb)
 
         // Shield (battery)
         HudPanel(title = "Shield", trailing = if (battery.charging) "RECHARGING" else "${battery.temperatureC}°C", accent = shieldColor(battery.percent)) {

@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -70,7 +71,7 @@ import com.masterchief.v2.ui.screens.SystemsScreen
 import com.masterchief.v2.ui.theme.Spartan
 import com.masterchief.v2.ui.theme.SpartanTheme
 
-enum class Tab(val label: String) { COMMAND("Command"), CORTANA("Cortana"), CHIEF("Chief"), SYSTEMS("Systems") }
+enum class Tab(val label: String) { COMMAND("Command"), CORTANA("Cortana"), CHIEF("Chief"), WEB("Web"), SYSTEMS("Systems") }
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
 
@@ -204,7 +205,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                             onTalk = { go(Tab.CORTANA) },
                                             onChief = { go(Tab.CHIEF) },
                                             onSystems = { go(Tab.SYSTEMS) },
+                                            onWeb = { go(Tab.WEB) },
                                         )
+                                        Tab.WEB -> com.masterchief.v2.ui.screens.WebScreen()
                                         Tab.CORTANA -> ChatScreen(
                                             Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it) }, { chat.clear(Persona.CORTANA) },
                                             listening = listening == Persona.CORTANA, partial = partial,
@@ -411,7 +414,7 @@ private fun TabBar(current: Tab, onSelect: (Tab) -> Unit) {
             Column(
                 Modifier
                     .clickable(remember { MutableInteractionSource() }, null) { onSelect(t) }
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
@@ -419,7 +422,10 @@ private fun TabBar(current: Tab, onSelect: (Tab) -> Unit) {
                         .drawBehind { drawRect(color) }
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(t.label.uppercase(), style = MaterialTheme.typography.labelLarge, color = color)
+                Text(
+                    t.label.uppercase(), color = color, maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, letterSpacing = 1.sp),
+                )
             }
         }
     }
