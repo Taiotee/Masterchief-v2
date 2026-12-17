@@ -150,6 +150,8 @@ fun SystemsScreen(
 
         }
 
+        Anchor(SysPanel.CONNECTIONS) { ConnectionsPanel() }
+
         Anchor(SysPanel.CORE) {
         HudPanel(title = "AI Core — model per role", accent = Spartan.Holo) {
             Role.entries.forEach { r ->
@@ -307,17 +309,20 @@ private fun ProviderRow(
 ) {
     var text by rememberSaveable(provider) { mutableStateOf("") }
     val state = models[provider] ?: ModelListUi()
+    val switches by com.masterchief.v2.ai.ApiSwitch.state.collectAsState()
+    val switchedOff = switches[com.masterchief.v2.ai.ApiSwitch.forProvider(provider)] == false
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(provider.label.uppercase(), style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
         Spacer(Modifier.weight(1f))
         Text(
             when {
+                switchedOff -> "SWITCHED OFF"
                 saved.isBlank() -> "NOT LINKED"
                 secret -> "LINKED ••••${saved.takeLast(4)}"
                 else -> "LINKED"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = if (saved.isBlank()) Spartan.Visorgold else Spartan.Ok
+            color = if (saved.isBlank() || switchedOff) Spartan.Visorgold else Spartan.Ok
         )
     }
     Spacer(Modifier.height(6.dp))

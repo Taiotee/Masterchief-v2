@@ -120,6 +120,7 @@ object Mail {
     }
 
     private fun <T> withInbox(c: MailConfig, write: Boolean = false, block: (Folder, Session) -> T): T {
+        com.masterchief.v2.ai.ApiSwitch.require(com.masterchief.v2.ai.ApiSwitch.Api.EMAIL)
         val s = session(c)
         val store: Store = s.getStore("imaps")
         store.connect(c.imapHost, 993, c.address, c.password)
@@ -151,6 +152,7 @@ object Mail {
         try {
             withInbox(c) { f, _ -> f.messageCount }
             val t = session(c).getTransport("smtp")
+            com.masterchief.v2.ai.ApiSwitch.require(com.masterchief.v2.ai.ApiSwitch.Api.EMAIL)
             t.connect(c.smtpHost, c.smtpPort, c.address, c.password)
             t.close()
             null
@@ -271,6 +273,7 @@ object Mail {
                 }
             }
             val t = session(c).getTransport("smtp")
+            com.masterchief.v2.ai.ApiSwitch.require(com.masterchief.v2.ai.ApiSwitch.Api.EMAIL)
             t.connect(c.smtpHost, c.smtpPort, c.address, c.password)
             try {
                 t.sendMessage(msg, msg.allRecipients)

@@ -89,12 +89,15 @@ object LiveTalk {
     suspend fun whyNot(context: Context): String =
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             "Spartan doesn't have microphone permission"
+        else if (!com.masterchief.v2.ai.ApiSwitch.on(com.masterchief.v2.ai.ApiSwitch.Api.GEMINI))
+            "Google Gemini is switched off (Systems → Connections)"
         else if (runCatching { SpartanApp.instance.settings.current().geminiKey.isBlank() }.getOrDefault(true))
             "no Gemini key is set (Systems → AI)"
         else "it's paused after a failure; try again in a minute"
 
     suspend fun usable(context: Context, settings: VoiceSettings): Boolean {
         if (!settings.liveVoice) return false
+        if (!com.masterchief.v2.ai.ApiSwitch.on(com.masterchief.v2.ai.ApiSwitch.Api.GEMINI)) return false
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         if (settings.liveFallback && System.currentTimeMillis() < context.getSharedPreferences(PREFS, 0).getLong("cool", 0)) return false
         return runCatching { SpartanApp.instance.settings.current().geminiKey.isNotBlank() }.getOrDefault(false)

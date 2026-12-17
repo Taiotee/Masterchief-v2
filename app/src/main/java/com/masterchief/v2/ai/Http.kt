@@ -52,6 +52,7 @@ internal object Http {
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .dns(SafeDns)
+        .addInterceptor(ApiSwitch.interceptor)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
@@ -74,7 +75,9 @@ internal object Http {
     suspend fun text(url: String, headers: Map<String, String> = emptyMap()): String = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android) SpartanOS")
             .apply { headers.forEach { (k, v) -> header(k, v) } }.get().build()
-        val response = try { client.newCall(request).execute() } catch (e: IOException) {
+        val response = try { client.newCall(request).execute() } catch (e: ApiSwitch.Off) {
+            throw AiException(e.message!!)
+        } catch (e: IOException) {
             throw AiException("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
         }
         response.use {
@@ -86,6 +89,8 @@ internal object Http {
     private suspend fun execute(request: Request): JsonElement = withContext(Dispatchers.IO) {
         val response = try {
             client.newCall(request).execute()
+        } catch (e: ApiSwitch.Off) {
+            throw AiException(e.message!!)
         } catch (e: IOException) {
             throw AiException("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
         }

@@ -6,7 +6,13 @@ import com.masterchief.v2.data.SpartanSettings
 /** Picks the provider and model for each role, with automatic fallback to the backup model. */
 class AiRouter(private val settings: SettingsRepository) {
 
-    fun providerFor(provider: Provider, s: SpartanSettings): AiProvider = when (provider) {
+    fun providerFor(provider: Provider, s: SpartanSettings): AiProvider {
+        val api = ApiSwitch.forProvider(provider)
+        if (!ApiSwitch.on(api)) throw AiException("${api.label} is switched off (Systems → Connections)")
+        return connect(provider, s)
+    }
+
+    private fun connect(provider: Provider, s: SpartanSettings): AiProvider = when (provider) {
         Provider.OPENROUTER -> {
             if (s.openRouterKey.isBlank()) throw AiException("Add your OpenRouter API key in Settings")
             OpenRouterProvider(s.openRouterKey)

@@ -19,7 +19,7 @@ object ModelFiles {
     suspend fun fetch(context: Context, url: String, name: String, approxBytes: Long, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         val tmp = File(context.cacheDir, "$name.zip")
         try {
-            val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
+            val client = OkHttpClient.Builder().addInterceptor(com.masterchief.v2.ai.ApiSwitch.interceptor).readTimeout(60, TimeUnit.SECONDS).build()
             client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                 if (!resp.isSuccessful) throw IllegalStateException("Download failed (${resp.code})")
                 val body = resp.body ?: throw IllegalStateException("Empty download")

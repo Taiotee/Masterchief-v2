@@ -30,7 +30,7 @@ import com.masterchief.v2.ui.theme.Spartan
 
 /** Sections of the Systems screen that search can jump to. */
 enum class SysPanel(val title: String) {
-    PROVIDERS("AI Providers"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
+    PROVIDERS("AI Providers"), CONNECTIONS("Connections"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
     AUTO("Automations"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
     SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), INTERFACE("Interface"), ABOUT("About"),
 }
@@ -44,6 +44,7 @@ object SystemsIndex {
         SysEntry("OpenRouter API key", SysPanel.PROVIDERS, "key token provider models free"),
         SysEntry("Gemini API key", SysPanel.PROVIDERS, "google ai studio key natural voices transcription"),
         SysEntry("Local AI server (Ollama / LM Studio)", SysPanel.PROVIDERS, "offline computer wifi address"),
+        SysEntry("Connections — switch each API on or off", SysPanel.CONNECTIONS, "api apis switch toggle disable enable off on openrouter gemini email prices news weather solana github network privacy block"),
         SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm"),
         // Memory
         SysEntry("Learn from conversations", SysPanel.MEMORY, "remember memory facts"),
