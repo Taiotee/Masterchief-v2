@@ -102,7 +102,7 @@
         <service
             android:name=".screen.ScreenControl"
             android:exported="true"
-            android:label="Spartan OS — screen control"
+            android:label="Spartan OS Backup — screen control"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -146,7 +146,7 @@
         <service
             android:name=".phone.SpartanNotificationListener"
             android:exported="true"
-            android:label="Spartan OS"
+            android:label="Spartan OS Backup"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -171,7 +171,7 @@
         <receiver
             android:name=".widget.SpartanWidget"
             android:exported="false"
-            android:label="Spartan OS">
+            android:label="Spartan OS Backup">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -183,7 +183,7 @@
         <service
             android:name=".assist.SpartanAssistService"
             android:exported="true"
-            android:label="Spartan OS"
+            android:label="Spartan OS Backup"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
             <meta-data
                 android:name="android.voice_interaction"
@@ -199,7 +199,7 @@
         <service
             android:name=".assist.SpartanRecognitionService"
             android:exported="true"
-            android:label="Spartan OS">
+            android:label="Spartan OS Backup">
             <intent-filter>
                 <action android:name="android.speech.RecognitionService" />
                 <category android:name="android.intent.category.DEFAULT" />

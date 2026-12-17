@@ -107,6 +107,7 @@ object Updater {
 
     /** Checks for a newer build; tells the user (never installs by itself). */
     suspend fun check(c: Context, notify: Boolean): String {
+        if (BACKUP) return "This is the backup copy of Spartan OS (v0.2.58, before Web). It doesn't update — use the main Spartan OS app for new versions.".also { status(c, it) }
         val r = latest() ?: return ("Couldn't reach GitHub to check for updates." +
             (if (!com.masterchief.v2.selfbuild.SelfBuild.hasToken(c)) " If the repo is private, add your GitHub token in Systems → Updates & Skills." else "")).also { status(c, it) }
         if (r.number <= current()) return "You're on the latest version (v${BuildConfig.VERSION_NAME}).".also { status(c, it) }
@@ -192,7 +193,10 @@ object Updater {
         )
     }
 
+    private const val BACKUP = true
+
     fun schedule(c: Context) {
+        if (BACKUP) return
         val req = PeriodicWorkRequestBuilder<UpdateWorker>(12, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInitialDelay(30, TimeUnit.MINUTES).build()

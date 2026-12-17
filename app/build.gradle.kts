@@ -16,7 +16,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.masterchief.v2"
+        applicationId = "com.masterchief.v2.backup"
         minSdk = 30
         targetSdk = 34
         versionCode = (System.getenv("SPARTAN_BUILD_NUMBER") ?: "1").toInt()

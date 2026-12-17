@@ -1,8 +1,8 @@
-name: Build Spartan OS
+name: Build Spartan OS Backup (pre-web)
 
 on:
   push:
-    branches: [main]
+    branches: [backup/pre-web]
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -69,7 +69,7 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/SpartanOS-v0.2.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/SpartanOS-Backup-v0.2.58.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -80,6 +80,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.2.${{ github.run_number }}" out/*.apk \
-            --title "Spartan OS v0.2.${{ github.run_number }}" \
-            --notes "$(git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' ; echo ; echo "Build ${GITHUB_SHA::7}. Download the APK below and open it on your phone to install, or use Systems → Updates in the app.")"
+          gh release create "backup-v0.2.58-pre-web" out/*.apk --latest=false \
+            --title "Spartan OS Backup — v0.2.58 (before Web)" \
+            --notes "A separate copy of Spartan OS v0.2.58, the version before the Web feature. It installs NEXT TO the main app (its own icon, 'Spartan OS Backup') and never updates itself. Build ${GITHUB_SHA::7}."
