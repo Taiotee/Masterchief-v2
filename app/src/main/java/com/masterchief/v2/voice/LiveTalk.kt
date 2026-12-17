@@ -425,6 +425,11 @@ object LiveTalk {
             heardAnything = true
             app.conversation.record(persona, u, if (interrupted && r.isNotBlank()) "$r …" else r, "Gemini Live")
             if (u.isNotBlank() && BargeIn.isGoodbye(u)) goodbye = true
+            // each spoken request that operated the phone ends its own mission panel, rather than at the end of the call
+            if (com.masterchief.v2.screen.Mission.active) {
+                com.masterchief.v2.screen.Mission.end(r.ifBlank { "Done." })
+                com.masterchief.v2.screen.Mission.begin()
+            }
         }
 
         val watchdog = launch {

@@ -42,11 +42,16 @@ object Mission {
             pending?.complete(false)
             ScreenControl.overlay?.showStep("Stopping — standing down.") {}
         }
+        // The panel never lingers: if no further step comes for a while, it gets out of the way (the next step brings it back).
+        hideJob = scope.launch { delay(IDLE_HIDE_MS); if (pending == null) ScreenControl.overlay?.hide() }
     }
+
+    private const val IDLE_HIDE_MS = 10_000L
 
     /** Shows Approve / Cancel on top of the app; Approve also needs the fingerprint when that's on. */
     suspend fun approve(context: Context, title: String, body: String): Boolean {
         val overlay = ScreenControl.overlay ?: return false
+        hideJob?.cancel()
         val d = CompletableDeferred<Boolean>()
         pending = d
         overlay.showApproval(title, body, onApprove = { d.complete(true) }, onCancel = { d.complete(false) })
@@ -89,6 +94,6 @@ object Mission {
             )
         }
         hideJob?.cancel()
-        hideJob = scope.launch { delay(7000); overlay.hide() }
+        hideJob = scope.launch { delay(3500); overlay.hide() }
     }
 }

@@ -60,8 +60,58 @@ class MissionOverlay(private val context: Context) {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (34 * dp).toInt() }
+        p.flags = p.flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         runCatching { wm.addView(box, p) }.onFailure { return }
         root = box; params = p
+        swipeAway(box, p)
+    }
+
+    /** Called when the panel is swiped away (the mission itself carries on). */
+    var onSwiped: (() -> Unit)? = null
+
+    /** Flick or drag the panel sideways or up to put it away. A plain tap still works. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun swipeAway(v: View, p: WindowManager.LayoutParams) {
+        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        val homeX = p.x; val homeY = p.y
+        var x0 = 0f; var y0 = 0f; var dragging = false
+        var tracker: android.view.VelocityTracker? = null
+        fun place(dx: Float, dy: Float) {
+            p.x = homeX + dx.toInt(); p.y = homeY + dy.toInt()
+            v.alpha = 1f - maxOf(kotlin.math.abs(dx) / v.width.coerceAtLeast(1), kotlin.math.abs(dy) / (v.height * 1.5f).coerceAtLeast(1f)).coerceIn(0f, 0.85f)
+            runCatching { wm.updateViewLayout(v, p) }
+        }
+        v.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    x0 = e.rawX; y0 = e.rawY; dragging = false
+                    tracker?.recycle(); tracker = android.view.VelocityTracker.obtain().also { it.addMovement(e) }; true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(e)
+                    val dx = e.rawX - x0; val dy = e.rawY - y0
+                    if (!dragging && (kotlin.math.abs(dx) > slop || dy < -slop)) dragging = true
+                    if (dragging) { if (kotlin.math.abs(dx) >= -dy) place(dx, 0f) else place(0f, dy.coerceAtMost(0f)) }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    tracker?.addMovement(e); tracker?.computeCurrentVelocity(1000)
+                    val vx = tracker?.xVelocity ?: 0f; val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle(); tracker = null
+                    if (!dragging) {
+                        if (e.actionMasked == android.view.MotionEvent.ACTION_UP) view.performClick()
+                    } else {
+                        val dx = (p.x - homeX).toFloat(); val dy = (p.y - homeY).toFloat()
+                        val fling = 450 * dp
+                        val gone = kotlin.math.abs(dx) > view.width / 5f || -dy > view.height / 3f ||
+                            (dx != 0f && kotlin.math.abs(vx) > fling && kotlin.math.sign(vx) == kotlin.math.sign(dx)) || (dy < 0f && vy < -fling)
+                        if (gone) { hide(); onSwiped?.invoke() } else { p.x = homeX; p.y = homeY; view.alpha = 1f; runCatching { wm.updateViewLayout(view, p) } }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun button(label: String, color: Int, filled: Boolean, onClick: () -> Unit) = TextView(context).apply {
@@ -85,6 +135,8 @@ class MissionOverlay(private val context: Context) {
         status?.setTextColor(green)
         detail?.text = step
         buttons?.removeAllViews()
+        root?.setOnClickListener(null)
+        buttons?.addView(button("✕ HIDE", dim, false) { hide() })
         buttons?.addView(button("■ STOP", Color.parseColor("#FF4D5E"), false, onStop))
     }
 
@@ -105,6 +157,7 @@ class MissionOverlay(private val context: Context) {
         status?.setTextColor(green)
         detail?.text = textLine.take(400)
         buttons?.removeAllViews()
+        buttons?.addView(button("✕ CLOSE", dim, false) { hide() })
         root?.setOnClickListener { onOpen() }
     }
 
