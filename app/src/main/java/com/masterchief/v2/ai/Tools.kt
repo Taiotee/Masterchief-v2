@@ -329,17 +329,6 @@ object PhoneTools {
             schema(Triple("query", "string", "What to find out, as a full question or search terms"), required = listOf("query")), "web"
         ),
         ToolSpec(
-            "quiet_mode",
-            "Make Spartan quieter for a while: only urgent (or important and urgent) alerts vibrate or speak; the rest wait " +
-                "until the user unlocks the phone. Use when the user says things like 'only urgent for two hours', 'I'm in a meeting', " +
-                "'don't disturb me until 3'. minutes 0 turns quiet mode off.",
-            schema(
-                Triple("minutes", "integer", "How long, in minutes (0 = back to normal)"),
-                Triple("allow", "string", "urgent (default) or important"),
-                required = listOf("minutes"),
-            ), "alerts"
-        ),
-        ToolSpec(
             "read_webpage",
             "Read the text of a web page (an address the user gave, or one from web_search sources) to answer about it in detail.",
             schema(Triple("url", "string", "The full http(s) address"), Triple("max_chars", "integer", "How much text (default 8000)"), required = listOf("url")), "web"
@@ -619,10 +608,6 @@ object PhoneTools {
                 }
                 "web_search" -> com.masterchief.v2.web.Web.toolSearch(context, str("query") ?: return@executor "Missing query.")
                 "read_webpage" -> com.masterchief.v2.web.Web.read(str("url") ?: return@executor "Missing url.", int("max_chars", 8000).coerceIn(500, 20000))
-                "quiet_mode" -> com.masterchief.v2.auto.Discretion.setQuiet(
-                    context, int("minutes", 120) / 60.0,
-                    if (str("allow")?.contains("important", ignoreCase = true) == true) com.masterchief.v2.auto.Discretion.Level.IMPORTANT else com.masterchief.v2.auto.Discretion.Level.URGENT
-                )
                 "storage_summary" -> PhoneData.storage(context)
                 "device_status" -> PhoneData.device(context)
                 else -> "Unknown tool $name"

@@ -44,7 +44,6 @@ fun RestartPanel() {
     val selfRestore = remember(tick) { ScreenAccess.canSelfRestore(context) }
     val restored = remember(tick) { ScreenAccess.lastRestored(context) }
     val losses = remember(tick) { ScreenAccess.losses(context) }
-    val exits = remember(tick) { com.masterchief.v2.auto.ExitWatch.recent(context) }
     var keepOn by remember { mutableStateOf(ScreenAccess.keepOn(context)) }
     val overlay = remember(tick) { Settings.canDrawOverlays(context) }
     val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
@@ -85,29 +84,6 @@ fun RestartPanel() {
         }
 
         Spacer(Modifier.height(12.dp))
-        Text("WHAT CLOSED SPARTAN LATELY", style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
-        if (exits.isEmpty()) {
-            Text("Nothing recorded yet.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
-        } else {
-            exits.forEach { e ->
-                Text(
-                    "${fmt.format(Date(e.at))} · ${e.reason}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (e.forced) Spartan.Visorgold else Spartan.TextDim
-                )
-            }
-            if (exits.any { it.forced }) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Force-closing is what switches screen control off: Android does that to every force-closed app, " +
-                        "and no app can stop it. Lock Spartan in Recent apps (open Recents, hold Spartan's card or tap its ⋮, " +
-                        "choose Lock) so clearing Recents and the phone's clean-up leave it alone.",
-                    style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
         Text("1 · LET SPARTAN START BY ITSELF", style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
         Text(
             "ColorOS blocks apps from starting after a restart unless you allow it. Turn ON Spartan OS in Auto launch " +
@@ -131,9 +107,9 @@ fun RestartPanel() {
         Spacer(Modifier.height(12.dp))
         Text("2 · KEEP SCREEN CONTROL ON", style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
         Text(
-            "ColorOS switches screen control off when it restarts, and also when it force-closes Spartan (for example " +
-                "when you clear recent apps, or to save battery). Spartan checks every minute: if it was switched off, Spartan switches it " +
-                "straight back on if it has the permission below; otherwise it notifies you (at most every few hours) with a tap to the switch.",
+            "ColorOS switches screen control off when it restarts, and also when it closes Spartan in the background (for example " +
+                "when you clear recent apps, or to save battery). Spartan checks every 30 seconds: it switches it straight back on " +
+                "if it has the permission below; otherwise it notifies you (at most every few hours) with a tap to the switch.",
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

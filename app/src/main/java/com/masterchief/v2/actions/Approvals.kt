@@ -104,8 +104,6 @@ object Approvals {
         nm.notify(
             NOTICE_BASE + id.toInt(),
             NotificationCompat.Builder(context, ch)
-                .setSilent(com.masterchief.v2.auto.Discretion.alert(context, "approval", com.masterchief.v2.auto.Discretion.Level.IMPORTANT, "Approval needed: $title", body,
-                    com.masterchief.v2.conversation.Persona.CHIEF, com.masterchief.v2.sound.Sfx.APPROVE, "I need your approval: $title"))
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Approve: $title")
                 .setContentText(body)

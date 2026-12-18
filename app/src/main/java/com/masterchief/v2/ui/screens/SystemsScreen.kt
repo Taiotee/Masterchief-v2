@@ -189,8 +189,6 @@ fun SystemsScreen(
         Anchor(SysPanel.CLEAN) { SmartCleanPanel() }
 
         Anchor(SysPanel.AUTO) { AutomationsPanel() }
-        Anchor(SysPanel.DISCRETION) { DiscretionPanel() }
-
         Anchor(SysPanel.RESTART) { RestartPanel() }
         Anchor(SysPanel.FINANCE) { FinancePanel() }
         Anchor(SysPanel.EXTRAS) { ExtrasPanel() }
@@ -201,8 +199,6 @@ fun SystemsScreen(
         Anchor(SysPanel.SECURITY) { SecurityPanel(settings.security) }
 
         Anchor(SysPanel.VOICE) { voicePanel() }
-
-        Anchor(SysPanel.BACKDROPS) { BackdropPanel() }
 
         Anchor(SysPanel.PORTRAITS) { PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait) }
 

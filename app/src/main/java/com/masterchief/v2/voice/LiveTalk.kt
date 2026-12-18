@@ -63,67 +63,6 @@ object LiveTalk {
 
     enum class Phase { LISTENING, THINKING, SPEAKING }
 
-    /** The tools a live call keeps if the full set is refused: operating the screen and the everyday actions. */
-    internal val CORE_TOOLS = setOf(
-        "read_screen", "look_at_screen", "tap", "type_text", "send_in_app", "scroll", "press", "wait",
-        "open_app", "list_apps", "get_notifications", "get_text_messages", "search_contacts", "get_calendar",
-        "set_reminder", "set_alarm", "list_reminders", "web_search", "read_webpage", "remember", "recall",
-        "do_not_disturb", "set_brightness", "quiet_mode", "get_weather", "device_status", "reply_to_notification",
-        "get_emails", "read_email", "run_routine", "needs_attention", "set_listening",
-    )
-
-    private const val TOOL_RULES = "\n\nDOING THINGS ON THE PHONE: you act ONLY by calling tools — saying you did something does " +
-        "nothing. For any action (open, tap, type, send, scroll, set, switch, play, call…) call the tool FIRST, wait for its " +
-        "result, then say what the result says. Never say \"done\", \"opened\", \"sent\" or similar before a tool result " +
-        "confirms it. To operate an app: open_app, then read_screen, then tap / type_text / scroll, checking the screen after " +
-        "each step. If a tool says screen control is off, or it failed, tell the user plainly — never pretend."
-
-    private const val NO_TOOLS_RULES = "\n\nIMPORTANT — IN THIS LIVE CALL YOU HAVE NO PHONE TOOLS: you cannot open apps, tap, " +
-        "type, send, set alarms or change anything on the phone. Never say or suggest that you did. If the user asks for an " +
-        "action, say briefly: \"I can't operate the phone in this live call — ask me in the chat, or say it again in a moment " +
-        "and I'll reconnect with phone control.\""
-
-    /** First-person claims of having acted on the phone ("I've opened…", "Done.") — checked against real tool calls. */
-    internal val CLAIM = Regex(
-        "\\b(i'?ve|i have|i just|i|i'll now have)\\s+(opened|tapped|sent|typed|scrolled|set|turned|called|launched|started|switched|" +
-            "closed|played|messaged|texted|replied|deleted|cleared|enabled|disabled|muted|dimmed|silenced|scheduled|booked|searched|added|created)\\b" +
-            "|^\\s*(done|all done|opening|opened|sent|tapping)\\b",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** A tool call written out as text by the model, e.g. call:open_app{app_name:"Settings"}. */
-    internal val SPOKEN_CALL = Regex("""(?:call|tool_code|print)\s*:?\s*\(?\s*([a-z_][a-z0-9_]*)\s*[{(]([^{}()]*)[})]\)?""")
-
-    /** The caption without any tool call written out as text. */
-    private fun shown(b: CharSequence) = SPOKEN_CALL.replace(b, "").replace(PARTIAL_CALL, "").trim()
-    private val PARTIAL_CALL = Regex("""(?:call|tool_code)\s*:\s*[a-z_]*\s*\{[^}]*$""")
-
-    /** Arguments from a written-out call; names the tool doesn't have are matched to its parameters. */
-    internal fun spokenArgs(text: String, spec: com.masterchief.v2.ai.ToolSpec): JsonObject {
-        val props = (spec.parameters["properties"] as? JsonObject)?.keys.orEmpty().toList()
-        val required = (spec.parameters["required"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-        val pairs = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^,]+))""").findAll(text).map { m ->
-            m.groupValues[1] to (m.groupValues[2].ifEmpty { m.groupValues[3] }.ifEmpty { m.groupValues[4].trim() })
-        }.toList()
-        val used = mutableSetOf<String>()
-        return buildJsonObject {
-            pairs.forEach { (k, v) ->
-                val key = when {
-                    k in props -> k
-                    else -> props.firstOrNull { p -> p !in used && (k.contains(p) || p.contains(k)) }
-                        ?: required.firstOrNull { it !in used } ?: props.firstOrNull { it !in used } ?: k
-                }
-                used += key
-                val n = v.toLongOrNull()
-                when {
-                    v == "true" || v == "false" -> put(key, v == "true")
-                    n != null -> put(key, n)
-                    else -> put(key, v)
-                }
-            }
-        }
-    }
-
     /** What the screen shows while a live conversation runs (always called on the caller's thread). */
     interface Ui {
         fun phase(p: Phase) {}
@@ -220,56 +159,6 @@ object LiveTalk {
         c.getSharedPreferences(PREFS, 0).edit().putString("model", model).remove("strike_$model").apply()
     }
 
-    // ---------------------------------------------------------------- phone control check
-
-    /** The last check of phone control in live calls: (ok, when, Google's reason if refused). */
-    fun phoneControlStatus(c: Context): Triple<Boolean?, Long, String> {
-        val p = c.getSharedPreferences(PREFS, 0)
-        val at = p.getLong("tools_checked_at", 0)
-        if (at == 0L) return Triple(null, 0, "")
-        val err = p.getString("tools_error", "").orEmpty()
-        return Triple(err.isBlank(), at, err)
-    }
-
-    /**
-     * Asks Google whether a live call with ALL the phone tools is accepted (setup only: nothing is said, nothing is
-     * charged). Runs after every update and once a day; if it's refused, you get a notification with Google's reason,
-     * so phone control can never be dropped silently again. Returns the problem, or null when all is well.
-     */
-    suspend fun checkPhoneControl(context: Context, force: Boolean = false): String? {
-        val app = SpartanApp.instance
-        val s = app.settings.current()
-        if (!force && !s.voice.liveVoice) return null
-        val key = s.geminiKey
-        if (key.isBlank() || !com.masterchief.v2.ai.ApiSwitch.on(com.masterchief.v2.ai.ApiSwitch.Api.GEMINI)) return null
-        val p = context.getSharedPreferences(PREFS, 0)
-        val ver = com.masterchief.v2.BuildConfig.VERSION_CODE
-        val now = System.currentTimeMillis()
-        if (!force && p.getInt("tools_ver", 0) == ver && now - p.getLong("tools_checked_at", 0) < 20 * 3_600_000L) return null
-        val kit = app.conversation.toolKit() ?: return null
-        val model = s.voice.liveModel.ifBlank { candidates(context, key).firstOrNull() ?: FALLBACK_MODEL }
-        val conn = connect(key, setupJson(model, "Setup check.", null, kit.first, lite = false))
-        val ok = withTimeoutOrNull(12_000) { conn.ready.await() } == true
-        runCatching { conn.ws.close(1000, "check") }
-        if (ok) {
-            p.edit().putInt("tools_ver", ver).putLong("tools_checked_at", now).remove("tools_error")
-                .remove("full_failed_at").apply()
-            note("Phone control check: Google accepted all ${kit.first.size} phone tools ✓")
-            return null
-        }
-        val why = conn.closeReason.ifBlank { "no answer within 12 s" }
-        if (isNetwork(why) || why.startsWith("no answer")) return null   // couldn't reach Google: not a verdict
-        p.edit().putInt("tools_ver", ver).putLong("tools_checked_at", now).putString("tools_error", why.take(400)).apply()
-        note("Phone control check: Google REFUSED the phone tools: $why")
-        com.masterchief.v2.auto.Presence.notify(
-            context, "Live calls can't control the phone",
-            "Google refused Spartan's phone tools for live calls ($model): ${why.take(200)}. Live calls will use the core tools " +
-                "or tell you they can't act. Send this message to whoever maintains Spartan so it can be fixed.",
-            android.content.Intent(context, com.masterchief.v2.MainActivity::class.java)
-        )
-        return why
-    }
-
     private fun isNetwork(e: String) = Regex("resolve host|UnknownHost|No address|unreachable|timed? ?out|failed to connect|Connection reset|Software caused|ECONN|ENET", RegexOption.IGNORE_CASE).containsMatchIn(e)
 
     private fun failed(c: Context, why: String) {
@@ -341,7 +230,7 @@ object LiveTalk {
         return conn
     }
 
-    internal fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
+    private fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
         put("setup", buildJsonObject {
             put("model", "models/$model")
             put("generationConfig", buildJsonObject {
@@ -405,36 +294,26 @@ object LiveTalk {
         val system = systemFor(context, persona)
         val kit = app.conversation.toolKit()
         val voiceName = liveVoice(persona, settings)
-        val prefs = context.getSharedPreferences(PREFS, 0)
-        val recent = 30 * 60_000L
-        val fullFailed = System.currentTimeMillis() - prefs.getLong("full_failed_at", 0) < recent
-        val coreFailed = System.currentTimeMillis() - prefs.getLong("core_failed_at", 0) < recent
-        val core = kit?.first?.filter { it.name in CORE_TOOLS }
-        // Every way of getting a live conversation going, most capable first: each model with all the phone tools,
-        // then the core tools (screen control, apps, messages…), then none; then the model's own default voice.
-        // A setup that failed is skipped for half an hour only: phone control is always tried again after that.
-        data class Try(val model: String, val tools: List<com.masterchief.v2.ai.ToolSpec>?, val tier: String, val voice: String?)
+        val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
+        // Every way of getting a live conversation going, most capable first: each model with tools, then without,
+        // then with the model's own default voice (in case the chosen voice isn't one this model has).
+        data class Try(val model: String, val lite: Boolean, val voice: String?)
         val plan = ArrayDeque<Try>()
         val models = if (settings.liveModel.isNotBlank()) listOf(settings.liveModel) else candidates(context, key).take(2)
         for (m in models) {
-            if (!fullFailed) plan += Try(m, kit?.first, "full", voiceName)
-            if (!coreFailed && !core.isNullOrEmpty()) plan += Try(m, core, "core", voiceName)
-            plan += Try(m, null, "none", voiceName)
-            plan += Try(m, null, "none", null)
+            if (!liteKnown) plan += Try(m, false, voiceName)
+            plan += Try(m, true, voiceName)
+            plan += Try(m, true, null)
         }
         var netRetried = false
         var why = ""
         while (plan.isNotEmpty() && !endRequested) {
             val t = plan.removeFirst()
-            val lite = t.tier == "none"
-            note("Model: ${t.model}" + when (t.tier) { "none" -> " · WITHOUT phone control"; "core" -> " · core phone tools (${t.tools?.size})"; else -> " · all phone tools (${t.tools?.size})" } +
-                (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
-            if (lite) ui.status("Live without phone control — I can talk, but can't operate the phone")
-            val sys = if (lite) system + NO_TOOLS_RULES else system + TOOL_RULES
-            val out = session(context, persona, settings, ui, key, setupJson(t.model, sys, t.voice, t.tools, lite), kit, lite)
-            if (out == Outcome.NO_CONNECT && !lite) prefs.edit().putLong("${t.tier}_failed_at", System.currentTimeMillis()).apply()
+            note("Model: ${t.model}" + (if (t.lite) " · without phone tools" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
+            val out = session(context, persona, settings, ui, key, setupJson(t.model, system, t.voice, kit?.first, t.lite), kit, t.lite)
             when (out) {
                 Outcome.RAN -> {
+                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", t.lite).apply()
                     markGood(context, t.model)
                     return true
                 }
@@ -489,21 +368,8 @@ object LiveTalk {
         var voicedMs = 0L
         var firstVoice = 0L
         var micPeak = 0f
-        // "Answer only my voice": every sentence is checked against the voiceprint, not just the wake word
-        val ignoring = java.util.concurrent.atomic.AtomicBoolean(false)
-        val gate = runCatching { VoicePrint.lockFor(context, app.settings.current().security) }.getOrNull()?.let { SpeakerGate(context, it, this) }
-        gate?.onStranger = { pct, need ->
-            ignoring.set(true)
-            out.flush()
-            note("Ignored a voice that isn't yours (match $pct%, needs $need%)")
-            ui.status("Ignored a voice that isn't yours")
-            ui.user("")
-        }
-        gate?.onMatch = { ignoring.set(false); ui.status("") }
-        gate?.onNewSentence = { msSinceStranger -> if (msSinceStranger > 4000) ignoring.set(false) }
-        if (gate != null) note("Answering only your voice")
         val mic = launch(Dispatchers.IO) {
-            try { micLoop(out, micState, source = micSource(context), gate = gate, onChunk = { msg ->
+            try { micLoop(out, micState, source = micSource(context), onChunk = { msg ->
                 if (connected.get()) ws.send(msg) else synchronized(pending) { if (connected.get()) ws.send(msg) else if (pending.size < 200) pending += msg }
             }, onLevel = { level ->
                 micPeak = maxOf(micPeak, level)
@@ -549,52 +415,12 @@ object LiveTalk {
         val userBuf = StringBuilder()
         val replyBuf = StringBuilder()
         val cancelled = HashSet<String>()
-        var toolsThisTurn = false
-        var corrected = false
         ui.phase(Phase.LISTENING)
-
-        // The model sometimes SAYS a tool call as text ("call:open_app{app_name:"Settings"}") instead of making one.
-        // Run the real tool for it, so the phone actually does it, and tell the model the result.
-        val ranText = HashSet<String>()
-        fun spokenCall() {
-            val m = SPOKEN_CALL.find(replyBuf) ?: return
-            val raw = m.value
-            if (!ranText.add(raw)) return
-            out.flush()
-            replyBuf.replace(m.range.first, m.range.last + 1, "")
-            val k = kit ?: return
-            val spec = k.first.firstOrNull { it.name == m.groupValues[1] }
-            if (spec == null) { note("Said an unknown tool as text: $raw"); return }
-            val args = spokenArgs(m.groupValues[2], spec)
-            toolsThisTurn = true
-            toolsRunning++
-            note("Said a tool call as text — running it for real: ${spec.name} $args")
-            com.masterchief.v2.screen.Mission.step("Running ${spec.name.replace('_', ' ')}")
-            launch {
-                try {
-                    val result = runCatching { k.second(spec.name, args) }.getOrElse { "Failed: ${it.message}" }
-                    ws.send(buildJsonObject {
-                        put("clientContent", buildJsonObject {
-                            put("turns", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray {
-                                add(buildJsonObject { put("text", "(System: the tool ${spec.name} was run for you. Result: ${result.take(4000)}\n" +
-                                    "Tell the user briefly what the result says. Use real tool calls from now on, never write them as text.)") })
-                            }) }) })
-                            put("turnComplete", true)
-                        })
-                    }.toString())
-                } finally {
-                    toolsRunning--
-                    lastActivity = System.currentTimeMillis()
-                }
-            }
-        }
 
         fun commit(interrupted: Boolean) {
             val u = userBuf.toString().trim()
             val r = replyBuf.toString().trim()
             userBuf.setLength(0); replyBuf.setLength(0)
-            // someone else was talking: not part of the conversation
-            if (ignoring.getAndSet(false)) { ui.reply(""); return }
             if (u.isBlank() && r.isBlank()) return
             heardAnything = true
             app.conversation.record(persona, u, if (interrupted && r.isNotBlank()) "$r …" else r, "Gemini Live")
@@ -636,20 +462,16 @@ object LiveTalk {
                 (o["serverContent"] as? JsonObject)?.let { sc ->
                     if (!serverHeard) { serverHeard = true; note("Gemini is responding ✓") }
                     (sc["inputTranscription"] as? JsonObject)?.str("text")?.let {
-                        userBuf.append(it); lastActivity = System.currentTimeMillis(); if (!ignoring.get()) ui.user(userBuf.toString().trim())
+                        userBuf.append(it); lastActivity = System.currentTimeMillis(); ui.user(userBuf.toString().trim())
                     }
-                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let {
-                        replyBuf.append(it)
-                        spokenCall()
-                        if (!ignoring.get()) ui.reply(shown(replyBuf))
-                    }
+                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) }
                     ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
                         val po = part as? JsonObject ?: return@forEach
-                        po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); spokenCall(); ui.reply(shown(replyBuf)) } }
+                        po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) } }
                         val inline = po["inlineData"] as? JsonObject ?: return@forEach
                         val data = inline.str("data") ?: return@forEach
                         val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000
-                        if (!hushed && !endRequested && !ignoring.get()) out.play(Base64.decode(data, Base64.DEFAULT), rate)
+                        if (!hushed && !endRequested) out.play(Base64.decode(data, Base64.DEFAULT), rate)
                         lastActivity = System.currentTimeMillis()
                     }
                     if ((sc["interrupted"] as? JsonPrimitive)?.booleanOrNull == true) {
@@ -658,24 +480,6 @@ object LiveTalk {
                         hushed = false
                     }
                     if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) {
-                        // said it did something on the phone, but no tool ran: nothing happened. Make it correct itself
-                        // (and with tools, actually do it) instead of leaving the user believing it.
-                        val claimed = replyBuf.toString()
-                        if (!toolsThisTurn && !corrected && claimed.isNotBlank() && CLAIM.containsMatchIn(claimed)) {
-                            corrected = true
-                            note("Said it acted without using a tool: “${claimed.take(80)}” — asking it to correct itself")
-                            val fix = if (lite) "(System note: you have no phone tools in this call, so nothing you just described happened. " +
-                                "Tell the user in one short sentence that you couldn't do it here, and that they can ask in the chat.)"
-                            else "(System note: you did not call any tool, so nothing you just described happened on the phone. " +
-                                "Say \"sorry, doing it now\" and actually do it with the tools, then report what the tool result says.)"
-                            ws.send(buildJsonObject {
-                                put("clientContent", buildJsonObject {
-                                    put("turns", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", fix) }) }) }) })
-                                    put("turnComplete", true)
-                                })
-                            }.toString())
-                        } else if (toolsThisTurn || !CLAIM.containsMatchIn(claimed)) corrected = false
-                        toolsThisTurn = false
                         commit(interrupted = hushed)
                         hushed = false
                     }
@@ -683,7 +487,6 @@ object LiveTalk {
                 (o["toolCall"] as? JsonObject)?.let { tc ->
                     serverHeard = true
                     val calls = (tc["functionCalls"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-                    if (calls.isNotEmpty()) toolsThisTurn = true
                     if (calls.isNotEmpty() && kit != null) {
                         note("Using tools: " + calls.joinToString { it.str("name").orEmpty() })
                         toolsRunning++
@@ -837,10 +640,7 @@ object LiveTalk {
                 conn.ws.close(1000, "test done")
                 if (replied) {
                     line("  ✓ $label: spoken reply (${"%.1f".format(audioBytes / 48_000.0)} s)" + (if (said.isNotBlank()) " “${said.toString().trim()}”" else ""))
-                    context.getSharedPreferences(PREFS, 0).edit().apply {
-                        if (!lite) remove("full_failed_at").remove("core_failed_at") else putLong("full_failed_at", System.currentTimeMillis())
-                    }.apply()
-                    if (lite) line("  ⚠ Only the setup WITHOUT phone tools worked: in live calls Cortana and Chief can talk but not operate the phone")
+                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
                     markGood(context, model)
                     working = model
                     break@modelLoop
@@ -906,7 +706,6 @@ object LiveTalk {
     private suspend fun micLoop(
         out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit,
         source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-        gate: SpeakerGate? = null,
     ) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var ar = AudioRecord(source, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
@@ -931,15 +730,13 @@ object LiveTalk {
                 var s = 0.0
                 for (i in 0 until n) { val v = buf[i] / 32768.0; s += v * v }
                 val level = sqrt(s / n).toFloat()
+                onLevel(level)
                 val now = System.currentTimeMillis()
-                val open = if (out.playing) {
-                    val g = maxOf(0.01f, echo * 2.2f)
-                    if (level > g) openUntil = now + 1200 else echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
+                val send = if (out.playing) {
+                    val gate = maxOf(0.01f, echo * 2.2f)
+                    if (level > gate) openUntil = now + 1200 else echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
                     now < openUntil
                 } else true
-                // a voice that isn't the user's is not sent (and doesn't count as the user talking)
-                val send = open && (gate?.allow(buf, n, level) ?: true)
-                onLevel(if (open && !send) 0f else level)
                 if (!send) { onChunk(msg(silence)); continue }
                 for (i in 0 until n) { bytes[2 * i] = (buf[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (buf[i].toInt() shr 8 and 255).toByte() }
                 onChunk(msg(Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP)))
@@ -950,61 +747,6 @@ object LiveTalk {
             ar.release()
             runCatching { aec?.release() }
         }
-    }
-
-    /**
-     * "Answer only my voice" during a live conversation. The microphone is split into sentences (a pause of 0.7 s
-     * ends one); each sentence is checked against the voiceprint once it has 1.5 s of speech, or when it ends if it
-     * is shorter (at least 0.8 s: anything shorter, like "yes" or "stop", is too short to check and goes through).
-     * When a sentence is someone else's, the rest of it is replaced by silence and [onStranger] runs.
-     */
-    class SpeakerGate(
-        private val context: Context, private val lock: VoicePrint.Lock, private val scope: kotlinx.coroutines.CoroutineScope,
-    ) {
-        var onStranger: (pct: Int, need: Int) -> Unit = { _, _ -> }
-        var onMatch: () -> Unit = {}
-        @Volatile var onNewSentence: (msSinceStranger: Long) -> Unit = {}
-        private val seg = ShortArray(IN_RATE * 4)
-        private var len = 0
-        private var quietMs = END_MS
-        private var id = 0
-        private var asked = false
-        @Volatile private var stranger = -1
-        @Volatile private var strangerAt = 0L
-
-        /** One 50 ms chunk of microphone audio: true when it may be sent. Called from the microphone thread only. */
-        fun allow(buf: ShortArray, n: Int, level: Float): Boolean {
-            if (level > 0.02f) {
-                if (quietMs >= END_MS) {
-                    id++; len = 0; asked = false
-                    onNewSentence(if (strangerAt == 0L) Long.MAX_VALUE else System.currentTimeMillis() - strangerAt)
-                }
-                quietMs = 0
-                if (len + n <= seg.size) { System.arraycopy(buf, 0, seg, len, n); len += n }
-                if (!asked && len >= IN_RATE * 3 / 2) { asked = true; check(id, seg.copyOf(len)) }
-            } else if (quietMs < END_MS) {
-                quietMs += 50
-                if (quietMs >= END_MS && !asked && len >= IN_RATE * 4 / 5) { asked = true; check(id, seg.copyOf(len)) }
-            }
-            return stranger != id
-        }
-
-        private fun check(sentence: Int, clip: ShortArray) {
-            scope.launch(Dispatchers.Default) {
-                val v = runCatching { VoicePrint.embed(context, clip, clip.size) }.getOrNull() ?: return@launch
-                val (d, lim) = lock.check(v)
-                if (d > lim) {
-                    stranger = sentence
-                    strangerAt = System.currentTimeMillis()
-                }
-                withContext(Dispatchers.Main) {
-                    if (d > lim) onStranger(((1 - d) * 100).toInt().coerceIn(0, 100), ((1 - lim) * 100).toInt().coerceIn(0, 100))
-                    else onMatch()
-                }
-            }
-        }
-
-        private companion object { const val END_MS = 700 }
     }
 
     /** The microphone input that gives sound on this phone (the self-test switches it if the first is silent). */

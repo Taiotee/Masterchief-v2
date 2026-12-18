@@ -111,7 +111,6 @@ object Presence {
         c.getSystemService(NotificationManager::class.java).notify(
             NOTE_ID,
             NotificationCompat.Builder(c, cid).setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setSilent(com.masterchief.v2.auto.Discretion.alert(c, "system", com.masterchief.v2.auto.Discretion.Level.IMPORTANT, title, text, com.masterchief.v2.conversation.Persona.CHIEF, say = title))
                 .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(pi).setAutoCancel(true).build()
         )
@@ -156,6 +155,19 @@ object ScreenAccess {
         return write(c, list(c) + me(c).flattenToString())
     }
 
+    /**
+     * Screen control is switched on in Settings but not connected (Spartan was closed in the background and Android
+     * won't reconnect it): switch it off and on again, which makes Android connect it afresh.
+     */
+    suspend fun heal(c: Context): Boolean {
+        if (!canSelfRestore(c)) return false
+        val mine = me(c)
+        val others = list(c).filter { ComponentName.unflattenFromString(it) != mine }
+        if (!write(c, others, enable = others.isNotEmpty())) return false
+        delay(1200)
+        return write(c, others + mine.flattenToString())
+    }
+
     private fun write(c: Context, items: List<String>, enable: Boolean = true): Boolean = runCatching {
         val cr = c.contentResolver
         Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, items.distinct().joinToString(":"))
@@ -179,28 +191,28 @@ object ScreenAccess {
         prefs(c).edit().putString("lost", (keep + now).takeLast(50).joinToString(",")).apply()
     }
 
-    /** When this run of Spartan first saw screen control missing (kept in memory only, so an old time is never reused). */
-    @Volatile private var downSince = 0L
-
     /**
-     * Watchdog, run about once a minute by Spartan's always-on service. It acts only when Android has actually removed
-     * screen control from Settings, and then only adds it back. It never switches screen control off: when it is
-     * still on in Settings but not yet connected, Android reconnects it by itself.
+     * Watchdog, run about once a minute by Spartan's always-on service: if screen control should be on but isn't,
+     * bring it back (or say so, at most every few hours).
      */
     suspend fun watch(c: Context) {
         val p = prefs(c)
-        if (running() || !wanted(c) || enabledInSettings(c)) { downSince = 0; return }
+        if (running() || !wanted(c)) { if (p.getLong("down_since", 0) != 0L) p.edit().putLong("down_since", 0).apply(); return }
         val now = System.currentTimeMillis()
-        if (downSince == 0L) { downSince = now; return }
-        if (now - downSince < 20_000) return
-        if (p.getLong("lost_logged", 0) < downSince) { recordLoss(c); p.edit().putLong("lost_logged", now).apply() }
-        if (canSelfRestore(c)) { restore(c); return }
+        val since = p.getLong("down_since", 0)
+        if (since == 0L) { p.edit().putLong("down_since", now).apply(); return }   // give Android a minute to reconnect it
+        if (now - since < 50_000) return
+        if (p.getLong("lost_logged", 0) < since) { recordLoss(c); p.edit().putLong("lost_logged", now).apply() }
+        if (canSelfRestore(c)) {
+            if (now - lastRestored(c) > 90_000) { if (enabledInSettings(c)) heal(c) else restore(c) }
+            return
+        }
         if (now - p.getLong("told_at", 0) < 4 * 3_600_000L) return
         p.edit().putLong("told_at", now).apply()
         Presence.notify(
             c, "Screen control was switched off",
-            "Android switched off Spartan's screen control (it does this when Spartan is force-closed, for example by " +
-                "clearing it from Recent apps). Tap, then switch on Spartan OS — screen control. See Systems → After a restart.",
+            "The phone switched off Spartan's screen control (it does this when it closes apps in the background). " +
+                "Tap, then switch on Spartan OS — screen control. To make Spartan bring it back by itself, see Systems → After a restart.",
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         )
     }
@@ -209,38 +221,5 @@ object ScreenAccess {
     suspend fun checkAfterRestart(c: Context) {
         restore(c)
         watch(c)
-    }
-}
-
-/** Why Android closed Spartan lately, from the phone's own record (Android 11+). */
-object ExitWatch {
-    data class Exit(val at: Long, val reason: String, val forced: Boolean)
-
-    fun recent(c: Context, max: Int = 8): List<Exit> = runCatching {
-        val am = c.getSystemService(android.app.ActivityManager::class.java)
-        am.getHistoricalProcessExitReasons(c.packageName, 0, max).map { e ->
-            val forced = e.reason == android.app.ApplicationExitInfo.REASON_USER_REQUESTED ||
-                e.reason == android.app.ApplicationExitInfo.REASON_USER_STOPPED
-            Exit(e.timestamp, label(e.reason, e.description), forced)
-        }
-    }.getOrDefault(emptyList())
-
-    private fun label(r: Int, d: String?): String {
-        val base = when (r) {
-            android.app.ApplicationExitInfo.REASON_USER_REQUESTED -> "Force-closed (Recent apps clear, Force stop or the phone's clean-up). This switches screen control off."
-            android.app.ApplicationExitInfo.REASON_USER_STOPPED -> "Stopped by the user"
-            android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Closed to free memory"
-            android.app.ApplicationExitInfo.REASON_SIGNALED -> "Killed by the system"
-            android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Closed for using too much battery or CPU"
-            android.app.ApplicationExitInfo.REASON_CRASH, android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Crashed"
-            android.app.ApplicationExitInfo.REASON_ANR -> "Stopped responding"
-            android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "A permission was changed"
-            android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "Something it relies on closed"
-            android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "Closed itself"
-            14 -> "Frozen in the background"
-            16 -> "Updated"
-            else -> "Closed by the system"
-        }
-        return if (d.isNullOrBlank()) base else "$base ($d)"
     }
 }

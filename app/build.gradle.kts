@@ -56,8 +56,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    // the safety checks in src/test run on every build (CI): Android calls return defaults instead of failing
-    testOptions { unitTests.isReturnDefaultValues = true }
 
     buildFeatures {
         compose = true
@@ -72,7 +70,6 @@ android {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
 

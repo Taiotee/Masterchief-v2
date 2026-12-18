@@ -109,7 +109,6 @@ object Briefing {
         nm.notify(
             7950,
             NotificationCompat.Builder(context, ch)
-                .setSilent(com.masterchief.v2.auto.Discretion.alert(context, "briefing", com.masterchief.v2.auto.Discretion.Level.NORMAL, "Morning briefing", "", sfx = com.masterchief.v2.sound.Sfx.BRIEFING, say = "Your morning briefing is ready."))
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("☀ Morning briefing")
                 .setContentText(text.lineSequence().firstOrNull { it.isNotBlank() } ?: text)

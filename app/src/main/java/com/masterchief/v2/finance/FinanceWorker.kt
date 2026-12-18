@@ -35,7 +35,6 @@ class FinanceWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val c = applicationContext
         runCatching { com.masterchief.v2.auto.Presence.ensure(c, "background job") }
         runCatching { com.masterchief.v2.auto.ScreenAccess.watch(c) }
-        runCatching { com.masterchief.v2.voice.LiveTalk.checkPhoneControl(c) }
         runCatching { PriceAlerts.check(c) }
         runCatching { SolWallet.check(c) }
         runCatching { Market.earlyWarnings(c) }

@@ -447,30 +447,4 @@ private fun EngineChoice(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit
         "Off: you're told why and nothing switches. On: that conversation carries on with the standard engine instead.",
         voice.liveFallback
     ) { onChange(voice.copy(liveFallback = it)) }
-    // can live calls operate the phone? checked with Google after every update and daily
-    var check by androidx.compose.runtime.remember { mutableStateOf(com.masterchief.v2.voice.LiveTalk.phoneControlStatus(context)) }
-    var checking by androidx.compose.runtime.remember { mutableStateOf(false) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    Spacer(Modifier.height(6.dp))
-    val (ok, at, err) = check
-    com.masterchief.v2.ui.components.Readout(
-        "Phone control in live calls",
-        when (ok) { null -> "NOT CHECKED YET"; true -> "OK · all tools accepted"; false -> "REFUSED BY GOOGLE" },
-        valueColor = when (ok) { true -> Spartan.Ok; false -> Spartan.Danger; null -> Spartan.TextDim }
-    )
-    if (ok == false) Text("Google's reason: $err", style = MaterialTheme.typography.bodySmall, color = Spartan.Danger)
-    if (at > 0) Text(
-        "Checked " + java.text.SimpleDateFormat("EEE d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at)),
-        style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim
-    )
-    Spacer(Modifier.height(4.dp))
-    HoloButton(if (checking) "Checking…" else "Check phone control now", Modifier.fillMaxWidth(), enabled = !checking) {
-        checking = true
-        scope.launch {
-            val r = runCatching { com.masterchief.v2.voice.LiveTalk.checkPhoneControl(context.applicationContext, force = true) }
-            check = com.masterchief.v2.voice.LiveTalk.phoneControlStatus(context)
-            if (r.isFailure) android.widget.Toast.makeText(context, "Couldn't check: ${r.exceptionOrNull()?.message}", android.widget.Toast.LENGTH_LONG).show()
-            checking = false
-        }
-    }
 }

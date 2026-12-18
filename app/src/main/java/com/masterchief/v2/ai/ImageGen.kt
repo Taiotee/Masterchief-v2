@@ -36,25 +36,19 @@ object ImageGen {
         else -> null
     }
 
-    /** [aspect] e.g. "9:16" for a tall picture (null = the model's default, square). */
-    suspend fun generate(s: SpartanSettings, provider: Provider, model: String, prompt: String, aspect: String? = null): ByteArray = when (provider) {
-        Provider.GEMINI -> try { gemini(s.geminiKey, model, prompt, aspect) } catch (e: AiException) {
-            if (aspect != null && "aspect" in e.message.orEmpty().lowercase() || aspect != null && "imageconfig" in e.message.orEmpty().lowercase()) gemini(s.geminiKey, model, prompt, null) else throw e
-        }
-        Provider.OPENROUTER -> try { openRouter(s.openRouterKey, model, prompt, aspect) } catch (e: AiException) {
-            if (aspect != null) openRouter(s.openRouterKey, model, prompt, null) else throw e
-        }
+    suspend fun generate(s: SpartanSettings, provider: Provider, model: String, prompt: String): ByteArray = when (provider) {
+        Provider.GEMINI -> gemini(s.geminiKey, model, prompt)
+        Provider.OPENROUTER -> openRouter(s.openRouterKey, model, prompt)
         Provider.LOCAL -> throw AiException("Image generation needs Gemini or OpenRouter")
     }
 
-    private suspend fun gemini(key: String, model: String, prompt: String, aspect: String? = null): ByteArray {
+    private suspend fun gemini(key: String, model: String, prompt: String): ByteArray {
         val body = buildJsonObject {
             put("contents", buildJsonArray {
                 add(buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", prompt) }) }) })
             })
             put("generationConfig", buildJsonObject {
                 put("responseModalities", buildJsonArray { add(JsonPrimitive("TEXT")); add(JsonPrimitive("IMAGE")) })
-                if (aspect != null) put("imageConfig", buildJsonObject { put("aspectRatio", aspect) })
             })
         }
         val reply = Http.post(
@@ -71,14 +65,13 @@ object ImageGen {
         return Base64.decode(data, Base64.DEFAULT)
     }
 
-    private suspend fun openRouter(key: String, model: String, prompt: String, aspect: String? = null): ByteArray {
+    private suspend fun openRouter(key: String, model: String, prompt: String): ByteArray {
         val body = buildJsonObject {
             put("model", model)
             put("messages", buildJsonArray {
                 add(buildJsonObject { put("role", "user"); put("content", prompt) })
             })
             put("modalities", buildJsonArray { add(JsonPrimitive("image")); add(JsonPrimitive("text")) })
-            if (aspect != null) put("image_config", buildJsonObject { put("aspect_ratio", aspect) })
         }
         val reply = Http.post(
             "https://openrouter.ai/api/v1/chat/completions", body,

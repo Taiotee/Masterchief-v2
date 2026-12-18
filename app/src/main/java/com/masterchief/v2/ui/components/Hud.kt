@@ -53,9 +53,6 @@ fun cutCornerPath(size: Size, cut: Float): Path = Path().apply {
     close()
 }
 
-/** True on a screen with a backdrop picture: panels let more of it show through. */
-val LocalSeeThrough = androidx.compose.runtime.staticCompositionLocalOf { false }
-
 /** Glass HUD panel: translucent fill, glowing cut-corner frame and corner brackets. */
 @Composable
 fun HudPanel(
@@ -67,7 +64,6 @@ fun HudPanel(
     contentPadding: Dp = 14.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val see = LocalSeeThrough.current
     Column(
         modifier
             .drawBehind {
@@ -75,7 +71,7 @@ fun HudPanel(
                 val path = cutCornerPath(size, c)
                 drawPath(
                     path,
-                    Brush.verticalGradient(listOf(Spartan.PanelHi.copy(alpha = if (see) 0.6f else 0.85f), Spartan.Panel.copy(alpha = if (see) 0.4f else 0.6f)))
+                    Brush.verticalGradient(listOf(Spartan.PanelHi.copy(alpha = 0.85f), Spartan.Panel.copy(alpha = 0.6f)))
                 )
                 // outer glow then crisp line
                 drawPath(path, accent.copy(alpha = 0.12f), style = Stroke(width = 6.dp.toPx()))

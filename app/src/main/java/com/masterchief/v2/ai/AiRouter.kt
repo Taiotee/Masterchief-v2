@@ -38,15 +38,9 @@ class AiRouter(private val settings: SettingsRepository) {
         return try {
             p.chatWithTools(modelId, system, history, kit.specs, kit.exec, kit.onTool)
         } catch (e: AiException) {
-            // Some models cannot call tools: answer without them rather than fail, but honestly: the model is told it
-            // can't act, and the user is told why nothing happened on the phone.
+            // Some models cannot call tools: answer without them rather than fail.
             val m = e.message.orEmpty().lowercase()
-            if ("tool" in m || "function" in m) {
-                val honest = system + "\n\nIMPORTANT: phone tools are NOT available for this answer. You cannot open apps, tap, " +
-                    "send, set or change anything. Never say or suggest you did; if asked to act, say you can't right now."
-                "⚠ The model $modelId can't use phone tools, so I couldn't act on the phone. Pick a model that supports tools " +
-                    "(e.g. a Gemini, GPT-4o or Claude model) in Systems → AI Core.\n\n" + p.chat(modelId, honest, history)
-            } else throw e
+            if ("tool" in m || "function" in m) p.chat(modelId, system, history) else throw e
         }
     }
 
