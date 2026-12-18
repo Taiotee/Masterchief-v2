@@ -55,13 +55,14 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew assembleRelease --no-daemon 2>&1 | tee build.log
+          # the safety checks (phone tools valid for Gemini, live calls keep phone control) must pass, or nothing is released
+          ./gradlew testReleaseUnitTest assembleRelease --no-daemon 2>&1 | tee build.log
 
       - name: Report build errors
         if: failure()
         run: |
           # Kotlin / resource / Gradle errors as annotations (readable through the API).
-          grep -E '^e: |error:|ERROR:|What went wrong' -A3 build.log | head -n 60 | while IFS= read -r line; do
+          grep -E '^e: |error:|ERROR:|What went wrong|FAILED|AssertionError' -A3 build.log | head -n 60 | while IFS= read -r line; do
             echo "::error::${line//%/%25}"
           done
           tail -n 40 build.log

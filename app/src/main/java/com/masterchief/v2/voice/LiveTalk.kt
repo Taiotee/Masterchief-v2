@@ -63,9 +63,8 @@ object LiveTalk {
 
     enum class Phase { LISTENING, THINKING, SPEAKING }
 
-    /** What the screen shows while a live conversation runs (always called on the caller's thread). */
     /** The tools a live call keeps if the full set is refused: operating the screen and the everyday actions. */
-    private val CORE_TOOLS = setOf(
+    internal val CORE_TOOLS = setOf(
         "read_screen", "look_at_screen", "tap", "type_text", "send_in_app", "scroll", "press", "wait",
         "open_app", "list_apps", "get_notifications", "get_text_messages", "search_contacts", "get_calendar",
         "set_reminder", "set_alarm", "list_reminders", "web_search", "read_webpage", "remember", "recall",
@@ -85,13 +84,14 @@ object LiveTalk {
         "and I'll reconnect with phone control.\""
 
     /** First-person claims of having acted on the phone ("I've opened…", "Done.") — checked against real tool calls. */
-    private val CLAIM = Regex(
+    internal val CLAIM = Regex(
         "\\b(i'?ve|i have|i just|i|i'll now have)\\s+(opened|tapped|sent|typed|scrolled|set|turned|called|launched|started|switched|" +
             "closed|played|messaged|texted|replied|deleted|cleared|enabled|disabled|muted|dimmed|silenced|scheduled|booked|searched|added|created)\\b" +
             "|^\\s*(done|all done|opening|opened|sent|tapping)\\b",
         RegexOption.IGNORE_CASE
     )
 
+    /** What the screen shows while a live conversation runs (always called on the caller's thread). */
     interface Ui {
         fun phase(p: Phase) {}
         fun user(text: String) {}
@@ -187,6 +187,56 @@ object LiveTalk {
         c.getSharedPreferences(PREFS, 0).edit().putString("model", model).remove("strike_$model").apply()
     }
 
+    // ---------------------------------------------------------------- phone control check
+
+    /** The last check of phone control in live calls: (ok, when, Google's reason if refused). */
+    fun phoneControlStatus(c: Context): Triple<Boolean?, Long, String> {
+        val p = c.getSharedPreferences(PREFS, 0)
+        val at = p.getLong("tools_checked_at", 0)
+        if (at == 0L) return Triple(null, 0, "")
+        val err = p.getString("tools_error", "").orEmpty()
+        return Triple(err.isBlank(), at, err)
+    }
+
+    /**
+     * Asks Google whether a live call with ALL the phone tools is accepted (setup only: nothing is said, nothing is
+     * charged). Runs after every update and once a day; if it's refused, you get a notification with Google's reason,
+     * so phone control can never be dropped silently again. Returns the problem, or null when all is well.
+     */
+    suspend fun checkPhoneControl(context: Context, force: Boolean = false): String? {
+        val app = SpartanApp.instance
+        val s = app.settings.current()
+        if (!force && !s.voice.liveVoice) return null
+        val key = s.geminiKey
+        if (key.isBlank() || !com.masterchief.v2.ai.ApiSwitch.on(com.masterchief.v2.ai.ApiSwitch.Api.GEMINI)) return null
+        val p = context.getSharedPreferences(PREFS, 0)
+        val ver = com.masterchief.v2.BuildConfig.VERSION_CODE
+        val now = System.currentTimeMillis()
+        if (!force && p.getInt("tools_ver", 0) == ver && now - p.getLong("tools_checked_at", 0) < 20 * 3_600_000L) return null
+        val kit = app.conversation.toolKit() ?: return null
+        val model = s.voice.liveModel.ifBlank { candidates(context, key).firstOrNull() ?: FALLBACK_MODEL }
+        val conn = connect(key, setupJson(model, "Setup check.", null, kit.first, lite = false))
+        val ok = withTimeoutOrNull(12_000) { conn.ready.await() } == true
+        runCatching { conn.ws.close(1000, "check") }
+        if (ok) {
+            p.edit().putInt("tools_ver", ver).putLong("tools_checked_at", now).remove("tools_error")
+                .remove("full_failed_at").apply()
+            note("Phone control check: Google accepted all ${kit.first.size} phone tools ✓")
+            return null
+        }
+        val why = conn.closeReason.ifBlank { "no answer within 12 s" }
+        if (isNetwork(why) || why.startsWith("no answer")) return null   // couldn't reach Google: not a verdict
+        p.edit().putInt("tools_ver", ver).putLong("tools_checked_at", now).putString("tools_error", why.take(400)).apply()
+        note("Phone control check: Google REFUSED the phone tools: $why")
+        com.masterchief.v2.auto.Presence.notify(
+            context, "Live calls can't control the phone",
+            "Google refused Spartan's phone tools for live calls ($model): ${why.take(200)}. Live calls will use the core tools " +
+                "or tell you they can't act. Send this message to whoever maintains Spartan so it can be fixed.",
+            android.content.Intent(context, com.masterchief.v2.MainActivity::class.java)
+        )
+        return why
+    }
+
     private fun isNetwork(e: String) = Regex("resolve host|UnknownHost|No address|unreachable|timed? ?out|failed to connect|Connection reset|Software caused|ECONN|ENET", RegexOption.IGNORE_CASE).containsMatchIn(e)
 
     private fun failed(c: Context, why: String) {
@@ -258,7 +308,7 @@ object LiveTalk {
         return conn
     }
 
-    private fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
+    internal fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
         put("setup", buildJsonObject {
             put("model", "models/$model")
             put("generationConfig", buildJsonObject {
