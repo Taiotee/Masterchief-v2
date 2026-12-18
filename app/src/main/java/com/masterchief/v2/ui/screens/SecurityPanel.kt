@@ -188,7 +188,7 @@ fun SecurityPanel(sec: SecuritySettings) {
                 }
                 if (p != null) {
                     Spacer(Modifier.height(10.dp))
-                    SecToggle("Answer only my voice", "Wake word ignores voices that don't match", sec.voiceLock) { on ->
+                    SecToggle("Answer only my voice", "The wake word, and every sentence in a live conversation, ignore voices that don't match", sec.voiceLock) { on ->
                         if (!WakeWord.isListening && on) message = "Note: switch on the wake word in the Voice panel too"
                         save(sec.copy(voiceLock = on))
                     }

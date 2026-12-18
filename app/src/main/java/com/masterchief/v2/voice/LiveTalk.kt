@@ -368,8 +368,21 @@ object LiveTalk {
         var voicedMs = 0L
         var firstVoice = 0L
         var micPeak = 0f
+        // "Answer only my voice": every sentence is checked against the voiceprint, not just the wake word
+        val ignoring = java.util.concurrent.atomic.AtomicBoolean(false)
+        val gate = runCatching { VoicePrint.lockFor(context, app.settings.current().security) }.getOrNull()?.let { SpeakerGate(context, it, this) }
+        gate?.onStranger = { pct, need ->
+            ignoring.set(true)
+            out.flush()
+            note("Ignored a voice that isn't yours (match $pct%, needs $need%)")
+            ui.status("Ignored a voice that isn't yours")
+            ui.user("")
+        }
+        gate?.onMatch = { ignoring.set(false); ui.status("") }
+        gate?.onNewSentence = { msSinceStranger -> if (msSinceStranger > 4000) ignoring.set(false) }
+        if (gate != null) note("Answering only your voice")
         val mic = launch(Dispatchers.IO) {
-            try { micLoop(out, micState, source = micSource(context), onChunk = { msg ->
+            try { micLoop(out, micState, source = micSource(context), gate = gate, onChunk = { msg ->
                 if (connected.get()) ws.send(msg) else synchronized(pending) { if (connected.get()) ws.send(msg) else if (pending.size < 200) pending += msg }
             }, onLevel = { level ->
                 micPeak = maxOf(micPeak, level)
@@ -421,6 +434,8 @@ object LiveTalk {
             val u = userBuf.toString().trim()
             val r = replyBuf.toString().trim()
             userBuf.setLength(0); replyBuf.setLength(0)
+            // someone else was talking: not part of the conversation
+            if (ignoring.getAndSet(false)) { ui.reply(""); return }
             if (u.isBlank() && r.isBlank()) return
             heardAnything = true
             app.conversation.record(persona, u, if (interrupted && r.isNotBlank()) "$r …" else r, "Gemini Live")
@@ -462,16 +477,16 @@ object LiveTalk {
                 (o["serverContent"] as? JsonObject)?.let { sc ->
                     if (!serverHeard) { serverHeard = true; note("Gemini is responding ✓") }
                     (sc["inputTranscription"] as? JsonObject)?.str("text")?.let {
-                        userBuf.append(it); lastActivity = System.currentTimeMillis(); ui.user(userBuf.toString().trim())
+                        userBuf.append(it); lastActivity = System.currentTimeMillis(); if (!ignoring.get()) ui.user(userBuf.toString().trim())
                     }
-                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) }
+                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { replyBuf.append(it); if (!ignoring.get()) ui.reply(replyBuf.toString().trim()) }
                     ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
                         val po = part as? JsonObject ?: return@forEach
                         po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) } }
                         val inline = po["inlineData"] as? JsonObject ?: return@forEach
                         val data = inline.str("data") ?: return@forEach
                         val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000
-                        if (!hushed && !endRequested) out.play(Base64.decode(data, Base64.DEFAULT), rate)
+                        if (!hushed && !endRequested && !ignoring.get()) out.play(Base64.decode(data, Base64.DEFAULT), rate)
                         lastActivity = System.currentTimeMillis()
                     }
                     if ((sc["interrupted"] as? JsonPrimitive)?.booleanOrNull == true) {
@@ -706,6 +721,7 @@ object LiveTalk {
     private suspend fun micLoop(
         out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit,
         source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+        gate: SpeakerGate? = null,
     ) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var ar = AudioRecord(source, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
@@ -730,13 +746,15 @@ object LiveTalk {
                 var s = 0.0
                 for (i in 0 until n) { val v = buf[i] / 32768.0; s += v * v }
                 val level = sqrt(s / n).toFloat()
-                onLevel(level)
                 val now = System.currentTimeMillis()
-                val send = if (out.playing) {
-                    val gate = maxOf(0.01f, echo * 2.2f)
-                    if (level > gate) openUntil = now + 1200 else echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
+                val open = if (out.playing) {
+                    val g = maxOf(0.01f, echo * 2.2f)
+                    if (level > g) openUntil = now + 1200 else echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
                     now < openUntil
                 } else true
+                // a voice that isn't the user's is not sent (and doesn't count as the user talking)
+                val send = open && (gate?.allow(buf, n, level) ?: true)
+                onLevel(if (open && !send) 0f else level)
                 if (!send) { onChunk(msg(silence)); continue }
                 for (i in 0 until n) { bytes[2 * i] = (buf[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (buf[i].toInt() shr 8 and 255).toByte() }
                 onChunk(msg(Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP)))
@@ -747,6 +765,61 @@ object LiveTalk {
             ar.release()
             runCatching { aec?.release() }
         }
+    }
+
+    /**
+     * "Answer only my voice" during a live conversation. The microphone is split into sentences (a pause of 0.7 s
+     * ends one); each sentence is checked against the voiceprint once it has 1.5 s of speech, or when it ends if it
+     * is shorter (at least 0.8 s: anything shorter, like "yes" or "stop", is too short to check and goes through).
+     * When a sentence is someone else's, the rest of it is replaced by silence and [onStranger] runs.
+     */
+    class SpeakerGate(
+        private val context: Context, private val lock: VoicePrint.Lock, private val scope: kotlinx.coroutines.CoroutineScope,
+    ) {
+        var onStranger: (pct: Int, need: Int) -> Unit = { _, _ -> }
+        var onMatch: () -> Unit = {}
+        @Volatile var onNewSentence: (msSinceStranger: Long) -> Unit = {}
+        private val seg = ShortArray(IN_RATE * 4)
+        private var len = 0
+        private var quietMs = END_MS
+        private var id = 0
+        private var asked = false
+        @Volatile private var stranger = -1
+        @Volatile private var strangerAt = 0L
+
+        /** One 50 ms chunk of microphone audio: true when it may be sent. Called from the microphone thread only. */
+        fun allow(buf: ShortArray, n: Int, level: Float): Boolean {
+            if (level > 0.02f) {
+                if (quietMs >= END_MS) {
+                    id++; len = 0; asked = false
+                    onNewSentence(if (strangerAt == 0L) Long.MAX_VALUE else System.currentTimeMillis() - strangerAt)
+                }
+                quietMs = 0
+                if (len + n <= seg.size) { System.arraycopy(buf, 0, seg, len, n); len += n }
+                if (!asked && len >= IN_RATE * 3 / 2) { asked = true; check(id, seg.copyOf(len)) }
+            } else if (quietMs < END_MS) {
+                quietMs += 50
+                if (quietMs >= END_MS && !asked && len >= IN_RATE * 4 / 5) { asked = true; check(id, seg.copyOf(len)) }
+            }
+            return stranger != id
+        }
+
+        private fun check(sentence: Int, clip: ShortArray) {
+            scope.launch(Dispatchers.Default) {
+                val v = runCatching { VoicePrint.embed(context, clip, clip.size) }.getOrNull() ?: return@launch
+                val (d, lim) = lock.check(v)
+                if (d > lim) {
+                    stranger = sentence
+                    strangerAt = System.currentTimeMillis()
+                }
+                withContext(Dispatchers.Main) {
+                    if (d > lim) onStranger(((1 - d) * 100).toInt().coerceIn(0, 100), ((1 - lim) * 100).toInt().coerceIn(0, 100))
+                    else onMatch()
+                }
+            }
+        }
+
+        private companion object { const val END_MS = 700 }
     }
 
     /** The microphone input that gives sound on this phone (the self-test switches it if the first is silent). */
