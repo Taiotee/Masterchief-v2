@@ -40,6 +40,8 @@ fun RestartPanel() {
     val screenSet = remember(tick) { ScreenAccess.enabledInSettings(context) }
     val selfRestore = remember(tick) { ScreenAccess.canSelfRestore(context) }
     val restored = remember(tick) { ScreenAccess.lastRestored(context) }
+    val losses = remember(tick) { ScreenAccess.losses(context) }
+    var keepOn by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ScreenAccess.keepOn(context)) }
     val overlay = remember(tick) { Settings.canDrawOverlays(context) }
     val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
     val cmd = "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
@@ -68,6 +70,11 @@ fun RestartPanel() {
             if (selfRestore) "READY" else "NOT SET UP", valueColor = if (selfRestore) Spartan.Ok else Spartan.Visorgold
         )
         if (restored > 0) Readout("Last restored by Spartan", fmt.format(Date(restored)))
+        Readout(
+            "Phone switched it off (7 days)",
+            if (losses.first == 0) "NEVER" else "${losses.first}× · last ${fmt.format(Date(losses.second))}",
+            valueColor = if (losses.first == 0) Spartan.Ok else Spartan.Visorgold
+        )
         r.error?.let {
             Spacer(Modifier.height(4.dp))
             Text("⚠ Couldn't start last time: $it", style = MaterialTheme.typography.labelMedium, color = Spartan.Danger)
@@ -97,9 +104,29 @@ fun RestartPanel() {
         Spacer(Modifier.height(12.dp))
         Text("2 · KEEP SCREEN CONTROL ON", style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
         Text(
-            "ColorOS can switch screen control off when the phone restarts. If it does, Spartan sends you a notification that takes " +
-                "you straight to the switch.",
+            "ColorOS switches screen control off when it restarts, and also when it closes Spartan in the background (for example " +
+                "when you clear recent apps, or to save battery). Spartan checks every 30 seconds: it switches it straight back on " +
+                "if it has the permission below; otherwise it notifies you (at most every few hours) with a tap to the switch.",
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                Text("KEEP SCREEN CONTROL ON", style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
+                Text("Off: Spartan leaves it alone when it's switched off.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+            }
+            androidx.compose.material3.Switch(
+                checked = keepOn, onCheckedChange = { keepOn = it; ScreenAccess.setKeepOn(context, it) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = Spartan.Void, checkedTrackColor = Spartan.Holo,
+                    uncheckedThumbColor = Spartan.TextDim, uncheckedTrackColor = Spartan.Panel, uncheckedBorderColor = Spartan.TextDim,
+                )
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "To stop ColorOS closing Spartan: open Recent apps, press and hold (or pull down on) the Spartan OS card and choose LOCK; " +
+                "and in App settings → Battery usage turn on Allow background activity and Allow auto launch.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold
         )
         Spacer(Modifier.height(6.dp))
         HoloButton("Accessibility settings", Modifier.fillMaxWidth(), accent = if (screenOn) Spartan.TextDim else Spartan.Danger, filled = !screenOn) {
@@ -110,7 +137,7 @@ fun RestartPanel() {
             if (selfRestore) "✓ Auto-restore is set up: Spartan switches screen control back on by itself after a restart."
             else "To make it switch itself back on with no tapping, give Spartan one extra permission once from a computer " +
                 "(USB debugging on, phone plugged in, then run this command). It only lets Spartan turn its own screen control back on; " +
-                "it stays until you uninstall the app.",
+                "it stays until you uninstall the app. No computer? Android's Wireless debugging with a phone ADB app (e.g. LADB or Shizuku) can run it too.",
             style = MaterialTheme.typography.bodySmall, color = if (selfRestore) Spartan.Ok else Spartan.TextDim
         )
         if (!selfRestore) {

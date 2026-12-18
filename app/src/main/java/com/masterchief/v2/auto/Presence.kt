@@ -118,56 +118,108 @@ object Presence {
 }
 
 /**
- * Screen control (an accessibility service) after restarts. ColorOS can switch it off when the phone restarts.
- * With the one-time "secure settings" permission (granted from a computer) Spartan switches it straight back on;
- * without it, Spartan tells you and takes you to the switch.
+ * Keeps screen control (an accessibility service) on. ColorOS can switch it off when the phone restarts, and also
+ * later, when it closes Spartan in the background — Android then won't reconnect it by itself. A watchdog notices
+ * within about a minute: with the one-time "secure settings" permission (granted from a computer) Spartan switches
+ * it straight back on; without it, Spartan tells you and takes you to the switch.
  */
 object ScreenAccess {
     private const val PREFS = "screen_access"
 
     private fun me(c: Context) = ComponentName(c, ScreenControl::class.java)
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, 0)
 
     fun running() = ScreenControl.instance != null
 
-    fun enabledInSettings(c: Context): Boolean {
-        val list = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        return list.split(':').any { ComponentName.unflattenFromString(it) == me(c) }
-    }
+    fun enabledInSettings(c: Context): Boolean = list(c).any { ComponentName.unflattenFromString(it) == me(c) }
+
+    private fun list(c: Context): List<String> =
+        Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().split(':').filter { it.isNotBlank() }
 
     fun canSelfRestore(c: Context) =
         ContextCompat.checkSelfPermission(c, "android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
+    /** The user's choice: keep screen control on (Spartan brings it back whenever the phone switches it off). */
+    fun keepOn(c: Context) = prefs(c).getBoolean("keep_on", true)
+    fun setKeepOn(c: Context, on: Boolean) = prefs(c).edit().putBoolean("keep_on", on).apply()
+
     /** Screen control connected: remember that the user wants it. */
-    fun connected(c: Context) { c.getSharedPreferences(PREFS, 0).edit().putLong("on_at", System.currentTimeMillis()).apply() }
+    fun connected(c: Context) { prefs(c).edit().putLong("on_at", System.currentTimeMillis()).putLong("down_since", 0).apply() }
 
-    private fun wanted(c: Context) = System.currentTimeMillis() - c.getSharedPreferences(PREFS, 0).getLong("on_at", 0) < 30L * 86_400_000L
+    private fun wanted(c: Context) = keepOn(c) && System.currentTimeMillis() - prefs(c).getLong("on_at", 0) < 30L * 86_400_000L
 
-    /** Switches screen control back on by itself when it was on before and the phone switched it off. */
+    /** Switches screen control back on by itself (only with the secure-settings permission). */
     fun restore(c: Context): Boolean {
         if (enabledInSettings(c)) return true
         if (!wanted(c) || !canSelfRestore(c)) return false
-        return runCatching {
-            val cr = c.contentResolver
-            val list = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-            val add = me(c).flattenToString()
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, if (list.isBlank()) add else "$list:$add")
-            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-            c.getSharedPreferences(PREFS, 0).edit().putLong("restored_at", System.currentTimeMillis()).apply()
-            true
-        }.getOrDefault(false)
+        return write(c, list(c) + me(c).flattenToString())
     }
 
-    fun lastRestored(c: Context) = c.getSharedPreferences(PREFS, 0).getLong("restored_at", 0)
+    /**
+     * Screen control is switched on in Settings but not connected (Spartan was closed in the background and Android
+     * won't reconnect it): switch it off and on again, which makes Android connect it afresh.
+     */
+    suspend fun heal(c: Context): Boolean {
+        if (!canSelfRestore(c)) return false
+        val mine = me(c)
+        val others = list(c).filter { ComponentName.unflattenFromString(it) != mine }
+        if (!write(c, others, enable = others.isNotEmpty())) return false
+        delay(1200)
+        return write(c, others + mine.flattenToString())
+    }
 
-    /** A while after a restart: if screen control was on before and is still off, say so once. */
-    fun checkAfterRestart(c: Context) {
-        if (running() || !wanted(c)) return
-        if (restore(c)) return
+    private fun write(c: Context, items: List<String>, enable: Boolean = true): Boolean = runCatching {
+        val cr = c.contentResolver
+        Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, items.distinct().joinToString(":"))
+        if (enable) Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        prefs(c).edit().putLong("restored_at", System.currentTimeMillis()).apply()
+        true
+    }.getOrDefault(false)
+
+    fun lastRestored(c: Context) = prefs(c).getLong("restored_at", 0)
+
+    /** How often the phone switched screen control off lately, and when last. */
+    fun losses(c: Context): Pair<Int, Long> {
+        val week = System.currentTimeMillis() - 7L * 86_400_000L
+        val times = prefs(c).getString("lost", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.filter { it > week }
+        return times.size to (times.maxOrNull() ?: 0L)
+    }
+
+    private fun recordLoss(c: Context) {
+        val now = System.currentTimeMillis()
+        val keep = prefs(c).getString("lost", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.filter { now - it < 7L * 86_400_000L }
+        prefs(c).edit().putString("lost", (keep + now).takeLast(50).joinToString(",")).apply()
+    }
+
+    /**
+     * Watchdog, run about once a minute by Spartan's always-on service: if screen control should be on but isn't,
+     * bring it back (or say so, at most every few hours).
+     */
+    suspend fun watch(c: Context) {
+        val p = prefs(c)
+        if (running() || !wanted(c)) { if (p.getLong("down_since", 0) != 0L) p.edit().putLong("down_since", 0).apply(); return }
+        val now = System.currentTimeMillis()
+        val since = p.getLong("down_since", 0)
+        if (since == 0L) { p.edit().putLong("down_since", now).apply(); return }   // give Android a minute to reconnect it
+        if (now - since < 50_000) return
+        if (p.getLong("lost_logged", 0) < since) { recordLoss(c); p.edit().putLong("lost_logged", now).apply() }
+        if (canSelfRestore(c)) {
+            if (now - lastRestored(c) > 90_000) { if (enabledInSettings(c)) heal(c) else restore(c) }
+            return
+        }
+        if (now - p.getLong("told_at", 0) < 4 * 3_600_000L) return
+        p.edit().putLong("told_at", now).apply()
         Presence.notify(
-            c, "Screen control is off after the restart",
-            "The phone switched off Spartan's screen control when it restarted. Tap to switch it back on " +
-                "(Installed apps → Spartan OS — screen control). To stop this happening, see Systems → After a restart.",
+            c, "Screen control was switched off",
+            "The phone switched off Spartan's screen control (it does this when it closes apps in the background). " +
+                "Tap, then switch on Spartan OS — screen control. To make Spartan bring it back by itself, see Systems → After a restart.",
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         )
+    }
+
+    /** A while after a restart: the watchdog's first look. */
+    suspend fun checkAfterRestart(c: Context) {
+        restore(c)
+        watch(c)
     }
 }

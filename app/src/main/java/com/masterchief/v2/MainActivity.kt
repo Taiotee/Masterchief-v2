@@ -278,6 +278,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         // Keep the background tidy-up and duplicate clean-up alive even if the phone stopped them.
         runCatching { com.masterchief.v2.auto.NotificationTidy.ensureListener(this) }
         runCatching { com.masterchief.v2.auto.CleanupWorker.catchUp(this) }
+        // Screen control dropped while Spartan was in the background: bring it back now (with the permission).
+        val ctx = applicationContext
+        if (!com.masterchief.v2.auto.ScreenAccess.running() && com.masterchief.v2.auto.ScreenAccess.keepOn(ctx) &&
+            com.masterchief.v2.auto.ScreenAccess.canSelfRestore(ctx)) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                if (com.masterchief.v2.auto.ScreenAccess.enabledInSettings(ctx)) com.masterchief.v2.auto.ScreenAccess.heal(ctx)
+                else com.masterchief.v2.auto.ScreenAccess.restore(ctx)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

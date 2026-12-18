@@ -83,6 +83,13 @@ class FloatingBubbleService : Service() {
             }
         }
         scope.launch { PortraitStore.version.collect { if (bubbles.isNotEmpty()) rebuildBubbles() } }
+        // Screen control watchdog: the phone can switch it off when it closes Spartan in the background.
+        scope.launch(Dispatchers.Default) {
+            while (true) {
+                delay(30_000)
+                runCatching { com.masterchief.v2.auto.ScreenAccess.watch(this@FloatingBubbleService) }
+            }
+        }
         com.masterchief.v2.voice.Listening.load(this)
         scope.launch {
             com.masterchief.v2.voice.Listening.pausedUntil.collectLatest { until ->
