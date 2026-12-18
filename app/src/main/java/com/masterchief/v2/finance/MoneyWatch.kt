@@ -175,14 +175,13 @@ object MoneyWatch {
             .putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_CORTANA)
             .putExtra(MainActivity.EXTRA_ASK, ask ?: "Tell me more about this: $title — $text")
         val open = PendingIntent.getActivity(c, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val L = com.masterchief.v2.auto.Discretion.Level
         val (level, persona) = when {
-            channel == "wallet" || channel == "scam" -> L.URGENT to com.masterchief.v2.conversation.Persona.CHIEF
-            channel.startsWith("market_up") || channel.startsWith("market_down") -> L.IMPORTANT to com.masterchief.v2.conversation.Persona.CORTANA
-            channel == "market_news" -> L.NORMAL to com.masterchief.v2.conversation.Persona.CORTANA
-            channel == "debrief" || title.contains("weekly", ignoreCase = true) -> L.LOW to com.masterchief.v2.conversation.Persona.CORTANA
-            title.startsWith("Budget") -> L.NORMAL to com.masterchief.v2.conversation.Persona.CORTANA
-            else -> L.IMPORTANT to com.masterchief.v2.conversation.Persona.CORTANA
+            channel == "wallet" || channel == "scam" -> com.masterchief.v2.auto.Discretion.Level.URGENT to com.masterchief.v2.conversation.Persona.CHIEF
+            channel.startsWith("market_up") || channel.startsWith("market_down") -> com.masterchief.v2.auto.Discretion.Level.IMPORTANT to com.masterchief.v2.conversation.Persona.CORTANA
+            channel == "market_news" -> com.masterchief.v2.auto.Discretion.Level.NORMAL to com.masterchief.v2.conversation.Persona.CORTANA
+            channel == "debrief" || title.contains("weekly", ignoreCase = true) -> com.masterchief.v2.auto.Discretion.Level.LOW to com.masterchief.v2.conversation.Persona.CORTANA
+            title.startsWith("Budget") -> com.masterchief.v2.auto.Discretion.Level.NORMAL to com.masterchief.v2.conversation.Persona.CORTANA
+            else -> com.masterchief.v2.auto.Discretion.Level.IMPORTANT to com.masterchief.v2.conversation.Persona.CORTANA
         }
         val handled = com.masterchief.v2.auto.Discretion.alert(c, "money:$channel", level, title, text, persona, sfx)
         nm.notify(
