@@ -91,6 +91,39 @@ object LiveTalk {
         RegexOption.IGNORE_CASE
     )
 
+    /** A tool call written out as text by the model, e.g. call:open_app{app_name:"Settings"}. */
+    internal val SPOKEN_CALL = Regex("""(?:call|tool_code|print)\s*:?\s*\(?\s*([a-z_][a-z0-9_]*)\s*[{(]([^{}()]*)[})]\)?""")
+
+    /** The caption without any tool call written out as text. */
+    private fun shown(b: CharSequence) = SPOKEN_CALL.replace(b, "").replace(PARTIAL_CALL, "").trim()
+    private val PARTIAL_CALL = Regex("""(?:call|tool_code)\s*:\s*[a-z_]*\s*\{[^}]*$""")
+
+    /** Arguments from a written-out call; names the tool doesn't have are matched to its parameters. */
+    internal fun spokenArgs(text: String, spec: com.masterchief.v2.ai.ToolSpec): JsonObject {
+        val props = (spec.parameters["properties"] as? JsonObject)?.keys.orEmpty().toList()
+        val required = (spec.parameters["required"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val pairs = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^,]+))""").findAll(text).map { m ->
+            m.groupValues[1] to (m.groupValues[2].ifEmpty { m.groupValues[3] }.ifEmpty { m.groupValues[4].trim() })
+        }.toList()
+        val used = mutableSetOf<String>()
+        return buildJsonObject {
+            pairs.forEach { (k, v) ->
+                val key = when {
+                    k in props -> k
+                    else -> props.firstOrNull { p -> p !in used && (k.contains(p) || p.contains(k)) }
+                        ?: required.firstOrNull { it !in used } ?: props.firstOrNull { it !in used } ?: k
+                }
+                used += key
+                val n = v.toLongOrNull()
+                when {
+                    v == "true" || v == "false" -> put(key, v == "true")
+                    n != null -> put(key, n)
+                    else -> put(key, v)
+                }
+            }
+        }
+    }
+
     /** What the screen shows while a live conversation runs (always called on the caller's thread). */
     interface Ui {
         fun phase(p: Phase) {}
@@ -520,6 +553,42 @@ object LiveTalk {
         var corrected = false
         ui.phase(Phase.LISTENING)
 
+        // The model sometimes SAYS a tool call as text ("call:open_app{app_name:"Settings"}") instead of making one.
+        // Run the real tool for it, so the phone actually does it, and tell the model the result.
+        val ranText = HashSet<String>()
+        fun spokenCall() {
+            val m = SPOKEN_CALL.find(replyBuf) ?: return
+            val raw = m.value
+            if (!ranText.add(raw)) return
+            out.flush()
+            replyBuf.replace(m.range.first, m.range.last + 1, "")
+            val k = kit ?: return
+            val spec = k.first.firstOrNull { it.name == m.groupValues[1] }
+            if (spec == null) { note("Said an unknown tool as text: $raw"); return }
+            val args = spokenArgs(m.groupValues[2], spec)
+            toolsThisTurn = true
+            toolsRunning++
+            note("Said a tool call as text — running it for real: ${spec.name} $args")
+            com.masterchief.v2.screen.Mission.step("Running ${spec.name.replace('_', ' ')}")
+            launch {
+                try {
+                    val result = runCatching { k.second(spec.name, args) }.getOrElse { "Failed: ${it.message}" }
+                    ws.send(buildJsonObject {
+                        put("clientContent", buildJsonObject {
+                            put("turns", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray {
+                                add(buildJsonObject { put("text", "(System: the tool ${spec.name} was run for you. Result: ${result.take(4000)}\n" +
+                                    "Tell the user briefly what the result says. Use real tool calls from now on, never write them as text.)") })
+                            }) }) })
+                            put("turnComplete", true)
+                        })
+                    }.toString())
+                } finally {
+                    toolsRunning--
+                    lastActivity = System.currentTimeMillis()
+                }
+            }
+        }
+
         fun commit(interrupted: Boolean) {
             val u = userBuf.toString().trim()
             val r = replyBuf.toString().trim()
@@ -569,10 +638,14 @@ object LiveTalk {
                     (sc["inputTranscription"] as? JsonObject)?.str("text")?.let {
                         userBuf.append(it); lastActivity = System.currentTimeMillis(); if (!ignoring.get()) ui.user(userBuf.toString().trim())
                     }
-                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { replyBuf.append(it); if (!ignoring.get()) ui.reply(replyBuf.toString().trim()) }
+                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let {
+                        replyBuf.append(it)
+                        spokenCall()
+                        if (!ignoring.get()) ui.reply(shown(replyBuf))
+                    }
                     ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
                         val po = part as? JsonObject ?: return@forEach
-                        po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) } }
+                        po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); spokenCall(); ui.reply(shown(replyBuf)) } }
                         val inline = po["inlineData"] as? JsonObject ?: return@forEach
                         val data = inline.str("data") ?: return@forEach
                         val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000

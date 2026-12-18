@@ -76,4 +76,15 @@ class PhoneControlSafetyTest {
         listOf("What would you like me to open?", "The weather is sunny today.", "Sure, which contact?")
             .forEach { assertFalse("Should not be caught: $it", LiveTalk.CLAIM.containsMatchIn(it)) }
     }
+
+    @Test fun spokenToolCallsAreRunForReal() {
+        val said = "Opening it. call:open_app{app_name:\"Settings\"}"
+        val m = LiveTalk.SPOKEN_CALL.find(said)
+        assertTrue("A tool call written as text must be recognised", m != null)
+        assertEquals("open_app", m!!.groupValues[1])
+        val spec = tools.first { it.name == "open_app" }
+        val args = LiveTalk.spokenArgs(m.groupValues[2], spec)
+        assertEquals("\"Settings\"", args["name"].toString())
+        assertFalse(LiveTalk.SPOKEN_CALL.containsMatchIn("I'll call your mum now if you want."))
+    }
 }
