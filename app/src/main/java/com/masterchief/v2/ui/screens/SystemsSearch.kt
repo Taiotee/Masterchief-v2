@@ -31,7 +31,7 @@ import com.masterchief.v2.ui.theme.Spartan
 /** Sections of the Systems screen that search can jump to. */
 enum class SysPanel(val title: String) {
     PROVIDERS("AI Providers"), CONNECTIONS("Connections"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
-    AUTO("Automations"), RESTART("After a restart"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
+    AUTO("Automations"), DISCRETION("Discretion"), RESTART("After a restart"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
     SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), BACKDROPS("Backdrops"), INTERFACE("Interface"), ABOUT("About"),
 }
 
@@ -44,6 +44,7 @@ object SystemsIndex {
         SysEntry("OpenRouter API key", SysPanel.PROVIDERS, "key token provider models free"),
         SysEntry("Gemini API key", SysPanel.PROVIDERS, "google ai studio key natural voices transcription"),
         SysEntry("Local AI server (Ollama / LM Studio)", SysPanel.PROVIDERS, "offline computer wifi address"),
+        SysEntry("Discretion — when to speak, vibrate or stay quiet", SysPanel.DISCRETION, "pocket vibrate vibration haptic quiet silent intrusive interrupt importance urgent earbuds meeting night do not disturb dnd alerts notifications speak catch up"),
         SysEntry("After a restart — start by itself, wake word, screen control", SysPanel.RESTART, "reboot restart boot auto start autostart auto launch power on turn on startup screen control accessibility switched off wake word not listening"),
         SysEntry("Backdrops — a picture behind each screen", SysPanel.BACKDROPS, "background wallpaper backdrop image picture theme look generate gallery darken"),
         SysEntry("Web search & online answers (on/off)", SysPanel.CONNECTIONS, "internet online web search google browse chatgpt research news"),

@@ -83,6 +83,13 @@ class FloatingBubbleService : Service() {
             }
         }
         scope.launch { PortraitStore.version.collect { if (bubbles.isNotEmpty()) rebuildBubbles() } }
+        // Discretion: when you unlock the phone, a short catch-up on what waited
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, unlockReceiver, android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
         // Screen control watchdog: the phone can switch it off when it closes Spartan in the background.
         scope.launch(Dispatchers.Default) {
             while (true) {
@@ -125,7 +132,14 @@ class FloatingBubbleService : Service() {
         return START_STICKY
     }
 
+    private val unlockReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            runCatching { com.masterchief.v2.auto.Discretion.unlocked(c) }
+        }
+    }
+
     override fun onDestroy() {
+        runCatching { unregisterReceiver(unlockReceiver) }
         WakeWord.resumer = null
         WakeWord.stop()
         scope.cancel()

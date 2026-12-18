@@ -111,6 +111,7 @@ object Presence {
         c.getSystemService(NotificationManager::class.java).notify(
             NOTE_ID,
             NotificationCompat.Builder(c, cid).setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSilent(com.masterchief.v2.auto.Discretion.alert(c, "system", com.masterchief.v2.auto.Discretion.Level.IMPORTANT, title, text, com.masterchief.v2.conversation.Persona.CHIEF, say = title))
                 .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(pi).setAutoCancel(true).build()
         )

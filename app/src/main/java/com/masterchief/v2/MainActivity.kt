@@ -293,6 +293,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         // Keep the background tidy-up and duplicate clean-up alive even if the phone stopped them.
         runCatching { com.masterchief.v2.auto.NotificationTidy.ensureListener(this) }
         runCatching { com.masterchief.v2.auto.CleanupWorker.catchUp(this) }
+        runCatching { com.masterchief.v2.auto.Discretion.opened(this) }
         // Screen control dropped while Spartan was in the background: bring it back now (with the permission).
         val ctx = applicationContext
         if (!com.masterchief.v2.auto.ScreenAccess.running() && com.masterchief.v2.auto.ScreenAccess.keepOn(ctx) &&

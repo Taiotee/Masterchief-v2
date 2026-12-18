@@ -131,9 +131,9 @@ fun RestartPanel() {
         Spacer(Modifier.height(12.dp))
         Text("2 · KEEP SCREEN CONTROL ON", style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
         Text(
-            "ColorOS switches screen control off when it restarts, and also when it closes Spartan in the background (for example " +
-                "when you clear recent apps, or to save battery). Spartan checks every 30 seconds: it switches it straight back on " +
-                "if it has the permission below; otherwise it notifies you (at most every few hours) with a tap to the switch.",
+            "ColorOS switches screen control off when it restarts, and also when it force-closes Spartan (for example " +
+                "when you clear recent apps, or to save battery). Spartan checks every minute: if it was switched off, Spartan switches it " +
+                "straight back on if it has the permission below; otherwise it notifies you (at most every few hours) with a tap to the switch.",
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

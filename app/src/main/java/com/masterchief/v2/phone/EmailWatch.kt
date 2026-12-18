@@ -83,6 +83,7 @@ object EmailWatch {
         nm.notify(
             9000 + (item.key.hashCode() and 0xFFF),
             NotificationCompat.Builder(context, CHANNEL)
+                .setSilent(com.masterchief.v2.auto.Discretion.alert(context, "email", com.masterchief.v2.auto.Discretion.Level.IMPORTANT, "Important email from ${item.title}", why))
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Cortana · Important email")
                 .setContentText("${item.title}: $why")

@@ -83,6 +83,10 @@ class AutoReceiver : BroadcastReceiver() {
         nm.notify(
             id,
             NotificationCompat.Builder(ctx, cid)
+                .setSilent(
+                    if (channel == "spartan_reminders") com.masterchief.v2.auto.Discretion.alert(ctx, "reminder", com.masterchief.v2.auto.Discretion.Level.IMPORTANT, title, text, sfx = com.masterchief.v2.sound.Sfx.REMINDER, say = "Reminder: $text")
+                    else com.masterchief.v2.auto.Discretion.alert(ctx, "auto:$channel", com.masterchief.v2.auto.Discretion.Level.LOW, title, text)
+                )
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title).setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))

@@ -328,6 +328,7 @@ object Proactive {
 
     private suspend fun deliver(c: Context, n: Nudge, quiet: Boolean) {
         runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "💡 ${n.title} — ${n.text}") }
+        var handled = false
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             val nm = c.getSystemService(NotificationManager::class.java)
             val normalCh = com.masterchief.v2.sound.Tones.channel(c, CHANNEL, "Cortana: things that need attention", NotificationManager.IMPORTANCE_DEFAULT, com.masterchief.v2.sound.Sfx.NUDGE)
@@ -346,6 +347,8 @@ object Proactive {
                     .putExtra(MainActivity.EXTRA_NUDGE, n.key),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+            val lvl = when (n.urgency) { 3 -> com.masterchief.v2.auto.Discretion.Level.IMPORTANT; 2 -> com.masterchief.v2.auto.Discretion.Level.NORMAL; else -> com.masterchief.v2.auto.Discretion.Level.LOW }
+            handled = com.masterchief.v2.auto.Discretion.alert(c, "nudge:${n.category}", lvl, n.title, n.text)
             val public = NotificationCompat.Builder(c, normalCh).setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Cortana").setContentText("Something may need your attention").build()
             nm.notify(
@@ -356,7 +359,7 @@ object Proactive {
                     .setContentText(n.text)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(n.text))
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public)
-                    .setSilent(quiet && n.urgency < 3)
+                    .setSilent(handled || (quiet && n.urgency < 3))
                     .setContentIntent(ask)
                     .addAction(0, if (n.ask.isNotBlank()) "Handle it" else "Tell me more", ask)
                     .addAction(0, "Done", action("done", "useful", 1))
@@ -364,6 +367,7 @@ object Proactive {
                     .setAutoCancel(true).build()
             )
         }
+        if (handled) return   // Discretion decides whether to speak
         if (n.urgency >= 3 && speakUrgent(c) && !quiet && !AutoPrefs.driving(c)) Routines.say("${n.title}. ${n.text}")
         if (AutoPrefs.driving(c) && n.urgency >= 3) Routines.say("${n.title}. ${n.text}")
     }
