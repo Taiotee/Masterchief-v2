@@ -64,6 +64,34 @@ object LiveTalk {
     enum class Phase { LISTENING, THINKING, SPEAKING }
 
     /** What the screen shows while a live conversation runs (always called on the caller's thread). */
+    /** The tools a live call keeps if the full set is refused: operating the screen and the everyday actions. */
+    private val CORE_TOOLS = setOf(
+        "read_screen", "look_at_screen", "tap", "type_text", "send_in_app", "scroll", "press", "wait",
+        "open_app", "list_apps", "get_notifications", "get_text_messages", "search_contacts", "get_calendar",
+        "set_reminder", "set_alarm", "list_reminders", "web_search", "read_webpage", "remember", "recall",
+        "do_not_disturb", "set_brightness", "quiet_mode", "get_weather", "device_status", "reply_to_notification",
+        "get_emails", "read_email", "run_routine", "needs_attention", "set_listening",
+    )
+
+    private const val TOOL_RULES = "\n\nDOING THINGS ON THE PHONE: you act ONLY by calling tools — saying you did something does " +
+        "nothing. For any action (open, tap, type, send, scroll, set, switch, play, call…) call the tool FIRST, wait for its " +
+        "result, then say what the result says. Never say \"done\", \"opened\", \"sent\" or similar before a tool result " +
+        "confirms it. To operate an app: open_app, then read_screen, then tap / type_text / scroll, checking the screen after " +
+        "each step. If a tool says screen control is off, or it failed, tell the user plainly — never pretend."
+
+    private const val NO_TOOLS_RULES = "\n\nIMPORTANT — IN THIS LIVE CALL YOU HAVE NO PHONE TOOLS: you cannot open apps, tap, " +
+        "type, send, set alarms or change anything on the phone. Never say or suggest that you did. If the user asks for an " +
+        "action, say briefly: \"I can't operate the phone in this live call — ask me in the chat, or say it again in a moment " +
+        "and I'll reconnect with phone control.\""
+
+    /** First-person claims of having acted on the phone ("I've opened…", "Done.") — checked against real tool calls. */
+    private val CLAIM = Regex(
+        "\\b(i'?ve|i have|i just|i|i'll now have)\\s+(opened|tapped|sent|typed|scrolled|set|turned|called|launched|started|switched|" +
+            "closed|played|messaged|texted|replied|deleted|cleared|enabled|disabled|muted|dimmed|silenced|scheduled|booked|searched|added|created)\\b" +
+            "|^\\s*(done|all done|opening|opened|sent|tapping)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
     interface Ui {
         fun phase(p: Phase) {}
         fun user(text: String) {}
@@ -294,26 +322,36 @@ object LiveTalk {
         val system = systemFor(context, persona)
         val kit = app.conversation.toolKit()
         val voiceName = liveVoice(persona, settings)
-        val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
-        // Every way of getting a live conversation going, most capable first: each model with tools, then without,
-        // then with the model's own default voice (in case the chosen voice isn't one this model has).
-        data class Try(val model: String, val lite: Boolean, val voice: String?)
+        val prefs = context.getSharedPreferences(PREFS, 0)
+        val recent = 30 * 60_000L
+        val fullFailed = System.currentTimeMillis() - prefs.getLong("full_failed_at", 0) < recent
+        val coreFailed = System.currentTimeMillis() - prefs.getLong("core_failed_at", 0) < recent
+        val core = kit?.first?.filter { it.name in CORE_TOOLS }
+        // Every way of getting a live conversation going, most capable first: each model with all the phone tools,
+        // then the core tools (screen control, apps, messages…), then none; then the model's own default voice.
+        // A setup that failed is skipped for half an hour only: phone control is always tried again after that.
+        data class Try(val model: String, val tools: List<com.masterchief.v2.ai.ToolSpec>?, val tier: String, val voice: String?)
         val plan = ArrayDeque<Try>()
         val models = if (settings.liveModel.isNotBlank()) listOf(settings.liveModel) else candidates(context, key).take(2)
         for (m in models) {
-            if (!liteKnown) plan += Try(m, false, voiceName)
-            plan += Try(m, true, voiceName)
-            plan += Try(m, true, null)
+            if (!fullFailed) plan += Try(m, kit?.first, "full", voiceName)
+            if (!coreFailed && !core.isNullOrEmpty()) plan += Try(m, core, "core", voiceName)
+            plan += Try(m, null, "none", voiceName)
+            plan += Try(m, null, "none", null)
         }
         var netRetried = false
         var why = ""
         while (plan.isNotEmpty() && !endRequested) {
             val t = plan.removeFirst()
-            note("Model: ${t.model}" + (if (t.lite) " · without phone tools" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
-            val out = session(context, persona, settings, ui, key, setupJson(t.model, system, t.voice, kit?.first, t.lite), kit, t.lite)
+            val lite = t.tier == "none"
+            note("Model: ${t.model}" + when (t.tier) { "none" -> " · WITHOUT phone control"; "core" -> " · core phone tools (${t.tools?.size})"; else -> " · all phone tools (${t.tools?.size})" } +
+                (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
+            if (lite) ui.status("Live without phone control — I can talk, but can't operate the phone")
+            val sys = if (lite) system + NO_TOOLS_RULES else system + TOOL_RULES
+            val out = session(context, persona, settings, ui, key, setupJson(t.model, sys, t.voice, t.tools, lite), kit, lite)
+            if (out == Outcome.NO_CONNECT && !lite) prefs.edit().putLong("${t.tier}_failed_at", System.currentTimeMillis()).apply()
             when (out) {
                 Outcome.RAN -> {
-                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", t.lite).apply()
                     markGood(context, t.model)
                     return true
                 }
@@ -428,6 +466,8 @@ object LiveTalk {
         val userBuf = StringBuilder()
         val replyBuf = StringBuilder()
         val cancelled = HashSet<String>()
+        var toolsThisTurn = false
+        var corrected = false
         ui.phase(Phase.LISTENING)
 
         fun commit(interrupted: Boolean) {
@@ -495,6 +535,24 @@ object LiveTalk {
                         hushed = false
                     }
                     if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) {
+                        // said it did something on the phone, but no tool ran: nothing happened. Make it correct itself
+                        // (and with tools, actually do it) instead of leaving the user believing it.
+                        val claimed = replyBuf.toString()
+                        if (!toolsThisTurn && !corrected && claimed.isNotBlank() && CLAIM.containsMatchIn(claimed)) {
+                            corrected = true
+                            note("Said it acted without using a tool: “${claimed.take(80)}” — asking it to correct itself")
+                            val fix = if (lite) "(System note: you have no phone tools in this call, so nothing you just described happened. " +
+                                "Tell the user in one short sentence that you couldn't do it here, and that they can ask in the chat.)"
+                            else "(System note: you did not call any tool, so nothing you just described happened on the phone. " +
+                                "Say \"sorry, doing it now\" and actually do it with the tools, then report what the tool result says.)"
+                            ws.send(buildJsonObject {
+                                put("clientContent", buildJsonObject {
+                                    put("turns", buildJsonArray { add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", fix) }) }) }) })
+                                    put("turnComplete", true)
+                                })
+                            }.toString())
+                        } else if (toolsThisTurn || !CLAIM.containsMatchIn(claimed)) corrected = false
+                        toolsThisTurn = false
                         commit(interrupted = hushed)
                         hushed = false
                     }
@@ -502,6 +560,7 @@ object LiveTalk {
                 (o["toolCall"] as? JsonObject)?.let { tc ->
                     serverHeard = true
                     val calls = (tc["functionCalls"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+                    if (calls.isNotEmpty()) toolsThisTurn = true
                     if (calls.isNotEmpty() && kit != null) {
                         note("Using tools: " + calls.joinToString { it.str("name").orEmpty() })
                         toolsRunning++
@@ -655,7 +714,10 @@ object LiveTalk {
                 conn.ws.close(1000, "test done")
                 if (replied) {
                     line("  ✓ $label: spoken reply (${"%.1f".format(audioBytes / 48_000.0)} s)" + (if (said.isNotBlank()) " “${said.toString().trim()}”" else ""))
-                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
+                    context.getSharedPreferences(PREFS, 0).edit().apply {
+                        if (!lite) remove("full_failed_at").remove("core_failed_at") else putLong("full_failed_at", System.currentTimeMillis())
+                    }.apply()
+                    if (lite) line("  ⚠ Only the setup WITHOUT phone tools worked: in live calls Cortana and Chief can talk but not operate the phone")
                     markGood(context, model)
                     working = model
                     break@modelLoop
