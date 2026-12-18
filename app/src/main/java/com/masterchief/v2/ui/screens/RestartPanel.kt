@@ -15,7 +15,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -41,7 +44,7 @@ fun RestartPanel() {
     val selfRestore = remember(tick) { ScreenAccess.canSelfRestore(context) }
     val restored = remember(tick) { ScreenAccess.lastRestored(context) }
     val losses = remember(tick) { ScreenAccess.losses(context) }
-    var keepOn by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ScreenAccess.keepOn(context)) }
+    var keepOn by remember { mutableStateOf(ScreenAccess.keepOn(context)) }
     val overlay = remember(tick) { Settings.canDrawOverlays(context) }
     val fmt = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault())
     val cmd = "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
