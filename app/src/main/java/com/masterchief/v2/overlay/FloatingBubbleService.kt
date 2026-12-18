@@ -86,7 +86,7 @@ class FloatingBubbleService : Service() {
         // Screen control watchdog: the phone can switch it off when it closes Spartan in the background.
         scope.launch(Dispatchers.Default) {
             while (true) {
-                delay(30_000)
+                delay(60_000)
                 runCatching { com.masterchief.v2.auto.ScreenAccess.watch(this@FloatingBubbleService) }
             }
         }

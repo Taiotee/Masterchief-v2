@@ -200,6 +200,8 @@ fun SystemsScreen(
 
         Anchor(SysPanel.VOICE) { voicePanel() }
 
+        Anchor(SysPanel.BACKDROPS) { BackdropPanel() }
+
         Anchor(SysPanel.PORTRAITS) { PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait) }
 
         Anchor(SysPanel.INTERFACE) {

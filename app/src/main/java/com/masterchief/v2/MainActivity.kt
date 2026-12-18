@@ -188,6 +188,20 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     BootScreen { booted.value = true }
                 } else {
                     HudBackground {
+                        val bdScreen = when (tab.value) {
+                            Tab.COMMAND -> com.masterchief.v2.data.BackdropStore.Screen.COMMAND
+                            Tab.CORTANA -> com.masterchief.v2.data.BackdropStore.Screen.CORTANA
+                            Tab.CHIEF -> com.masterchief.v2.data.BackdropStore.Screen.CHIEF
+                            Tab.WEB -> com.masterchief.v2.data.BackdropStore.Screen.WEB
+                            Tab.SYSTEMS -> com.masterchief.v2.data.BackdropStore.Screen.SYSTEMS
+                        }
+                        com.masterchief.v2.ui.components.Backdrop(bdScreen)
+                        val bdVersion by com.masterchief.v2.data.BackdropStore.version.collectAsState()
+                        val hasPic = remember(bdScreen, bdVersion) {
+                            com.masterchief.v2.data.BackdropStore.on(this@MainActivity) &&
+                                com.masterchief.v2.data.BackdropStore.load(this@MainActivity, bdScreen) != null
+                        }
+                        androidx.compose.runtime.CompositionLocalProvider(com.masterchief.v2.ui.components.LocalSeeThrough provides hasPic) {
                         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                             Box(Modifier.weight(1f)) {
                                 AnimatedContent(
@@ -265,6 +279,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                             }
                             TabBar(tab.value) { go(it) }
                         }
+                        }
                     }
                 }
             }
@@ -282,10 +297,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val ctx = applicationContext
         if (!com.masterchief.v2.auto.ScreenAccess.running() && com.masterchief.v2.auto.ScreenAccess.keepOn(ctx) &&
             com.masterchief.v2.auto.ScreenAccess.canSelfRestore(ctx)) {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
-                if (com.masterchief.v2.auto.ScreenAccess.enabledInSettings(ctx)) com.masterchief.v2.auto.ScreenAccess.heal(ctx)
-                else com.masterchief.v2.auto.ScreenAccess.restore(ctx)
-            }
+            // Only puts it back if Android removed it; never switches it off and on (that caused more drop-outs).
+            com.masterchief.v2.auto.ScreenAccess.restore(ctx)
         }
     }
 
