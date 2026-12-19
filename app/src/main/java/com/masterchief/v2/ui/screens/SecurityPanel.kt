@@ -209,6 +209,22 @@ fun SecurityPanel(sec: SecuritySettings) {
                         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
                     )
                     Spacer(Modifier.height(8.dp))
+                    Text(
+                        "While the phone is playing a video or music, the strictest check is always used. If it still wakes for " +
+                            "someone else, say “that wasn't me” (or tap below) and that voice is turned away from then on.",
+                        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                    )
+                    var notMe by remember { mutableStateOf(VoicePrint.notMeCount(context)) }
+                    Readout("Voices learned as not you", "$notMe")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HoloButton("Last wake wasn't me", Modifier.weight(1f)) {
+                            message = VoicePrint.markNotMe(context); notMe = VoicePrint.notMeCount(context)
+                        }
+                        if (notMe > 0) HoloButton("Forget them", Modifier.weight(1f), accent = Spartan.TextDim) {
+                            VoicePrint.clearNotMe(context); notMe = 0
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     HoloButton("Delete voiceprint", Modifier.fillMaxWidth(), accent = Spartan.Danger) {
                         VoicePrint.delete(context); save(sec.copy(voiceLock = false)); testResult = null
                     }

@@ -58,7 +58,10 @@ object Listening {
         data class Stop(val minutes: Int?) : Command
         data object Start : Command
         data class VoiceMatch(val on: Boolean) : Command
+        data object NotMe : Command
     }
+
+    private val notMeRx = Regex("\\b(that|it) (wasn'?t|was not|isn'?t) me\\b|\\bnot (me|my voice)\\b|\\bwrong (person|voice)\\b|\\bthat was (the )?(tv|video|telly|television|someone else)\\b")
 
     private val matchOffRx = Regex(
         "\\b((turn|switch) off (the )?voice ?(match(ing)?|lock|recognition|id|check)|voice ?(match(ing)?|lock|recognition) off|" +
@@ -100,6 +103,7 @@ object Listening {
     /** Recognises a listening command in what the user said (handled instantly, no AI needed). */
     fun parse(text: String): Command? {
         val t = text.lowercase()
+        if (notMeRx.containsMatchIn(t)) return Command.NotMe
         if (matchOffRx.containsMatchIn(t)) return Command.VoiceMatch(false)
         if (matchOnRx.containsMatchIn(t)) return Command.VoiceMatch(true)
         if (startRx.containsMatchIn(t)) return Command.Start

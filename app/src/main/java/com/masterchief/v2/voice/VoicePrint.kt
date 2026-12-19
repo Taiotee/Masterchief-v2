@@ -286,23 +286,86 @@ object VoicePrint {
         val st = strictness.coerceIn(0f, 1f).toDouble()
         val px = p.x
         val vx = v.x
-        return if (px != null && vx != null) {
+        // the timbre check
+        val sFactor = 1.7 - 0.7 * st  // 1.7 … 1.0
+        val sBase = maxOf(p.s.selfMax, p.s.selfMean * 1.6) + 0.004
+        val sD = cosineDistance(v.s, p.s.mean)
+        val sLim = (sBase * sFactor).coerceIn(0.006, 0.6)
+        var (d, lim) = if (px != null && vx != null) {
             val factor = 1.45 - 0.6 * st // 1.45 … 0.85
-            cosineDistance(vx, px.mean) to ((px.selfMax + 0.06) * factor).coerceIn(0.12, 0.85)
+            // A ceiling for each strictness: one noisy enrolment phrase used to stretch the limit so far that almost
+            // any voice passed, even on Strict.
+            val cap = 0.70 - 0.25 * st   // relaxed 0.70 · balanced 0.58 · strict 0.45
+            cosineDistance(vx, px.mean) to minOf((px.selfMax + 0.06) * factor, cap).coerceAtLeast(0.15)
+        } else sD to sLim
+        // Strict: both checks must agree
+        if (px != null && vx != null && st >= 0.67 && sD > sLim) d = maxOf(d, lim + 0.001)
+        // A voice the user said wasn't them: anything closer to it than to the user is turned away
+        if (closerToNotMe(p, v)) d = maxOf(d, lim + 0.001)
+        return d to lim
+    }
+
+    // ---------------- "That wasn't me" ----------------
+
+    private const val NOT_ME = "voice_not_me.json"
+
+    /** The voice that last woke Cortana or Chief, so the user can say it wasn't them. */
+    @Volatile var lastWake: Vec? = null
+    @Volatile var lastWakeAt = 0L
+    @Volatile private var notMe: List<Vec>? = null
+
+    private fun notMeList(context: Context): List<Vec> = notMe ?: runCatching {
+        val f = File(context.filesDir, NOT_ME)
+        if (!f.exists()) return@runCatching emptyList()
+        val a = JSONArray(f.readText())
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            Vec(o.optJSONArray("x")?.toDoubles(), o.getJSONArray("s").toDoubles())
+        }
+    }.getOrDefault(emptyList()).also { notMe = it }
+
+    private var appContext: Context? = null
+
+    private fun closerToNotMe(p: Print, v: Vec): Boolean {
+        val c = appContext ?: return false
+        val negs = notMeList(c)
+        if (negs.isEmpty()) return false
+        val px = p.x; val vx = v.x
+        return if (px != null && vx != null) {
+            val mine = cosineDistance(vx, px.mean)
+            negs.any { n -> n.x != null && cosineDistance(vx, n.x) < mine }
         } else {
-            val factor = 1.7 - 0.7 * st  // 1.7 … 1.0
-            val base = maxOf(p.s.selfMax, p.s.selfMean * 1.6) + 0.004
-            cosineDistance(v.s, p.s.mean) to (base * factor).coerceIn(0.006, 0.6)
+            val mine = cosineDistance(v.s, p.s.mean)
+            negs.any { n -> cosineDistance(v.s, n.s) < mine }
         }
     }
 
+    /** The last wake-up wasn't the user (a video, the TV, someone else): remember that voice and turn it away. */
+    fun markNotMe(context: Context): String {
+        val v = lastWake
+        if (v == null || System.currentTimeMillis() - lastWakeAt > 30 * 60_000L)
+            return "There's no recent wake-up to learn from. Next time it wakes for someone else, say \"that wasn't me\" straight away."
+        val list = (notMeList(context) + v).takeLast(30)
+        val a = JSONArray()
+        list.forEach { n -> a.put(JSONObject().put("s", JSONArray(n.s.toList())).apply { n.x?.let { put("x", JSONArray(it.toList())) } }) }
+        File(context.filesDir, NOT_ME).writeText(a.toString())
+        notMe = list
+        lastWake = null
+        return "Got it — that voice won't wake me again. (${list.size} voice${if (list.size == 1) "" else "s"} learned so far.)"
+    }
+
+    fun notMeCount(context: Context) = notMeList(context).size
+    fun clearNotMe(context: Context) { File(context.filesDir, NOT_ME).delete(); notMe = emptyList() }
+
     /** What the wake word needs to check a voice. */
     class Lock(val print: Print, val strictness: Float, val key: String) {
-        fun check(v: Vec) = score(print, v, strictness)
+        /** [mediaPlaying]: the phone itself is playing sound (a video, music): always the strictest check then. */
+        fun check(v: Vec, mediaPlaying: Boolean = false) = score(print, v, if (mediaPlaying) 1f else strictness)
     }
 
     /** The active voice lock, or null if it's off or not set up. */
     fun lockFor(context: Context, sec: SecuritySettings): Lock? {
+        appContext = context.applicationContext
         if (!sec.voiceLock) return null
         val p = _print.value ?: load(context)?.also { _print.value = it } ?: return null
         return Lock(p, sec.voiceStrictness, "${p.created}:${"%.2f".format(sec.voiceStrictness)}")

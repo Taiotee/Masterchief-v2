@@ -314,6 +314,12 @@ object PhoneTools {
             schema(Triple("which", "string", "The # number, words from the reminder, its time, or 'all'"), required = listOf("which")), "reminders"
         ),
         ToolSpec(
+            "not_my_voice",
+            "The user says the last wake-up wasn't them (a video, the TV, another person). Teaches the voice filter that " +
+                "voice so it won't wake Cortana or Chief again. Call it at once when they say 'that wasn't me' or similar.",
+            schema(), "voice"
+        ),
+        ToolSpec(
             "set_alarm",
             "Set a wake-up alarm in the phone's Clock app.",
             schema(
@@ -504,6 +510,7 @@ object PhoneTools {
                 }
                 "list_reminders" -> com.masterchief.v2.auto.Reminders.list(context)
                 "cancel_reminder" -> com.masterchief.v2.auto.Reminders.cancel(context, str("which") ?: "")
+                "not_my_voice" -> com.masterchief.v2.voice.VoicePrint.markNotMe(context)
                 "set_alarm" -> withContext(Dispatchers.Main) {
                     val m = Regex("""(\d{1,2})[:.](\d{2})""").find(str("time") ?: "") ?: return@withContext "Give the time as HH:mm."
                     val i = android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM)

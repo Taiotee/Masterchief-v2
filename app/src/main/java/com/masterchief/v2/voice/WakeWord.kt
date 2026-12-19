@@ -294,12 +294,15 @@ object WakeWord {
             val l = lock ?: return
             val speech = VoicePrint.trimSpeech(clip)
             val v = runCatching { VoicePrint.embed(context, speech, speech.size) }.getOrNull()
-            val (d, lim) = if (v == null) 1.0 to 0.0 else l.check(v)
+            val media = runCatching { context.getSystemService(android.media.AudioManager::class.java).isMusicActive }.getOrDefault(false)
+            val (d, lim) = if (v == null) 1.0 to 0.0 else l.check(v, media)
             val ok = v != null && d <= lim
+            if (ok) { VoicePrint.lastWake = v; VoicePrint.lastWakeAt = System.currentTimeMillis() }
             val pct = ((1 - d) * 100).toInt().coerceIn(0, 100)
             val need = ((1 - lim) * 100).toInt().coerceIn(0, 100)
             _lastHeard.value = "${stamp()} heard “$heard” — " +
-                (if (v == null) "too little speech to check" else "voice match $pct% (needs $need%)") + if (ok) " → answered" else " → ignored"
+                (if (v == null) "too little speech to check" else "voice match $pct% (needs $need%)") +
+                (if (media) " · phone playing sound: strict" else "") + if (ok) " → answered" else " → ignored"
             main.post { if (running) { if (ok) onWake(who) else onRejected(d, lim) } }
         }
     }

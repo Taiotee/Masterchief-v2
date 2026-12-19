@@ -356,6 +356,7 @@ class FloatingBubbleService : Service() {
                                 is com.masterchief.v2.voice.Listening.Command.Stop -> com.masterchief.v2.voice.Listening.stop(this, cmd.minutes)
                                 com.masterchief.v2.voice.Listening.Command.Start -> com.masterchief.v2.voice.Listening.start(this)
                                 is com.masterchief.v2.voice.Listening.Command.VoiceMatch -> com.masterchief.v2.voice.Listening.setVoiceMatch(this, cmd.on)
+                                com.masterchief.v2.voice.Listening.Command.NotMe -> com.masterchief.v2.voice.VoicePrint.markNotMe(this)
                             }
                             app.conversation.note(p, say)
                             showCaption(p, "STANDING BY", say)
