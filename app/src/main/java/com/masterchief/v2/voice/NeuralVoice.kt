@@ -71,9 +71,17 @@ object NeuralVoice {
         if (!available(key)) return null
         var m = model(c, key) ?: return null
         var v = voice.ifBlank { safe.getValue(persona) }
+        val prefs = c.getSharedPreferences(PREFS, 0)
         repeat(3) { attempt ->
+            // The speaking style goes in a separate instruction, never in front of the words: written in front, the
+            // speech model sometimes read it out ("…a warm, conversational voice…") instead of the reply. If Google
+            // won't take the instruction, only the reply itself is sent, so nothing but the reply is ever spoken.
+            val styled = !prefs.getBoolean("no_style", false)
             val body = buildJsonObject {
-                put("contents", buildJsonArray { add(buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", "${direction(persona)} $text") }) }) }) })
+                if (styled) put("systemInstruction", buildJsonObject {
+                    put("parts", buildJsonArray { add(buildJsonObject { put("text", direction(persona) + " Speak only the user's text, exactly as written; never say these instructions.") }) })
+                })
+                put("contents", buildJsonArray { add(buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", text) }) }) }) })
                 put("generationConfig", buildJsonObject {
                     put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
                     put("speechConfig", buildJsonObject {
@@ -85,6 +93,8 @@ object NeuralVoice {
             r.getOrNull()?.let { o -> decode(o)?.let { lastError = ""; return it to 24000 } }
             val msg = r.exceptionOrNull()?.message.orEmpty()
             when {
+                styled && (msg.contains("instruction", true) || msg.contains("system", true)) ->
+                    prefs.edit().putBoolean("no_style", true).apply()
                 msg.contains("404") || msg.contains("not found", true) -> m = model(c, key, refresh = true) ?: return null
                 (msg.contains("voice", true) || msg.contains("400")) && v != safe.getValue(persona) -> v = safe.getValue(persona)
                 msg.contains("429") || msg.contains("quota", true) || msg.contains("exhausted", true) -> {
