@@ -75,14 +75,55 @@ object Reminders {
         return "Reminder set: " + describe(r)
     }
 
+    /**
+     * Cancels reminders the way a person asks: by #number, by words in it ("the dentist one"), by its time
+     * ("the 3 pm one", "tomorrow's"), or "all". When two match equally well it asks which instead of guessing.
+     */
     fun cancel(context: Context, what: String): String {
         val list = all(context)
-        val q = what.trim().removePrefix("#")
-        val hit = list.filter { (it.id % 100000).toString() == q || it.id.toString() == q } .ifEmpty { list.filter { it.text.contains(q, true) } }
-        if (hit.isEmpty()) return "No reminder matches \"$what\"."
-        hit.forEach { unschedule(context, it) }
-        save(context, list - hit.toSet())
-        return "Cancelled: " + hit.joinToString("; ") { it.text }
+        if (list.isEmpty()) return "There are no reminders to cancel."
+        val q = what.trim().removePrefix("#").lowercase()
+        fun done(hit: List<Reminder>): String {
+            hit.forEach { unschedule(context, it) }
+            save(context, list - hit.toSet())
+            return "Cancelled: " + hit.joinToString("; ") { describe(it) }
+        }
+        if (Regex("""^(all|every|everything)\b|\ball (of )?(my |the )?reminders\b""").containsMatchIn(q)) return done(list)
+        list.filter { (it.id % 100000).toString() == q || it.id.toString() == q }.takeIf { it.isNotEmpty() }?.let { return done(it) }
+        list.filter { it.text.equals(q, true) || it.text.contains(q, true) }.takeIf { it.size == 1 }?.let { return done(it) }
+
+        val stop = setOf("the", "a", "an", "my", "to", "for", "of", "on", "at", "in", "reminder", "reminders", "one", "that", "this",
+            "about", "cancel", "delete", "remove", "please", "and", "me", "remind", "i", "set")
+        val words = Regex("[a-z0-9']+").findAll(q).map { it.value }.filter { it !in stop && it.length > 1 }.toList()
+        // a time in the request: "3pm", "3 pm", "15:00", "3:30"
+        val time = Regex("""\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b""").find(q)?.takeIf { it.groupValues[2].isNotEmpty() || it.groupValues[3].isNotEmpty() }
+        val cal = Calendar.getInstance()
+        fun score(r: Reminder): Int {
+            var s = 0
+            val text = r.text.lowercase()
+            words.forEach { w -> if (Regex("\\b" + Regex.escape(w)).containsMatchIn(text)) s += 3 }
+            cal.timeInMillis = r.at
+            if (time != null) {
+                var h = time.groupValues[1].toInt() % 24
+                if (time.groupValues[3] == "pm" && h < 12) h += 12
+                if (time.groupValues[3] == "am" && h == 12) h = 0
+                val m = time.groupValues[2].toIntOrNull()
+                if (cal.get(Calendar.HOUR_OF_DAY) == h && (m == null || cal.get(Calendar.MINUTE) == m)) s += 5
+            }
+            val today = Calendar.getInstance()
+            val days = ((r.at - today.apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis) / 86_400_000L).toInt()
+            if ("today" in words && days == 0) s += 2
+            if ("tomorrow" in words && days == 1) s += 2
+            val day = SimpleDateFormat("EEEE", Locale.ENGLISH).format(Date(r.at)).lowercase()
+            if (words.any { it == day || it == day.take(3) }) s += 2
+            return s
+        }
+        val scored = list.map { it to score(it) }.filter { it.second > 0 }.sortedByDescending { it.second }
+        if (scored.isEmpty()) return "No reminder matches \"$what\". Current reminders:\n" + list(context)
+        val best = scored.first().second
+        val top = scored.filter { it.second == best }.map { it.first }
+        if (top.size > 1) return "Several reminders match \"$what\" — ask the user which one (or \"all\"):\n" + top.joinToString("\n") { describe(it) }
+        return done(top)
     }
 
     fun list(context: Context): String {

@@ -309,8 +309,9 @@ object PhoneTools {
         ToolSpec("list_reminders", "List the user's reminders.", schema(), "reminders"),
         ToolSpec(
             "cancel_reminder",
-            "Cancel a reminder by its # number or words in it.",
-            schema(Triple("which", "string", "The # number or some words from the reminder"), required = listOf("which")), "reminders"
+            "Cancel (delete) a reminder as soon as the user asks — no approval needed. Identify it by its # number, words in it " +
+                "(e.g. 'dentist'), its time ('3pm', 'tomorrow'), or 'all'. If unsure which, call list_reminders first.",
+            schema(Triple("which", "string", "The # number, words from the reminder, its time, or 'all'"), required = listOf("which")), "reminders"
         ),
         ToolSpec(
             "set_alarm",
