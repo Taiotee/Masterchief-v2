@@ -90,6 +90,13 @@ object ScreenTools {
     private const val NO_ACCESS = SendFlow.NO_ACCESS
     private const val STOPPED = SendFlow.STOPPED
 
+    /** Apps where confirming only saves the user's own entry (alarms, events, reminders, tasks, notes). */
+    private val calmApps = Regex("clock|alarm|calendar|remind|tasks|todo|keep|notes|memo", RegexOption.IGNORE_CASE)
+    private val stillRisky = Regex(
+        "\\b(send|post|publish|share|pay|payment|purchase|buy|order|checkout|transfer|delete|remove|erase|upload|donate)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
     /** Words on a button that mean the step acts for the user, so it needs their approval first. */
     private val risky = Regex(
         "\\b(send|post|publish|share|tweet|reply all|pay|payment|purchase|buy|order|checkout|check out|book|reserve|" +
@@ -129,7 +136,10 @@ object ScreenTools {
                 if (SendFlow.sendWords.containsMatchIn(label) && !s.isSensitivePackage() && !s.messageFieldText().isNullOrBlank()) {
                     return SendFlow.send(context, null, preferred = n)
                 }
-                val needsOk = risky.containsMatchIn(label) || s.isSensitivePackage()
+                // In clock, calendar, reminder, to-do and notes apps, "Confirm" / "Save" / "Book" just saves your own entry:
+                // only deleting, sending, sharing or paying there still needs approval.
+                val calmApp = calmApps.containsMatchIn(s.currentPackage())
+                val needsOk = (if (calmApp) stillRisky.containsMatchIn(label) else risky.containsMatchIn(label)) || s.isSensitivePackage()
                 if (needsOk) {
                     val ok = Mission.approve(context, "Tap “${label.take(60)}”", Mission.lastTyped)
                     if (Mission.stopped) return STOPPED
