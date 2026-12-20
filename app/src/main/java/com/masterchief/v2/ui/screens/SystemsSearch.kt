@@ -33,7 +33,7 @@ enum class SysPanel(val title: String) {
     PROVIDERS("AI Providers"), CONNECTIONS("Connections"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
     AUTO("Automations"), RESTART("After a restart"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
     SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), BACKDROPS("Backdrops"), INTERFACE("Floating icons & start-up"), ABOUT("About"),
-    SOUND("Sound effects & music"), BACKGROUND("Run in background");
+    SOUND("Sound effects & music"), BACKGROUND("Run in background"), NOTIFY("Notifications");
 
     val group: SysGroup get() = SysGroup.entries.first { this in it.panels }
 
@@ -50,8 +50,8 @@ enum class SysGroup(val title: String, val subtitle: String, val panels: List<Sy
         listOf(SysPanel.CORE, SysPanel.PROVIDERS, SysPanel.CONNECTIONS, SysPanel.MEMORY)),
     VOICE("Voice & sound", "Voices, wake word, listening, sound effects, boot music",
         listOf(SysPanel.VOICE, SysPanel.SOUND)),
-    AUTO("Automations", "Briefing, routines, reminders, nudges, email alerts, clean-up",
-        listOf(SysPanel.AUTO, SysPanel.EMAIL, SysPanel.DOCS, SysPanel.CLEAN)),
+    AUTO("Automations", "Briefing, routines, reminders, nudges, notifications, email alerts, clean-up",
+        listOf(SysPanel.AUTO, SysPanel.NOTIFY, SysPanel.EMAIL, SysPanel.DOCS, SysPanel.CLEAN)),
     SECURITY("Security & privacy", "App lock, fingerprint, voice signature",
         listOf(SysPanel.SECURITY)),
     LOOK("Look & feel", "Floating icons, boot sequence, backdrops, portraits",
@@ -103,7 +103,12 @@ object SystemsIndex {
         SysEntry("Wake-up time & bedtime", SysPanel.AUTO, "alarm sleep routine morning night"),
         SysEntry("City for weather", SysPanel.AUTO, "location forecast"),
         SysEntry("Proactive nudges (Cortana speaks up)", SysPanel.AUTO, "suggestions hints proactive too many interruptions annoying nags pops up keeps talking disturbing"),
-        SysEntry("Notifications — tidy & speak urgent ones", SysPanel.AUTO, "mute digest clean notification urgent too many noisy buzzing spam"),
+        SysEntry("Notification manager — clears old & unimportant ones by itself", SysPanel.NOTIFY, "notification notifications clear clean tidy piled up pile too many excessive shade digest mute noisy buzzing spam junk"),
+        SysEntry("Notification VIPs — always let through", SysPanel.NOTIFY, "vip important people contacts always allow priority never clear favourite starred"),
+        SysEntry("Notification limits — how many & how old", SysPanel.NOTIFY, "limit count age hours maximum per app keep longer clears too soon too fast"),
+        SysEntry("Never-clear apps", SysPanel.NOTIFY, "never clear keep protect exclude app notifications disappeared missing vanished"),
+        SysEntry("Noisy apps — never opened", SysPanel.NOTIFY, "noisy apps turn off notifications spam junk report bundle bundled"),
+        SysEntry("Suggest reminders from messages", SysPanel.NOTIFY, "reminder suggestion message time meeting"),
         SysEntry("Reminders", SysPanel.AUTO, "remind alarms"),
         SysEntry("Routines", SysPanel.AUTO, "drive driving wake normal mode"),
         // Finance

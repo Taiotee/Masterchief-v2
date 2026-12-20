@@ -47,7 +47,7 @@ object Briefing {
             sb.append("NOTIFICATIONS (last 10 hours):\n").append(part { PhoneData.notifications(context, 30, null, 10) }).append("\n\n")
         }
         val digest = NotificationTidy.digest(context, 10)
-        if (digest.isNotBlank()) sb.append("QUIETED NOTIFICATIONS:\n").append(digest).append("\n\n")
+        if (digest.isNotBlank()) sb.append("QUIETED OR CLEARED NOTIFICATIONS (one line, e.g. \"Cleared 23 — mostly promos\"):\n").append(digest).append("\n\n")
         val accounts = SpartanApp.instance.settings.current().mailAccounts
         accounts.forEachIndexed { i, acc ->
             sb.append("UNREAD EMAIL (${acc.label}, last day):\n").append(part { Mail.list(acc, 8, null, true, 1, "${i + 1}-") }).append("\n\n")

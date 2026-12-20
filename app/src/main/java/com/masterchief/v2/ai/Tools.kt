@@ -360,8 +360,10 @@ object PhoneTools {
         ),
         ToolSpec(
             "clear_notifications",
-            "Clear notifications from the shade (all, or one app's).",
-            schema(Triple("app", "string", "Only this app (optional)")), "notifications"
+            "Clear notifications from the shade: all, one app's, or with keep_important=true only the unimportant ones " +
+                "(\"clear the rest\", \"clear the junk\") — VIPs, people's messages, missed calls, money alerts, reminders stay. " +
+                "Cleared ones are kept in the digest.",
+            schema(Triple("app", "string", "Only this app (optional)"), Triple("keep_important", "boolean", "true = keep anything important (default false)")), "notifications"
         ),
         ToolSpec(
             "mute_notifications",
@@ -372,7 +374,30 @@ object PhoneTools {
                 required = listOf("app", "mute"),
             ), "notifications"
         ),
-        ToolSpec("notification_digest", "The quieted (muted) notifications from the last hours.", schema(Triple("hours", "integer", "How far back (default 24)")), "notifications"),
+        ToolSpec("notification_digest", "Notifications Spartan quieted, bundled or cleared in the last hours, per app with why — for \"what did you clear?\".", schema(Triple("hours", "integer", "How far back (default 24)")), "notifications"),
+        ToolSpec(
+            "notification_vip",
+            "The notification VIP list: VIPs always get through and are never cleared. action add / remove / never (always low priority; " +
+                "for an app it mutes it into the digest) / list. Use when the user says 'always let Ada through', 'Ada isn't important', " +
+                "'never let Temu through', 'that was important', 'who are my VIPs?'. No approval needed.",
+            schema(
+                Triple("action", "string", "add, remove, never or list"),
+                Triple("who", "string", "A person's name as it appears in their notifications, or an app name"),
+                Triple("is_app", "boolean", "true if 'who' is an app rather than a person"),
+                required = listOf("action"),
+            ), "notifications"
+        ),
+        ToolSpec(
+            "notification_status",
+            "The smart notification manager: what's showing now ranked by importance, how much was cleared, the limits, noisy apps " +
+                "that are never opened. With app: how that app's notifications are treated and why. With never_clear_app: keep that " +
+                "app's notifications untouched (never_clear=false undoes it).",
+            schema(
+                Triple("app", "string", "Explain this app (optional)"),
+                Triple("never_clear_app", "string", "App to add to or remove from the never-clear list (optional)"),
+                Triple("never_clear", "boolean", "true = never clear it (default), false = manage it normally"),
+            ), "notifications"
+        ),
         ToolSpec(
             "needs_attention",
             "Look over everything that might need the user's attention right now: people waiting for replies, unread texts, missed calls " +
@@ -559,9 +584,13 @@ object PhoneTools {
                     com.masterchief.v2.auto.Routines.brightness(context, if (lv.startsWith("auto", true)) null else lv.filter { it.isDigit() }.toIntOrNull() ?: 50)
                 }
                 "do_not_disturb" -> com.masterchief.v2.auto.Routines.dnd(context, bool("on"))
-                "clear_notifications" -> com.masterchief.v2.auto.NotificationTidy.clear(context, str("app"))
+                "clear_notifications" -> com.masterchief.v2.auto.NotificationTidy.clear(context, str("app"), bool("keep_important"))
+                "notification_vip" -> com.masterchief.v2.auto.NotifManager.vip(context, str("action") ?: "list", str("who"), bool("is_app"))
+                "notification_status" -> str("never_clear_app")?.let { a ->
+                    com.masterchief.v2.auto.NotifManager.keepApp(context, a, (args["never_clear"] as? JsonPrimitive)?.booleanOrNull ?: true)
+                } ?: str("app")?.let { com.masterchief.v2.auto.NotifManager.explain(context, it) } ?: com.masterchief.v2.auto.NotifManager.report(context)
                 "mute_notifications" -> com.masterchief.v2.auto.NotificationTidy.mute(context, str("app") ?: "", bool("mute"))
-                "notification_digest" -> com.masterchief.v2.auto.NotificationTidy.digest(context, int("hours", 24)).ifBlank { "No quieted notifications in that time." }
+                "notification_digest" -> com.masterchief.v2.auto.NotificationTidy.digest(context, int("hours", 24)).ifBlank { "Nothing was quieted or cleared in that time." }
                 "needs_attention" -> com.masterchief.v2.auto.Proactive.signals(context) +
                     "\n(Pick out only what genuinely matters, most important first, and offer to handle it.)"
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }

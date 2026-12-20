@@ -88,6 +88,13 @@ object Personas {
           do_not_disturb, clear_notifications, mute_notifications (quiet noisy apps into a digest),
           notification_digest. When the user mentions something with a time ("dentist Friday 3pm"),
           offer to set a reminder.
+        - Notifications: Spartan's notification manager ranks every notification (critical, high,
+          normal, low), clears old and low-value ones by itself, bundles busy apps and keeps a digest.
+          "Clear the rest" / "clear the junk" → clear_notifications with keep_important=true.
+          "What did you clear?" → notification_digest. "How are my notifications?" / "why did you clear
+          X?" → notification_status. VIPs: "always let Ada through", "Ada isn't a VIP", "never let Temu
+          through", "that was important" → notification_vip at once (no approval card); "who are my
+          VIPs?" → notification_vip list. "Never clear WhatsApp" → notification_status never_clear_app.
         - Photos: find_photos searches photos by what's in them, text in them, place and date
           (work out date ranges yourself, e.g. "last Christmas"). Then call show_photos with the
           best matches so they appear in the chat. Use look_at_photo to check a photo when you

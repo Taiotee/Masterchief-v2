@@ -64,7 +64,7 @@ class SpartanApp : Application() {
     /** Tools that change something: a short "done" tone when one succeeds. */
     private val ACTION_TOOLS = setOf(
         "set_reminder", "cancel_reminder", "set_alarm", "run_routine", "set_brightness", "do_not_disturb", "clear_notifications",
-        "mute_notifications", "open_app", "open_file", "open_app_info", "remember", "forget", "set_listening", "set_voice_match",
+        "mute_notifications", "notification_vip", "open_app", "open_file", "open_app_info", "remember", "forget", "set_listening", "set_voice_match",
         "tap", "type_text", "press", "show_photos",
     )
 

@@ -52,6 +52,10 @@ class AutoReceiver : BroadcastReceiver() {
                 Proactive.feedback(ctx, intent.getStringExtra("key").orEmpty(), intent.getStringExtra("value").orEmpty())
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
             }
+            ACTION_NOISY -> {
+                NotifManager.noisyChoice(ctx, intent.getStringExtra("pkg").orEmpty(), intent.getStringExtra("choice").orEmpty())
+                ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
+            }
             ACTION_NIGHT -> {
                 val r = Routines.run(ctx, "night")
                 show(ctx, 7960, "🌙 Night mode", r, "spartan_routines", "Routines", NotificationManager.IMPORTANCE_LOW)
@@ -97,6 +101,7 @@ class AutoReceiver : BroadcastReceiver() {
         const val ACTION_ADD_SUGGESTED = "com.masterchief.v2.ADD_REMINDER"
         const val ACTION_NIGHT = "com.masterchief.v2.NIGHT"
         const val ACTION_NUDGE = "com.masterchief.v2.NUDGE"
+        const val ACTION_NOISY = "com.masterchief.v2.NOISY"
         const val ACTION_WAKE = "com.masterchief.v2.WAKE"
         const val ACTION_RESCHEDULE = "com.masterchief.v2.RESCHEDULE"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

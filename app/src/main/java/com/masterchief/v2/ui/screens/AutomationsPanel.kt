@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.masterchief.v2.auto.AutoPrefs
 import com.masterchief.v2.auto.BriefingWorker
-import com.masterchief.v2.auto.NotificationTidy
 import com.masterchief.v2.auto.Reminders
 import com.masterchief.v2.auto.Routines
 import com.masterchief.v2.phone.Capability
@@ -46,13 +45,12 @@ fun AutomationsPanel() {
     fun changed() { change++; Routines.schedule(context.applicationContext) }
 
     val reminders = remember(tick, change) { Reminders.all(context) }
-    val muted = remember(tick, change) { NotificationTidy.mutedLabels(context) }
     var city by remember { mutableStateOf(AutoPrefs.city(context)) }
     val accent = Spartan.Visorgold
 
     HudPanel(title = "Automations", trailing = "${reminders.size} REMINDERS", accent = accent) {
         Text(
-            "Things Cortana does by herself: reminders, a morning briefing, Night and Drive routines, and a tidy notification shade. " +
+            "Things Cortana does by herself: reminders, a morning briefing, Night and Drive routines, and a notification manager. " +
                 "Just ask — “remind me to call Mum at 6”, “night mode”, “mute Temu notifications”, “brief me”.",
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
         )
@@ -174,38 +172,10 @@ fun AutomationsPanel() {
             Text("For routines and reminders to work fully, grant in Phone Access: " + needs.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
         }
 
-        // ---------------- notifications
+        // ---------------- notifications (own panel now)
         Spacer(Modifier.height(12.dp))
         Text("NOTIFICATIONS", style = MaterialTheme.typography.titleSmall, color = accent)
-        key(change) {
-            AutoToggle(
-                "Tidy notifications",
-                "Removes exact repeats, and quietly collects muted apps into a digest (in your briefing) instead of buzzing. Calls and alarms are never touched.",
-                AutoPrefs.tidyOn(context)
-            ) { AutoPrefs.setTidyOn(context, it); changed() }
-            AutoToggle(
-                "Suggest reminders from messages",
-                "When a message or email mentions a time (“meeting tomorrow at 3”), offers an Add reminder button. Uses the quick AI model.",
-                AutoPrefs.smartReminders(context)
-            ) { AutoPrefs.setSmartReminders(context, it); changed() }
-        }
-        Readout("Muted apps", if (muted.isEmpty()) "NONE" else muted.joinToString(", "))
-        if (!Capability.NOTIFICATIONS.granted(context)) {
-            Text("Needs notification access (Phone Access).", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
-        } else {
-            val linked = remember(tick, change) { NotificationTidy.connected() }
-            val (tidied, tidyLast) = remember(tick, change) { NotificationTidy.tidiedToday(context) }
-            Readout("Listener", if (linked) "CONNECTED" else "NOT CONNECTED")
-            Readout("Tidied today", if (tidied == 0) "0" else "$tidied · last " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(tidyLast)))
-            if (!linked) {
-                Text("Android disconnected Spartan from your notifications (this happens on ColorOS after updates). Reconnect it:", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
-                Spacer(Modifier.height(4.dp))
-                HoloButton("Reconnect", Modifier.fillMaxWidth(), accent = accent) {
-                    NotificationTidy.ensureListener(context.applicationContext)
-                    changed()
-                }
-            }
-        }
+        Text("The notification manager, VIPs, limits and the digest have their own panel: Notifications, just below.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
 
         // ---------------- reminders
         Spacer(Modifier.height(12.dp))
@@ -226,7 +196,7 @@ fun AutomationsPanel() {
 private fun key(change: Int, content: @Composable () -> Unit) = androidx.compose.runtime.key(change) { content() }
 
 @Composable
-private fun AutoToggle(title: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
+internal fun AutoToggle(title: String, sub: String, value: Boolean, onChange: (Boolean) -> Unit) {
     var v by remember(value) { mutableStateOf(value) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

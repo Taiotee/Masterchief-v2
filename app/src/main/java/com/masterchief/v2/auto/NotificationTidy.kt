@@ -57,6 +57,9 @@ object NotificationTidy {
         }
     }
 
+    /** One notification tidied away by the manager (counts toward "Tidied today"). */
+    fun countOne(c: Context) = counted(c)
+
     private fun counted(c: Context) {
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val p = c.getSharedPreferences(PREFS, 0)
@@ -98,6 +101,8 @@ object NotificationTidy {
             if (recent.size > 300) synchronized(recent) { recent.keys.iterator().let { it.next(); it.remove() } }
         }
 
+        runCatching { NotifManager.onPosted(service, sbn) }
+
         if (AutoPrefs.driving(ctx) && item.canReply) {
             scope.launch { Routines.say("Message from ${item.title} on ${item.app}. ${item.text.take(220)}") }
         }
@@ -110,15 +115,28 @@ object NotificationTidy {
 
     // ---------------------------------------------------------------- tools
 
-    fun clear(context: Context, app: String?): String {
+    fun clear(context: Context, app: String?, keepImportant: Boolean = false): String {
         val l = listener ?: return "NO ACCESS: notification access is off (Systems → Permissions & startup → Phone Access)."
+        if (keepImportant && app.isNullOrBlank()) {
+            val gone = NotifManager.sweep(l, ageRules = true, everythingUnimportant = true)
+            val kept = NotifManager.snapshot(l)
+            return (if (gone.isEmpty()) "Nothing unimportant to clear." else "Cleared ${gone.size} unimportant notifications (they're in the digest).") +
+                (if (kept.isEmpty()) "" else " Kept ${kept.size}: " + kept.take(8).joinToString("; ") { "${it.app}: ${it.title.take(40)} [${it.level.label}]" })
+        }
         val active = l.activeNotifications.orEmpty().filter { it.isClearable && it.packageName != context.packageName }
         val target = if (app.isNullOrBlank()) active else {
             val pkg = com.masterchief.v2.phone.Apps.find(context, app)?.pkg
             active.filter { it.packageName == pkg || it.packageName.contains(app, true) }
         }
         if (target.isEmpty()) return "No notifications to clear" + (app?.let { " from $it" } ?: "") + "."
-        target.forEach { runCatching { l.cancelNotification(it.key) } }
+        target.forEach { sbn ->
+            runCatching { l.cancelNotification(sbn.key) }
+            runCatching {
+                val e = sbn.notification.extras
+                record(context, NotifManager.appLabel(context, sbn.packageName), e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+                    e.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(), sbn.postTime, "cleared on request")
+            }
+        }
         return "Cleared ${target.size} notifications" + (app?.let { " from $it" } ?: "") + "."
     }
 
@@ -136,23 +154,29 @@ object NotificationTidy {
         return AutoPrefs.muted(context).map { all[it] ?: it }
     }
 
-    private fun addDigest(context: Context, item: NotificationItem) {
+    private fun addDigest(context: Context, item: NotificationItem) = record(context, item.app, item.title, item.text, item.time, "muted")
+
+    /** Keeps a copy of a quieted, bundled or cleared notification in the digest, with why. */
+    @Synchronized
+    fun record(context: Context, app: String, title: String, text: String, time: Long, why: String) {
         val p = context.getSharedPreferences(PREFS, 0)
         val a = runCatching { JSONArray(p.getString("list", "[]")) }.getOrDefault(JSONArray())
-        a.put("${item.time}|${item.app}|${item.title.take(80)}|${item.text.take(160)}")
-        while (a.length() > 150) a.remove(0)
+        fun clean(s: String) = s.replace('|', '/').replace('\n', ' ')
+        a.put("$time|${clean(app)}|${clean(title).take(80)}|${clean(text).take(160)}|${clean(why).take(90)}")
+        while (a.length() > 400) a.remove(0)
         p.edit().putString("list", a.toString()).apply()
     }
 
-    /** Quieted notifications from the last [hours] hours. */
+    /** Quieted, bundled and cleared notifications from the last [hours] hours, grouped by app. */
     fun digest(context: Context, hours: Int): String {
         val since = System.currentTimeMillis() - hours * 3_600_000L
         val a = runCatching { JSONArray(context.getSharedPreferences(PREFS, 0).getString("list", "[]")) }.getOrDefault(JSONArray())
-        val rows = (0 until a.length()).map { a.getString(it).split('|', limit = 4) }.filter { (it[0].toLongOrNull() ?: 0) >= since }
+        val rows = (0 until a.length()).map { a.getString(it).split('|', limit = 5) }.filter { (it[0].toLongOrNull() ?: 0) >= since }
         if (rows.isEmpty()) return ""
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         return rows.groupBy { it.getOrElse(1) { "?" } }.entries.joinToString("\n") { (app, l) ->
-            "$app (${l.size}): " + l.takeLast(4).joinToString(" · ") { "${fmt.format(Date(it[0].toLong()))} ${it.getOrElse(2) { "" }}: ${it.getOrElse(3) { "" }}" }
+            val whys = l.mapNotNull { it.getOrNull(4)?.substringBefore(" · ") }.groupingBy { it }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }
+            "$app (${l.size}${if (whys.isBlank()) "" else ": $whys"}): " + l.takeLast(4).joinToString(" · ") { "${fmt.format(Date(it[0].toLong()))} ${it.getOrElse(2) { "" }}: ${it.getOrElse(3) { "" }}" }
         }
     }
 

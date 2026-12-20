@@ -15,10 +15,12 @@ class SpartanNotificationListener : NotificationListenerService() {
         NotificationStore.load(this)
         runCatching { activeNotifications?.forEach { capture(it, fresh = false) } }
         runCatching { watchMusic() }
+        runCatching { com.masterchief.v2.auto.NotifManager.start(this) }
     }
 
     override fun onListenerDisconnected() {
         com.masterchief.v2.auto.NotificationTidy.listener = null
+        runCatching { com.masterchief.v2.auto.NotifManager.stop(applicationContext) }
         runCatching { sessions?.removeOnActiveSessionsChangedListener(sessionsListener) }
         controllers.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
         controllers.clear()
@@ -67,6 +69,11 @@ class SpartanNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) = capture(sbn, fresh = true)
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: NotificationListenerService.RankingMap?, reason: Int) {
+        runCatching { com.masterchief.v2.auto.NotifManager.onRemoved(applicationContext, sbn, reason) }
+        onNotificationRemoved(sbn)
+    }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         QuickReply.forget(sbn.key)

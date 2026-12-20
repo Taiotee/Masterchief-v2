@@ -198,6 +198,7 @@ fun SystemsScreen(
             SysPanel.DOCS -> DocumentsPanel()
             SysPanel.CLEAN -> SmartCleanPanel()
             SysPanel.AUTO -> AutomationsPanel()
+            SysPanel.NOTIFY -> NotificationsPanel()
             SysPanel.RESTART -> RestartPanel()
             SysPanel.FINANCE -> FinancePanel()
             SysPanel.EXTRAS -> ExtrasPanel()
