@@ -49,6 +49,8 @@ data class ChatMessage(
     val meta: String? = null,
     val images: List<String> = emptyList(),
     val setting: String? = null,
+    /** "key=old;…" when the reply changed settings: its Undo button puts these values back. */
+    val undo: String? = null,
 )
 
 data class AiReply(val text: String, val model: ModelChoice, val usedBackup: Boolean)

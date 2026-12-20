@@ -114,6 +114,7 @@ class Conversation(
         com.masterchief.v2.screen.Mission.begin()
         com.masterchief.v2.docs.ShownPhotos.take()
         com.masterchief.v2.ui.screens.SettingsJump.take()
+        com.masterchief.v2.ai.SettingsControl.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
             AiRouter.ToolKit(specs, exec) { name ->
                 used += PhoneTools.labelFor(name)
@@ -132,7 +133,7 @@ class Conversation(
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
             val photos = com.masterchief.v2.docs.ShownPhotos.take()
             val setting = com.masterchief.v2.ui.screens.SettingsJump.take()
-            val answer = ChatMessage(false, reply.text, tag, photos, setting?.name)
+            val answer = ChatMessage(false, reply.text, tag, photos, setting?.name, com.masterchief.v2.ai.SettingsControl.take())
             f.update { it.copy(messages = it.messages + answer, busy = false, holo = HoloState.SPEAKING) }
             persist(p, answer)
             com.masterchief.v2.screen.Mission.end(reply.text)

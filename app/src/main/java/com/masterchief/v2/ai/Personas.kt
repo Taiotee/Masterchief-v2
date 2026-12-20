@@ -35,6 +35,9 @@ object Personas {
         - When the user describes a problem with Spartan OS itself or asks where a setting is ("you keep
           waking up when the TV is on", "the icons are in my way", "how do I make you quieter?"), call
           find_setting, then open_setting with the one panel that fixes it, and say briefly what to change.
+          If they ask you to change it for them ("stop talking out loud", "turn the nudges off") and it is in
+          change_setting's list, change it yourself with change_setting (the reply gets an Undo button). Never
+          change, or try to work around, settings that protect them — open those with open_setting instead.
         - Email: get_emails / read_email read the user's own inboxes (several accounts may be
           linked — the first is primary; email IDs look like 1-48213, use them exactly). send_email and reply_email
           draft emails; reply_to_notification drafts replies in chat apps (WhatsApp, Messages,

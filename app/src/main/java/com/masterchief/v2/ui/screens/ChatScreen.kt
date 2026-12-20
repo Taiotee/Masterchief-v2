@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -224,6 +225,23 @@ private fun Bubble(m: ChatMessage, accent: Color, name: String) {
                 Spacer(Modifier.height(10.dp))
                 HoloButton("Open Systems → ${panel.title}", Modifier.fillMaxWidth(), accent = Spartan.Visorgold) {
                     SettingsJump.open(panel)
+                }
+            }
+            val undo = m.undo
+            if (undo != null) {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                var undone by androidx.compose.runtime.saveable.rememberSaveable(undo) { androidx.compose.runtime.mutableStateOf(false) }
+                Spacer(Modifier.height(10.dp))
+                HoloButton(
+                    if (undone) "Undone ✓" else "↶ Undo: ${com.masterchief.v2.ai.SettingsControl.labels(undo)}",
+                    Modifier.fillMaxWidth(), accent = Spartan.TextDim, enabled = !undone,
+                ) {
+                    undone = true
+                    scope.launch {
+                        val r = com.masterchief.v2.ai.SettingsControl.undo(ctx.applicationContext, undo)
+                        android.widget.Toast.makeText(ctx, "Put back — $r", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }

@@ -401,6 +401,18 @@ object PhoneTools {
                 required = listOf("panel"),
             ), "settings"
         ),
+        ToolSpec(
+            "change_setting",
+            "Change one of Spartan OS's own settings for the user (\"stop reading replies out loud\", \"turn off the boot animation\", " +
+                "\"no more nudges\"). Only these can be changed; the reply gets an Undo button:\n" + SettingsControl.catalogue() +
+                "\nAnything else — and anything that protects the user (app lock, fingerprint, answer-only-my-voice off, ask before sending, " +
+                "scam shield off, keys, accounts, permissions, auto-delete) — you must NOT change: use open_setting so they do it themselves.",
+            schema(
+                Triple("setting", "string", "The setting's key from the list, e.g. speak_replies"),
+                Triple("value", "string", "The new value, e.g. on / off"),
+                required = listOf("setting", "value"),
+            ), "settings"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -623,7 +635,12 @@ object PhoneTools {
                     "pause" -> com.masterchief.v2.voice.Listening.stop(context, int("minutes", 60))
                     else -> com.masterchief.v2.voice.Listening.stop(context, null)
                 }
-                "set_voice_match" -> com.masterchief.v2.voice.Listening.setVoiceMatch(context, bool("on"))
+                "set_voice_match" -> if (bool("on")) com.masterchief.v2.voice.Listening.setVoiceMatch(context, true) else {
+                    // Turning voice matching OFF lowers protection: the user does that themselves.
+                    com.masterchief.v2.ui.screens.SettingsJump.offer(com.masterchief.v2.ui.screens.SysPanel.SECURITY)
+                    "NOT CHANGED: turning off \"Answer only my voice\" is a security setting the user switches off themselves. " +
+                        "A button that opens Systems → Identity & Security is attached to your reply; tell them that."
+                }
                 "list_apps" -> Apps.list(context, str("query"))
                 "open_app" -> withContext(Dispatchers.Main) {
                     com.masterchief.v2.screen.Mission.step("Opening ${str("name") ?: "app"}")
@@ -635,6 +652,7 @@ object PhoneTools {
                 "read_webpage" -> com.masterchief.v2.web.Web.read(str("url") ?: return@executor "Missing url.", int("max_chars", 8000).coerceIn(500, 20000))
                 "storage_summary" -> PhoneData.storage(context)
                 "device_status" -> PhoneData.device(context)
+                "change_setting" -> SettingsControl.change(context, str("setting"), str("value"))
                 "find_setting" -> {
                     val idx = com.masterchief.v2.ui.screens.SystemsIndex
                     val hits = idx.search(str("problem") ?: "").take(5)
