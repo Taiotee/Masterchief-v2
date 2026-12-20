@@ -219,6 +219,13 @@ private fun Bubble(m: ChatMessage, accent: Color, name: String) {
                 Spacer(Modifier.height(10.dp))
                 com.masterchief.v2.ui.components.PhotoStrip(m.images)
             }
+            val panel = m.setting?.let { id -> SysPanel.entries.firstOrNull { it.name == id } }
+            if (panel != null) {
+                Spacer(Modifier.height(10.dp))
+                HoloButton("Open Systems → ${panel.title}", Modifier.fillMaxWidth(), accent = Spartan.Visorgold) {
+                    SettingsJump.open(panel)
+                }
+            }
         }
     }
 }

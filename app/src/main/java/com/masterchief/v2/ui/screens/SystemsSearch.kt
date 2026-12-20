@@ -48,7 +48,7 @@ object SystemsIndex {
         SysEntry("Backdrops — a picture behind each screen", SysPanel.BACKDROPS, "background wallpaper backdrop image picture theme look generate gallery darken"),
         SysEntry("Web search & online answers (on/off)", SysPanel.CONNECTIONS, "internet online web search google browse chatgpt research news"),
         SysEntry("Connections — switch each API on or off", SysPanel.CONNECTIONS, "api apis switch toggle disable enable off on openrouter gemini email prices news weather solana github network privacy block"),
-        SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm"),
+        SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm slow wrong answers dumb errors failing rate limit free smarter faster"),
         // Memory
         SysEntry("Learn from conversations", SysPanel.MEMORY, "remember memory facts"),
         SysEntry("Erase memories", SysPanel.MEMORY, "forget delete wipe"),
@@ -57,7 +57,7 @@ object SystemsIndex {
         SysEntry("Phone permissions (notifications, SMS, calendar, contacts, call log, files, usage, screen)", SysPanel.PHONE,
             "access grant permission notification text messages calendar contacts calls files photos location usage screen control accessibility dnd battery background"),
         SysEntry("Screen control (Master Chief operates apps)", SysPanel.PHONE, "accessibility tap type operate"),
-        SysEntry("Sending in apps — ask before sending", SysPanel.PHONE, "send message whatsapp sensitive approve"),
+        SysEntry("Sending in apps — ask before sending", SysPanel.PHONE, "send message whatsapp sensitive approve sent without asking confirm before"),
         SysEntry("Test sending in Muse", SysPanel.PHONE, "send test"),
         SysEntry("Last sends", SysPanel.PHONE, "history sent messages"),
         // Documents
@@ -73,8 +73,8 @@ object SystemsIndex {
         SysEntry("Morning briefing", SysPanel.AUTO, "daily brief weather news wake read aloud email it"),
         SysEntry("Wake-up time & bedtime", SysPanel.AUTO, "alarm sleep routine morning night"),
         SysEntry("City for weather", SysPanel.AUTO, "location forecast"),
-        SysEntry("Proactive nudges (Cortana speaks up)", SysPanel.AUTO, "suggestions hints proactive"),
-        SysEntry("Notifications — tidy & speak urgent ones", SysPanel.AUTO, "mute digest clean notification urgent"),
+        SysEntry("Proactive nudges (Cortana speaks up)", SysPanel.AUTO, "suggestions hints proactive too many interruptions annoying nags pops up keeps talking disturbing"),
+        SysEntry("Notifications — tidy & speak urgent ones", SysPanel.AUTO, "mute digest clean notification urgent too many noisy buzzing spam"),
         SysEntry("Reminders", SysPanel.AUTO, "remind alarms"),
         SysEntry("Routines", SysPanel.AUTO, "drive driving wake normal mode"),
         // Finance
@@ -110,29 +110,46 @@ object SystemsIndex {
         // Security
         SysEntry("Lock Spartan OS (app lock)", SysPanel.SECURITY, "lock pin fingerprint biometric"),
         SysEntry("Fingerprint to send", SysPanel.SECURITY, "biometric approve send"),
-        SysEntry("Voice signature (answer only my voice)", SysPanel.SECURITY, "voiceprint voice match lock enroll"),
+        SysEntry("Voice signature (answer only my voice)", SysPanel.SECURITY, "voiceprint voice match lock enroll tv television someone else other people strangers wakes waking up random answers others"),
         // Voice
-        SysEntry("Voice engine (natural / phone voice)", SysPanel.VOICE, "voice tts speak natural gemini robotic"),
+        SysEntry("Voice engine (natural / phone voice)", SysPanel.VOICE, "voice tts speak natural gemini robotic sounds weird strange slow delay offline"),
         SysEntry("Cortana & Chief voices", SysPanel.VOICE, "voice pitch speed rate choose"),
         SysEntry("Character effects", SysPanel.VOICE, "effect robot filter subtle full"),
-        SysEntry("Wake word", SysPanel.VOICE, "hey cortana hands free listen"),
-        SysEntry("Speak replies", SysPanel.VOICE, "read aloud talk"),
-        SysEntry("Keep listening after a reply", SysPanel.VOICE, "conversation continuous follow up"),
-        SysEntry("Talk over to interrupt", SysPanel.VOICE, "barge in interrupt"),
+        SysEntry("Wake word", SysPanel.VOICE, "hey cortana hands free listen not listening doesn't hear deaf ignores me wakes by itself false trigger mic microphone"),
+        SysEntry("Speak replies", SysPanel.VOICE, "read aloud talk too talkative quiet silent stop talking won't talk no sound mute voice"),
+        SysEntry("Keep listening after a reply", SysPanel.VOICE, "conversation continuous follow up keeps listening stops listening after answer"),
+        SysEntry("Talk over to interrupt", SysPanel.VOICE, "barge in interrupt cuts herself off stops mid sentence can't stop her"),
         // Look & feel
         SysEntry("Portraits (Cortana & Chief pictures)", SysPanel.PORTRAITS, "portrait avatar picture image generate gallery"),
-        SysEntry("Floating icons", SysPanel.INTERFACE, "bubble overlay over apps"),
-        SysEntry("Sound effects", SysPanel.INTERFACE, "sounds tones sfx"),
+        SysEntry("Floating icons", SysPanel.INTERFACE, "bubble overlay over apps icon in the way covering blocking hide missing disappeared gone"),
+        SysEntry("Sound effects", SysPanel.INTERFACE, "sounds tones sfx beeping noises annoying quiet"),
         SysEntry("Boot music & boot sequence", SysPanel.INTERFACE, "boot startup music song intro"),
-        SysEntry("Allow background (battery)", SysPanel.INTERFACE, "battery optimisation background killed"),
+        SysEntry("Allow background (battery)", SysPanel.INTERFACE, "battery optimisation background killed stops working closes by itself disappears dies sleeping coloros"),
         SysEntry("About / version", SysPanel.ABOUT, "version build"),
     )
 
-    /** Best matches first. Every word typed must appear somewhere (label, panel or keywords); prefix matches count. */
+    /**
+     * Best matches first. Every word typed must appear somewhere (label, panel or keywords); prefix matches count.
+     * When a whole sentence matches nothing that way ("Cortana keeps waking up when the TV is on"), falls back to
+     * the settings that share the most meaningful words with it.
+     */
     fun search(q: String): List<SysEntry> {
-        val words = q.lowercase().split(Regex("\\s+")).map { it.trim(',', '.', '?') }.filter { it.isNotBlank() }
+        val words = q.lowercase().split(Regex("\\s+")).map { it.trim(',', '.', '?', '!', '"', '\'') }.filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
-        return entries.mapNotNull { e ->
+        return strict(words).ifEmpty { if (words.size >= 3) loose(words) else emptyList() }
+    }
+
+    private val stop = setOf(
+        "the", "a", "an", "and", "or", "but", "is", "are", "was", "it", "its", "to", "of", "in", "on", "at", "for", "with",
+        "my", "me", "i", "im", "i'm", "she", "her", "he", "him", "you", "your", "when", "what", "why", "how", "can", "cant",
+        "can't", "do", "does", "dont", "don't", "doesnt", "not", "no", "too", "very", "keeps", "keep", "always", "every",
+        "time", "this", "that", "there", "be", "been", "get", "gets", "got", "make", "makes", "want", "need", "should",
+        "would", "could", "just", "still", "even", "so", "if", "from", "by", "up", "out", "off", "all", "any", "some",
+        "cortana", "chief", "spartan", "app", "phone", "setting", "settings", "change", "where", "find", "turn",
+    )
+
+    private fun strict(words: List<String>): List<SysEntry> =
+        entries.mapNotNull { e ->
             val label = e.label.lowercase()
             val hay = label + " " + e.panel.title.lowercase() + " " + e.words
             val tokens = hay.split(Regex("[^a-z0-9]+"))
@@ -140,7 +157,49 @@ object SystemsIndex {
             val score = words.sumOf { w -> (if (label.contains(w)) 3 else 0) + (if (label.startsWith(w)) 2 else 0) + (if (e.panel.title.lowercase().contains(w)) 1 else 0) }
             e to score
         }.sortedByDescending { it.second }.map { it.first }
+
+    private fun loose(words: List<String>): List<SysEntry> {
+        val keys = words.filter { it !in stop && it.length >= 2 }
+        if (keys.isEmpty()) return emptyList()
+        return entries.mapNotNull { e ->
+            val label = e.label.lowercase()
+            val tokens = (label + " " + e.panel.title.lowercase() + " " + e.words).split(Regex("[^a-z0-9']+")).filter { it.isNotBlank() }
+            val hits = keys.count { w -> tokens.any { t -> t == w || (w.length >= 4 && t.length >= 4 && (t.startsWith(w) || w.startsWith(t))) } }
+            if (hits == 0) null else e to hits * 3 + keys.count { label.contains(it) }
+        }.sortedByDescending { it.second }.take(5).map { it.first }
     }
+
+    /** Every setting, grouped by panel — what Cortana reads to work out which setting fixes a problem. */
+    fun guide(): String = entries.groupBy { it.panel }.entries.joinToString("\n") { (panel, list) ->
+        "${panel.name} (Systems → ${panel.title}): " + list.joinToString("; ") { it.label }
+    }
+
+    /** A panel by its id (VOICE) or title (Voice, "Phone Access"). */
+    fun panel(name: String?): SysPanel? {
+        val n = name?.trim()?.removePrefix("Systems")?.trim(' ', '→', '>', '-')?.trim() ?: return null
+        return SysPanel.entries.firstOrNull { it.name.equals(n, true) || it.title.equals(n, true) }
+            ?: SysPanel.entries.firstOrNull { it.title.contains(n, true) || n.contains(it.title, true) }
+    }
+}
+
+/**
+ * Taking the user to a setting. Cortana's open_setting tool [offer]s a panel; her reply then carries an
+ * "Open Systems → …" button. Tapping it (or the search jumping) calls [open]; the app switches to Systems,
+ * which scrolls to the panel, outlines it and calls [done].
+ */
+object SettingsJump {
+    private var offered: SysPanel? = null
+
+    @Synchronized fun offer(p: SysPanel) { offered = p }
+
+    /** The panel offered during this reply, if any (and forgets it). */
+    @Synchronized fun take(): SysPanel? = offered.also { offered = null }
+
+    val request = kotlinx.coroutines.flow.MutableStateFlow<SysPanel?>(null)
+
+    fun open(p: SysPanel) { request.value = p }
+
+    fun done() { request.value = null }
 }
 
 @Composable

@@ -141,6 +141,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val models by systems.models.collectAsState()
                 val toast by systems.toast.collectAsState()
                 val portraitStatus by systems.portraitStatus.collectAsState()
+                // A settings button in a chat reply: switch to Systems (the screen itself scrolls to the panel).
+                val settingsJump by com.masterchief.v2.ui.screens.SettingsJump.request.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(settingsJump) {
+                    if (settingsJump != null) { booted.value = true; go(Tab.SYSTEMS) }
+                }
                 val cropping by systems.cropping.collectAsState()
                 val voices by systems.voices.collectAsState()
                 val wakeModel by systems.wakeModel.collectAsState()

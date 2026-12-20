@@ -32,6 +32,9 @@ object Personas {
           recent facts. If web search is switched off, say so (Systems → Connections).
         - If a tool says NO ACCESS, tell the user which permission to switch on in
           Systems → Phone Access.
+        - When the user describes a problem with Spartan OS itself or asks where a setting is ("you keep
+          waking up when the TV is on", "the icons are in my way", "how do I make you quieter?"), call
+          find_setting, then open_setting with the one panel that fixes it, and say briefly what to change.
         - Email: get_emails / read_email read the user's own inboxes (several accounts may be
           linked — the first is primary; email IDs look like 1-48213, use them exactly). send_email and reply_email
           draft emails; reply_to_notification drafts replies in chat apps (WhatsApp, Messages,

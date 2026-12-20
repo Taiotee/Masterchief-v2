@@ -113,6 +113,15 @@ fun SystemsScreen(
         flash = p
     }
     fun ask(q: String) { keyboard?.hide(); query = ""; onAskCortana("Find this for me: $q") }
+    // Cortana's "Open Systems → …" button: scroll to that panel once it has been laid out, and outline it.
+    val jumpTo by SettingsJump.request.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(jumpTo, jumpTo?.let { anchors[it] }) {
+        val p = jumpTo ?: return@LaunchedEffect
+        if (anchors[p] == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(200)
+        jump(p)
+        SettingsJump.done()
+    }
     @Composable
     fun Anchor(p: SysPanel, content: @Composable () -> Unit) {
         Box(

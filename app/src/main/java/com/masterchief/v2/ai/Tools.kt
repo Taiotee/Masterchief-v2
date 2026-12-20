@@ -384,6 +384,23 @@ object PhoneTools {
             "Turn voice matching (wake word answers only the user's enrolled voice) on or off.",
             schema(Triple("on", "boolean", "true = only the user's voice, false = anyone"), required = listOf("on")), "listening"
         ),
+        ToolSpec(
+            "find_setting",
+            "Find which Spartan OS setting fixes a problem or does what the user wants (\"Cortana keeps waking up when the TV is on\", " +
+                "\"stop the icons covering my screen\", \"where do I change the voice?\"). Returns the closest matches and a map of every " +
+                "setting by panel. Then call open_setting so the user gets a button that takes them there.",
+            schema(Triple("problem", "string", "The user's problem or what they want to change, in their words"), required = listOf("problem")), "settings"
+        ),
+        ToolSpec(
+            "open_setting",
+            "Attach a button to your reply that opens Spartan OS → Systems at the right panel and outlines it. Use after find_setting. " +
+                "Pick the ONE panel that fixes the problem.",
+            schema(
+                Triple("panel", "string", "Panel id from find_setting, e.g. VOICE, SECURITY, PHONE, INTERFACE"),
+                Triple("setting", "string", "The setting inside that panel to change, e.g. 'Answer only my voice'"),
+                required = listOf("panel"),
+            ), "settings"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
@@ -618,6 +635,22 @@ object PhoneTools {
                 "read_webpage" -> com.masterchief.v2.web.Web.read(str("url") ?: return@executor "Missing url.", int("max_chars", 8000).coerceIn(500, 20000))
                 "storage_summary" -> PhoneData.storage(context)
                 "device_status" -> PhoneData.device(context)
+                "find_setting" -> {
+                    val idx = com.masterchief.v2.ui.screens.SystemsIndex
+                    val hits = idx.search(str("problem") ?: "").take(5)
+                    (if (hits.isEmpty()) "No direct keyword match — choose from the map below.\n"
+                    else "Closest matches:\n" + hits.joinToString("\n") { "- ${it.label} → ${it.panel.name} (Systems → ${it.panel.title})" } + "\n") +
+                        "\nEvery setting by panel:\n" + idx.guide() +
+                        "\n\nThen call open_setting with the panel id. If no setting fits, say so honestly instead of guessing."
+                }
+                "open_setting" -> {
+                    val panel = com.masterchief.v2.ui.screens.SystemsIndex.panel(str("panel"))
+                        ?: return@executor "Unknown panel '${str("panel")}'. Use a panel id from find_setting."
+                    com.masterchief.v2.ui.screens.SettingsJump.offer(panel)
+                    "A button that opens Systems → ${panel.title} is attached to your reply. In one or two short sentences tell the user " +
+                        "which setting to change there" + (str("setting")?.let { " (\"$it\")" } ?: "") +
+                        " and what to set it to. Say the path out loud too (Systems → ${panel.title}) in case they are not looking at the screen."
+                }
                 else -> "Unknown tool $name"
             }
         } catch (e: Exception) {

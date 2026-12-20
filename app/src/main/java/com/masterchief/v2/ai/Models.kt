@@ -42,7 +42,14 @@ data class ModelInfo(
     fun toChoice() = ModelChoice(provider, id, name)
 }
 
-data class ChatMessage(val fromUser: Boolean, val text: String, val meta: String? = null, val images: List<String> = emptyList())
+/** [setting]: a Systems panel id (e.g. VOICE) when the reply carries an "Open Systems → …" button. */
+data class ChatMessage(
+    val fromUser: Boolean,
+    val text: String,
+    val meta: String? = null,
+    val images: List<String> = emptyList(),
+    val setting: String? = null,
+)
 
 data class AiReply(val text: String, val model: ModelChoice, val usedBackup: Boolean)
 
