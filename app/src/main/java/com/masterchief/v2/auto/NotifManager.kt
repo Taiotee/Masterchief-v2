@@ -106,11 +106,13 @@ object NotifManager {
         }
     }
 
-    private fun saveStats(c: Context, force: Boolean = false) = synchronized(lock) {
-        val now = System.currentTimeMillis()
-        if (!force && now - statsSaved < 30_000) return
-        statsSaved = now
-        runCatching { File(c.filesDir, "notif_learn.json").writeText(stats(c).toString()) }
+    private fun saveStats(c: Context, force: Boolean = false) {
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            if (!force && now - statsSaved < 30_000) return
+            statsSaved = now
+            runCatching { File(c.filesDir, "notif_learn.json").writeText(stats(c).toString()) }
+        }
     }
 
     private fun app(c: Context, pkg: String): JSONObject = synchronized(lock) {
