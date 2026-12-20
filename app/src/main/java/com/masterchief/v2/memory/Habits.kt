@@ -26,7 +26,7 @@ object Habits {
     private fun hm(minutes: Int) = "%d:%02d".format(minutes / 60 % 24, minutes % 60)
 
     fun apps(context: Context, days: Int): String {
-        if (!usageGranted(context)) return "NO ACCESS: Usage access is off. Tell the user to enable it in Spartan OS → Systems → Phone Access → App usage."
+        if (!usageGranted(context)) return "NO ACCESS: Usage access is off. Tell the user to enable it in Spartan OS → Systems → Permissions & startup → Phone Access → App usage."
         val usm = context.getSystemService(UsageStatsManager::class.java)
         val end = System.currentTimeMillis()
         val start = end - days * 86_400_000L

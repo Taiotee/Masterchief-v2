@@ -33,7 +33,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Systems → After a restart: is Spartan coming back by itself, and how to make sure it does. */
+/** Systems → Permissions & startup → After a restart: is Spartan coming back by itself, and how to make sure it does. */
 @Composable
 fun RestartPanel() {
     val context = LocalContext.current
@@ -98,7 +98,7 @@ fun RestartPanel() {
         if (!overlay) {
             Spacer(Modifier.height(6.dp))
             Text(
-                "Also allow \"Display over other apps\" (Systems → Interface → floating icons): after a restart Android only lets Spartan " +
+                "Also allow \"Display over other apps\" (Systems → Look & feel → floating icons): after a restart Android only lets Spartan " +
                     "use the microphone once it can show a window, so without it the wake word waits until you open Spartan.",
                 style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold
             )

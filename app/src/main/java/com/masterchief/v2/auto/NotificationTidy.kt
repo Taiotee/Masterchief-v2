@@ -111,7 +111,7 @@ object NotificationTidy {
     // ---------------------------------------------------------------- tools
 
     fun clear(context: Context, app: String?): String {
-        val l = listener ?: return "NO ACCESS: notification access is off (Systems → Phone Access)."
+        val l = listener ?: return "NO ACCESS: notification access is off (Systems → Permissions & startup → Phone Access)."
         val active = l.activeNotifications.orEmpty().filter { it.isClearable && it.packageName != context.packageName }
         val target = if (app.isNullOrBlank()) active else {
             val pkg = com.masterchief.v2.phone.Apps.find(context, app)?.pkg

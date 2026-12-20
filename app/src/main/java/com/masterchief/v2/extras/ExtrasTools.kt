@@ -52,7 +52,7 @@ object ExtrasTools {
         ToolSpec("update_brain", "Fetch the latest scam patterns / blocked domains without reinstalling.", schema(), "updates"),
         ToolSpec("create_skill",
             "Draft a new skill the user is teaching you: a trigger phrase and the steps to carry out (in plain words, each doable with your tools). " +
-                "Optional daily time. It stays inactive until the USER approves it in Systems → Updates & Skills — you cannot approve it.",
+                "Optional daily time. It stays inactive until the USER approves it in Systems → Updates & developer — you cannot approve it.",
             schema(
                 Triple("name", "string", "Short name, e.g. Wind down"),
                 Triple("trigger", "string", "Phrase that runs it, e.g. 'wind down'"),

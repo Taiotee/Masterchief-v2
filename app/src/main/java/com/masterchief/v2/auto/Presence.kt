@@ -212,7 +212,7 @@ object ScreenAccess {
         Presence.notify(
             c, "Screen control was switched off",
             "The phone switched off Spartan's screen control (it does this when it closes apps in the background). " +
-                "Tap, then switch on Spartan OS — screen control. To make Spartan bring it back by itself, see Systems → After a restart.",
+                "Tap, then switch on Spartan OS — screen control. To make Spartan bring it back by itself, see Systems → Permissions & startup → After a restart.",
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         )
     }

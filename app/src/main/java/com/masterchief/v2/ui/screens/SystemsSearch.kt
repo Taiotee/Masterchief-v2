@@ -32,7 +32,36 @@ import com.masterchief.v2.ui.theme.Spartan
 enum class SysPanel(val title: String) {
     PROVIDERS("AI Providers"), CONNECTIONS("Connections"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
     AUTO("Automations"), RESTART("After a restart"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
-    SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), BACKDROPS("Backdrops"), INTERFACE("Interface"), ABOUT("About"),
+    SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), BACKDROPS("Backdrops"), INTERFACE("Floating icons & start-up"), ABOUT("About"),
+    SOUND("Sound effects & music"), BACKGROUND("Run in background");
+
+    val group: SysGroup get() = SysGroup.entries.first { this in it.panels }
+
+    /** "Systems → Voice & sound → Voice" */
+    val path: String get() = if (group.panels.size == 1) "Systems → ${group.title}" else "Systems → ${group.title} → $title"
+}
+
+/**
+ * The Systems screen's pages. The main page shows quick switches and one row per group; each row opens a
+ * page holding only that group's panels. [more] groups are listed apart, below the settings.
+ */
+enum class SysGroup(val title: String, val subtitle: String, val panels: List<SysPanel>, val more: Boolean = false) {
+    AI("AI & memory", "Providers and keys, model per role, connections, memory",
+        listOf(SysPanel.CORE, SysPanel.PROVIDERS, SysPanel.CONNECTIONS, SysPanel.MEMORY)),
+    VOICE("Voice & sound", "Voices, wake word, listening, sound effects, boot music",
+        listOf(SysPanel.VOICE, SysPanel.SOUND)),
+    AUTO("Automations", "Briefing, routines, reminders, nudges, email alerts, clean-up",
+        listOf(SysPanel.AUTO, SysPanel.EMAIL, SysPanel.DOCS, SysPanel.CLEAN)),
+    SECURITY("Security & privacy", "App lock, fingerprint, voice signature",
+        listOf(SysPanel.SECURITY)),
+    LOOK("Look & feel", "Floating icons, boot sequence, backdrops, portraits",
+        listOf(SysPanel.INTERFACE, SysPanel.BACKDROPS, SysPanel.PORTRAITS)),
+    ACCESS("Permissions & startup", "What Spartan may use, running in the background, after a restart",
+        listOf(SysPanel.PHONE, SysPanel.BACKGROUND, SysPanel.RESTART)),
+    FINANCE("Finance", "Markets, wallet, spending, budgets", listOf(SysPanel.FINANCE), more = true),
+    EXTRAS("Extras", "Scam shield, caller announce, recorder, lost phone, wellbeing, assistant", listOf(SysPanel.EXTRAS), more = true),
+    UPDATES("Updates & developer", "Updates, skills, crash reports, self-build", listOf(SysPanel.UPDATES), more = true),
+    ABOUT("About", "Version and device", listOf(SysPanel.ABOUT), more = true),
 }
 
 /** One findable setting: what it's called, where it lives, and other words people might search for. */
@@ -122,9 +151,10 @@ object SystemsIndex {
         // Look & feel
         SysEntry("Portraits (Cortana & Chief pictures)", SysPanel.PORTRAITS, "portrait avatar picture image generate gallery"),
         SysEntry("Floating icons", SysPanel.INTERFACE, "bubble overlay over apps icon in the way covering blocking hide missing disappeared gone"),
-        SysEntry("Sound effects", SysPanel.INTERFACE, "sounds tones sfx beeping noises annoying quiet"),
-        SysEntry("Boot music & boot sequence", SysPanel.INTERFACE, "boot startup music song intro"),
-        SysEntry("Allow background (battery)", SysPanel.INTERFACE, "battery optimisation background killed stops working closes by itself disappears dies sleeping coloros"),
+        SysEntry("Sound effects", SysPanel.SOUND, "sounds tones sfx beeping noises annoying quiet"),
+        SysEntry("Boot music & theme tones", SysPanel.SOUND, "boot startup music song intro tones"),
+        SysEntry("Boot sequence (animated start-up)", SysPanel.INTERFACE, "boot startup animation intro slow skip"),
+        SysEntry("Allow background (battery)", SysPanel.BACKGROUND, "battery optimisation background killed stops working closes by itself disappears dies sleeping coloros"),
         SysEntry("About / version", SysPanel.ABOUT, "version build"),
     )
 
@@ -171,7 +201,7 @@ object SystemsIndex {
 
     /** Every setting, grouped by panel — what Cortana reads to work out which setting fixes a problem. */
     fun guide(): String = entries.groupBy { it.panel }.entries.joinToString("\n") { (panel, list) ->
-        "${panel.name} (Systems → ${panel.title}): " + list.joinToString("; ") { it.label }
+        "${panel.name} (${panel.path}): " + list.joinToString("; ") { it.label }
     }
 
     /** A panel by its id (VOICE) or title (Voice, "Phone Access"). */
@@ -236,7 +266,7 @@ fun SystemsSearchResults(query: String, results: List<SysEntry>, onPick: (SysEnt
             items(results.take(12)) { e ->
                 Column(Modifier.fillMaxWidth().clickable { onPick(e) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(e.label, style = MaterialTheme.typography.bodyMedium, color = Spartan.Text)
-                    Text("Systems → ${e.panel.title}", style = MaterialTheme.typography.bodySmall, color = Spartan.Holo)
+                    Text(e.panel.path, style = MaterialTheme.typography.bodySmall, color = Spartan.Holo)
                 }
             }
             item {

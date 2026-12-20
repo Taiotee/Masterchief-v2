@@ -108,7 +108,7 @@ object Updater {
     /** Checks for a newer build; tells the user (never installs by itself). */
     suspend fun check(c: Context, notify: Boolean): String {
         val r = latest() ?: return ("Couldn't reach GitHub to check for updates." +
-            (if (!com.masterchief.v2.selfbuild.SelfBuild.hasToken(c)) " If the repo is private, add your GitHub token in Systems → Updates & Skills." else "")).also { status(c, it) }
+            (if (!com.masterchief.v2.selfbuild.SelfBuild.hasToken(c)) " If the repo is private, add your GitHub token in Systems → Updates & developer." else "")).also { status(c, it) }
         if (r.number <= current()) return "You're on the latest version (v${BuildConfig.VERSION_NAME}).".also { status(c, it) }
         val msg = "Update ${r.tag} is ready (you have v${BuildConfig.VERSION_NAME}). What's new: ${r.notes.lineSequence().firstOrNull { it.isNotBlank() } ?: "improvements"}"
         status(c, msg)
@@ -116,11 +116,11 @@ object Updater {
         if (notify && p.getInt("notified", 0) != r.number) {
             p.edit().putInt("notified", r.number).apply()
             com.masterchief.v2.finance.MoneyWatch.notify(
-                c, "⬆ Spartan OS ${r.tag} available", "${r.notes.take(300)}\nOpen Systems → Updates to install.", 53000, Sfx.NUDGE,
+                c, "⬆ Spartan OS ${r.tag} available", "${r.notes.take(300)}\nOpen Systems → Updates & developer to install.", 53000, Sfx.NUDGE,
                 ask = "What's new in Spartan OS ${r.tag}, and should I install it?", channel = "updates", channelName = "Updates",
             )
         }
-        return "$msg\nAsk me to install it, or tap Install in Systems → Updates."
+        return "$msg\nAsk me to install it, or tap Install in Systems → Updates & developer."
     }
 
     private fun ownSigners(c: Context): Set<String> = signers(c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_SIGNING_CERTIFICATES))

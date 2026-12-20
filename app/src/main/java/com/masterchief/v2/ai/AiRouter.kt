@@ -8,7 +8,7 @@ class AiRouter(private val settings: SettingsRepository) {
 
     fun providerFor(provider: Provider, s: SpartanSettings): AiProvider {
         val api = ApiSwitch.forProvider(provider)
-        if (!ApiSwitch.on(api)) throw AiException("${api.label} is switched off (Systems → Connections)")
+        if (!ApiSwitch.on(api)) throw AiException("${api.label} is switched off (Systems → AI & memory → Connections)")
         return connect(provider, s)
     }
 

@@ -224,7 +224,7 @@ object Ledger {
 
     /** Reads bank alert texts from the SMS inbox (default: the last 120 days; then only what's new). */
     suspend fun scanSms(c: Context, days: Int? = null): String = withContext(Dispatchers.IO) {
-        if (!Capability.SMS.granted(c)) return@withContext "NO ACCESS: text messages are off (Systems → Phone Access → SMS)."
+        if (!Capability.SMS.granted(c)) return@withContext "NO ACCESS: text messages are off (Systems → Permissions & startup → Phone Access → SMS)."
         val prefs = c.getSharedPreferences(PREFS, 0)
         val since = if (days != null) System.currentTimeMillis() - days * 86_400_000L
         else prefs.getLong("sms_scanned_to", System.currentTimeMillis() - 120 * 86_400_000L)

@@ -59,7 +59,7 @@ object StorageAdvisor {
     // ---------------------------------------------------------------- analysis
 
     suspend fun analyze(context: Context): String = withContext(Dispatchers.IO) {
-        if (!Capability.FILES.granted(context)) return@withContext "NO ACCESS: All files permission is off (Systems → Phone Access)."
+        if (!Capability.FILES.granted(context)) return@withContext "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         val now = System.currentTimeMillis()
         val found = Junk.entries.associateWith { mutableListOf<File>() }
         val topFolders = HashMap<String, Long>()
@@ -167,7 +167,7 @@ object StorageAdvisor {
     // ---------------------------------------------------------------- cleaning
 
     suspend fun clean(context: Context, keys: List<String>): String {
-        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Phone Access)."
+        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         val wanted = keys.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val out = StringBuilder()
         if ("duplicates" in wanted) out.append(Duplicates.clean(context, null, 1024)).append("\n")

@@ -160,7 +160,7 @@ object BackdropStore {
     /** Generates an original tall backdrop for [s] with the user's Gemini or OpenRouter key. */
     suspend fun generate(c: Context, s: Screen, extra: String = "") {
         val set = SpartanApp.instance.settings.current()
-        val provider = ImageGen.available(set) ?: throw AiException("Add a Gemini or OpenRouter key first (Systems → AI Providers)")
+        val provider = ImageGen.available(set) ?: throw AiException("Add a Gemini or OpenRouter key first (Systems → AI & memory → AI Providers)")
         val prompt = "Cinematic vertical phone wallpaper, 9:16 portrait orientation: ${s.prompt}" +
             (if (extra.isNotBlank()) ". $extra" else "") +
             ". Moody dark blue and teal palette, lots of dark negative space so text panels can sit on top, volumetric light, " +

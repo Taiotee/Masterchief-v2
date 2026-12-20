@@ -29,7 +29,7 @@ object Docs {
     }
 
     suspend fun find(context: Context, query: String, limit: Int): String {
-        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off. Tell the user to enable it in Spartan OS → Systems → Phone Access."
+        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off. Tell the user to enable it in Spartan OS → Systems → Permissions & startup → Phone Access."
         val n = limit.coerceIn(1, 25)
         val hits = DocIndex.search(context, query, n)
         val names = PhoneData.searchFiles(context, query.trim(), n)
@@ -40,7 +40,7 @@ object Docs {
         }
         if (!names.startsWith("No files")) sb.append("\nFILES WITH THAT IN THEIR NAME:\n").append(names)
         if (sb.isEmpty()) sb.append("Nothing found for \"$query\". Try other keywords (synonyms, the sender, a month, an amount).")
-        if (DocIndex.count(context) == 0) sb.append("\n(Note: the document index is still empty, so only file names were searched. It builds in the background; the user can tap Index now in Systems → Documents.)")
+        if (DocIndex.count(context) == 0) sb.append("\n(Note: the document index is still empty, so only file names were searched. It builds in the background; the user can tap Index now in Systems → Automations → Documents & Photos.)")
         return sb.toString().trim()
     }
 

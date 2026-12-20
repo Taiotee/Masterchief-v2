@@ -213,7 +213,7 @@ class FloatingBubbleService : Service() {
                         if (rejects.size >= 2) {
                             val pct = ((1 - d) * 100).toInt().coerceIn(0, 100)
                             val need = ((1 - lim) * 100).toInt().coerceIn(0, 100)
-                            showCaption(Persona.CORTANA, "VOICE NOT RECOGNISED", "Match $pct% — needs $need%. Tap to open, then set Strictness lower (Systems → Identity & Security) or re-record.")
+                            showCaption(Persona.CORTANA, "VOICE NOT RECOGNISED", "Match $pct% — needs $need%. Tap to open, then set Strictness lower (Systems → Security & privacy) or re-record.")
                             hideCaptionLater(6000)
                         }
                     },
@@ -270,7 +270,7 @@ class FloatingBubbleService : Service() {
                 app.conversation.setHolo(p, HoloState.IDLE)
                 if (!ran && !settings.voice.liveFallback) {
                     app.sounds.play(Sfx.ERROR)
-                    showCaption(p, "GEMINI LIVE COULDN'T START", "${com.masterchief.v2.voice.LiveTalk.lastError}. Try again, or choose the standard engine in Systems → Voice.")
+                    showCaption(p, "GEMINI LIVE COULDN'T START", "${com.masterchief.v2.voice.LiveTalk.lastError}. Try again, or choose the standard engine in Systems → Voice & sound → Voice.")
                     hideCaptionLater(6000)
                     return
                 }
@@ -283,7 +283,7 @@ class FloatingBubbleService : Service() {
                 }
             } else if (settings.voice.liveVoice && !settings.voice.liveFallback) {
                 app.sounds.play(Sfx.ERROR)
-                showCaption(p, "GEMINI LIVE CAN'T START", "${com.masterchief.v2.voice.LiveTalk.whyNot(this)}. Or choose the standard engine in Systems → Voice.")
+                showCaption(p, "GEMINI LIVE CAN'T START", "${com.masterchief.v2.voice.LiveTalk.whyNot(this)}. Or choose the standard engine in Systems → Voice & sound → Voice.")
                 hideCaptionLater(6000)
                 return
             }

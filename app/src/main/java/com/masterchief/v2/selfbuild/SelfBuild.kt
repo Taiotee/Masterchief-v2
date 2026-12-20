@@ -118,7 +118,7 @@ object SelfBuild {
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
     private suspend fun gh(c: Context, method: String, path: String, body: JSONObject? = null, raw: Boolean = false): String = withContext(Dispatchers.IO) {
-        val t = token(c).ifEmpty { throw IllegalStateException("No GitHub token — add one in Systems → Updates & Skills.") }
+        val t = token(c).ifEmpty { throw IllegalStateException("No GitHub token — add one in Systems → Updates & developer.") }
         val req = Request.Builder().url(if (path.startsWith("http")) path else "${Repo.API}/$path")
             .header("Authorization", "Bearer $t")
             .header("Accept", if (raw) "application/vnd.github.raw" else "application/vnd.github+json")
@@ -154,9 +154,9 @@ object SelfBuild {
     // ------------------------------------------------------------------ propose
 
     fun propose(c: Context, request: String): String {
-        if (!hasToken(c)) return "NO ACCESS: self-build needs a GitHub token. Ask the user to add one in Systems → Updates & Skills (it's explained there)."
+        if (!hasToken(c)) return "NO ACCESS: self-build needs a GitHub token. Ask the user to add one in Systems → Updates & developer (it's explained there)."
         val s = load(c)
-        if (s.phase in setOf("working", "building", "fixing")) return "A change is already in progress (${s.phase}): “${s.request}”. Wait for it, or reject it in Systems → Updates & Skills."
+        if (s.phase in setOf("working", "building", "fixing")) return "A change is already in progress (${s.phase}): “${s.request}”. Wait for it, or reject it in Systems → Updates & developer."
         if (s.phase == "ready") return "A built change is waiting for the user's review: “${s.summary}”. They need to approve or reject it first."
         set(c) { State(phase = "working", request = request.trim(), log = listOf("Request: ${request.trim()}")) }
         scope.launch {
@@ -168,7 +168,7 @@ object SelfBuild {
             } finally { lock.unlock() }
         }
         return "Started. I'm writing the change and GitHub will build it on a side branch — this takes about 5–15 minutes. " +
-            "Nothing changes on the phone until the user reviews and approves it in Systems → Updates & Skills. I'll send a notification when it's ready."
+            "Nothing changes on the phone until the user reviews and approves it in Systems → Updates & developer. I'll send a notification when it's ready."
     }
 
     private val SYSTEM = """You are the engineer of Spartan OS, an Android app (Kotlin, Jetpack Compose, Material 3, minSdk 30, compileSdk 34,
@@ -313,7 +313,7 @@ Each search text must appear EXACTLY ONCE in its file. Keep edits minimal.""")
         if (run.optString("conclusion") == "success") {
             set(c) { it.copy(phase = "ready") }
             log(c, "✓ Built successfully.")
-            notify(c, "⚙ Change ready for review", "${s.summary}\nOpen Systems → Updates & Skills to approve or reject.", Sfx.MISSION_DONE)
+            notify(c, "⚙ Change ready for review", "${s.summary}\nOpen Systems → Updates & developer to approve or reject.", Sfx.MISSION_DONE)
             return true
         }
         // Failed: read the errors and try to fix, a few times.
@@ -384,10 +384,10 @@ Each search text must appear EXACTLY ONCE in its file. Keep edits minimal.""")
 
     fun statusText(c: Context): String {
         val s = load(c)
-        if (s.phase == "idle") return "No self-build changes yet." + if (!hasToken(c)) " (A GitHub token is needed — Systems → Updates & Skills.)" else ""
+        if (s.phase == "idle") return "No self-build changes yet." + if (!hasToken(c)) " (A GitHub token is needed — Systems → Updates & developer.)" else ""
         return "SELF-BUILD: ${s.phase.uppercase()}\nRequest: ${s.request}\n" + (if (s.summary.isNotBlank()) "Change: ${s.summary}\n" else "") +
             "Log:\n" + s.log.takeLast(8).joinToString("\n") +
-            (if (s.phase == "ready") "\n\nWaiting for the user to approve or reject it in Systems → Updates & Skills (you can't approve it)." else "")
+            (if (s.phase == "ready") "\n\nWaiting for the user to approve or reject it in Systems → Updates & developer (you can't approve it)." else "")
     }
 
     private fun notify(c: Context, title: String, text: String, sfx: Sfx) =

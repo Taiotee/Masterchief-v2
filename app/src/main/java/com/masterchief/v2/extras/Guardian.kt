@@ -225,7 +225,7 @@ object Wellbeing {
     }
 
     fun screenTime(c: Context, days: Int): String {
-        if (!com.masterchief.v2.memory.Habits.usageGranted(c)) return "NO ACCESS: screen time needs App usage access (Systems → Phone Access)."
+        if (!com.masterchief.v2.memory.Habits.usageGranted(c)) return "NO ACCESS: screen time needs App usage access (Systems → Permissions & startup → Phone Access)."
         val usm = c.getSystemService(android.app.usage.UsageStatsManager::class.java)
         val end = System.currentTimeMillis()
         val cal = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); add(java.util.Calendar.DAY_OF_YEAR, -(days.coerceIn(1, 14) - 1)) }

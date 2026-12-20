@@ -51,7 +51,7 @@ object Web {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     fun requireOn() {
-        if (!ApiSwitch.on(ApiSwitch.Api.WEB)) throw AiException("Web search is switched off (Systems → Connections)")
+        if (!ApiSwitch.on(ApiSwitch.Api.WEB)) throw AiException("Web search is switched off (Systems → AI & memory → Connections)")
     }
 
     // ---------------------------------------------------------------- answers

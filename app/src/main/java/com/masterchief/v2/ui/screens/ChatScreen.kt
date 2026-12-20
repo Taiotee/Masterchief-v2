@@ -223,7 +223,7 @@ private fun Bubble(m: ChatMessage, accent: Color, name: String) {
             val panel = m.setting?.let { id -> SysPanel.entries.firstOrNull { it.name == id } }
             if (panel != null) {
                 Spacer(Modifier.height(10.dp))
-                HoloButton("Open Systems → ${panel.title}", Modifier.fillMaxWidth(), accent = Spartan.Visorgold) {
+                HoloButton("Open ${panel.title} settings  ›", Modifier.fillMaxWidth(), accent = Spartan.Visorgold) {
                     SettingsJump.open(panel)
                 }
             }

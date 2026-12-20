@@ -84,7 +84,7 @@ object SendFlow {
     // ---------------- the flow ----------------
 
     const val NO_ACCESS =
-        "NO ACCESS: Screen control is off. Tell the user to switch on Spartan OS in Systems → Phone Access → Screen control " +
+        "NO ACCESS: Screen control is off. Tell the user to switch on Spartan OS in Systems → Permissions & startup → Phone Access → Screen control " +
             "(Android Accessibility settings)."
     const val STOPPED = "MISSION STOPPED BY THE USER. Do not continue; tell the user you stopped and what was done so far."
 

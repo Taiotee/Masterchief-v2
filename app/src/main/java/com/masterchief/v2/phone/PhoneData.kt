@@ -36,7 +36,7 @@ object PhoneData {
     private fun Cursor.int(col: String): Int = getColumnIndex(col).let { if (it >= 0) getInt(it) else 0 }
 
     private fun noAccess(c: Capability) =
-        "NO ACCESS: ${c.label} permission is off. Tell the user to enable it in Spartan OS → Systems → Phone Access."
+        "NO ACCESS: ${c.label} permission is off. Tell the user to enable it in Spartan OS → Systems → Permissions & startup → Phone Access."
 
     // ---------------- notifications ----------------
 

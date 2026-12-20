@@ -268,7 +268,7 @@ object SmartClean {
 
     /** Runs the whole smart clean. [manual] = the user asked (runs even when switched off or the battery is lowish). */
     suspend fun run(c: Context, manual: Boolean = false): String = withContext(Dispatchers.IO) {
-        if (!Capability.FILES.granted(c)) return@withContext "NO ACCESS: All files permission is off (Systems → Phone Access)."
+        if (!Capability.FILES.granted(c)) return@withContext "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         if (!manual && !enabled(c)) return@withContext "Smart clean is switched off."
         if (!lock.tryLock()) return@withContext "Smart clean is already running."
         try {
@@ -327,7 +327,7 @@ object SmartClean {
                     val byKind = binned.groupingBy { it.kind }.eachCount()
                     append("Moved ${binned.size} file(s) (${PhoneData.size(binBytes)}) to the Spartan Bin: " +
                         byKind.entries.joinToString(", ") { (k, n) -> "$n × " + (runCatching { Kind.valueOf(k).label.substringBefore(" (") }.getOrDefault(k)).lowercase() } +
-                        ". They stay $KEEP_DAYS days — restore any in Systems → Smart Clean.")
+                        ". They stay $KEEP_DAYS days — restore any in Systems → Automations → Smart Clean.")
                 }
                 if (note.isNotBlank()) append(" ").append(note)
             }.trim()
@@ -661,7 +661,7 @@ object SmartClean {
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Smart clean")
                 .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text + "\nSystems → Smart Clean to review or restore."))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text + "\nSystems → Automations → Smart Clean to review or restore."))
                 .setContentIntent(open).setAutoCancel(true).build()
         )
     }

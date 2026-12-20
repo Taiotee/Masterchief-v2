@@ -47,7 +47,7 @@ object Listening {
 
     suspend fun start(context: Context): String {
         setPaused(context, 0)
-        if (WakeWord.state.value != WakeWord.ModelState.Ready) return "The wake word engine isn't installed yet — install it in Systems → Voice."
+        if (WakeWord.state.value != WakeWord.ModelState.Ready) return "The wake word engine isn't installed yet — install it in Systems → Voice & sound → Voice."
         val repo = SpartanApp.instance.settings
         repo.setVoice(repo.current().voice.copy(wakeWord = true))
         FloatingBubbleService.start(context)
@@ -79,7 +79,7 @@ object Listening {
         if (on) {
             VoicePrint.refresh(context)
             if (VoicePrint.print.value == null)
-                return "I don't have your voiceprint yet — record it in Systems → Identity & Security (Record my voice), then I can match it."
+                return "I don't have your voiceprint yet — record it in Systems → Security & privacy (Record my voice), then I can match it."
         }
         repo.setSecurity(sec.copy(voiceLock = on))
         return if (on) "Voice matching on — I'll only answer your voice." else "Voice matching off — I'll answer anyone who says my name."

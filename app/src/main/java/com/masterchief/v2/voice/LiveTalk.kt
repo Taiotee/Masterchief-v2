@@ -90,9 +90,9 @@ object LiveTalk {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             "Spartan doesn't have microphone permission"
         else if (!com.masterchief.v2.ai.ApiSwitch.on(com.masterchief.v2.ai.ApiSwitch.Api.GEMINI))
-            "Google Gemini is switched off (Systems → Connections)"
+            "Google Gemini is switched off (Systems → AI & memory → Connections)"
         else if (runCatching { SpartanApp.instance.settings.current().geminiKey.isBlank() }.getOrDefault(true))
-            "no Gemini key is set (Systems → AI)"
+            "no Gemini key is set (Systems → AI & memory → AI Providers)"
         else "it's paused after a failure; try again in a minute"
 
     suspend fun usable(context: Context, settings: VoiceSettings): Boolean {
@@ -591,7 +591,7 @@ object LiveTalk {
         val sb = StringBuilder()
         fun line(s: String) { sb.append(s).append('\n'); onStatus(sb.toString().trim()) }
         val key = app.settings.current().geminiKey
-        if (key.isBlank()) return "✗ No Gemini API key (Systems → AI Providers)."
+        if (key.isBlank()) return "✗ No Gemini API key (Systems → AI & memory → AI Providers)."
         line("✓ Gemini key present")
         val reach = runCatching { Http.get(MODELS, mapOf("x-goog-api-key" to key)) }.exceptionOrNull()
         if (reach != null) {

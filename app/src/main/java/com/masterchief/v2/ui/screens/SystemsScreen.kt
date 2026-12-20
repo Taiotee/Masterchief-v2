@@ -1,6 +1,7 @@
 package com.masterchief.v2.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,6 +79,14 @@ fun SystemsScreen(
 ) {
     var picking by remember { mutableStateOf<Role?>(null) }
 
+    // ---------------- pages: the main page (quick switches + groups) or one group's page
+    var group by rememberSaveable { mutableStateOf<SysGroup?>(null) }
+    val scroll = remember(group) { androidx.compose.foundation.ScrollState(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val anchors = remember { androidx.compose.runtime.mutableStateMapOf<SysPanel, Int>() }
+    var flash by remember { mutableStateOf<SysPanel?>(null) }
+    var pendingJump by remember { mutableStateOf<SysPanel?>(null) }
+
     if (cropping != null) {
         CropScreen(cropping.first, cropping.second, onCropSave, onCropCancel)
         return
@@ -96,12 +106,11 @@ fun SystemsScreen(
         return
     }
 
+
+    if (group != null) BackHandler { group = null }
+
     // ---------------- search: jump to any setting, or hand the question to Cortana
     var query by rememberSaveable { mutableStateOf("") }
-    val scroll = rememberScrollState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val anchors = remember { androidx.compose.runtime.mutableStateMapOf<SysPanel, Int>() }
-    var flash by remember { mutableStateOf<SysPanel?>(null) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val results = remember(query) { SystemsIndex.search(query) }
@@ -109,16 +118,24 @@ fun SystemsScreen(
     fun jump(p: SysPanel) {
         keyboard?.hide(); query = ""
         com.masterchief.v2.SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.SCAN, 0.5f)
-        scope.launch { scroll.animateScrollTo(((anchors[p] ?: 0) - 24).coerceAtLeast(0)) }
+        group = p.group
+        pendingJump = p
+    }
+    // Scroll to the panel once its page has been laid out, then outline it.
+    androidx.compose.runtime.LaunchedEffect(pendingJump, group, pendingJump?.let { anchors[it] }) {
+        val p = pendingJump ?: return@LaunchedEffect
+        if (group != p.group) return@LaunchedEffect
+        val y = anchors[p] ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(120)
+        scroll.animateScrollTo((y - 24).coerceAtLeast(0))
         flash = p
+        pendingJump = null
     }
     fun ask(q: String) { keyboard?.hide(); query = ""; onAskCortana("Find this for me: $q") }
-    // Cortana's "Open Systems → …" button: scroll to that panel once it has been laid out, and outline it.
+    // Cortana's "Open … settings" button.
     val jumpTo by SettingsJump.request.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(jumpTo, jumpTo?.let { anchors[it] }) {
+    androidx.compose.runtime.LaunchedEffect(jumpTo) {
         val p = jumpTo ?: return@LaunchedEffect
-        if (anchors[p] == null) return@LaunchedEffect
-        kotlinx.coroutines.delay(200)
         jump(p)
         SettingsJump.done()
     }
@@ -131,9 +148,174 @@ fun SystemsScreen(
         ) { content() }
     }
 
+    @Composable
+    fun Panel(p: SysPanel) {
+        when (p) {
+            SysPanel.PROVIDERS -> {
+                HudPanel(title = "AI Providers", accent = Spartan.HoloViolet) {
+                    ProviderRow(Provider.OPENROUTER, settings.openRouterKey, "OpenRouter API key (sk-or-…)", true, models, onSaveKey, onFetch)
+                    Spacer(Modifier.height(14.dp))
+                    ProviderRow(Provider.GEMINI, settings.geminiKey, "Gemini API key (from Google AI Studio)", true, models, onSaveKey, onFetch)
+                    Spacer(Modifier.height(14.dp))
+                    ProviderRow(Provider.LOCAL, settings.localServerUrl, "Server address, e.g. 192.168.1.20:11434", false, models, onSaveKey, onFetch)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Local AI: run Ollama or LM Studio on a computer on your Wi-Fi and enter its address. On-phone models arrive in a later update.",
+                        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                    )
+                }
+
+            }
+            SysPanel.CORE -> {
+                HudPanel(title = "AI Core — model per role", accent = Spartan.Holo) {
+                    Role.entries.forEach { r ->
+                        val c = settings.choices[r]
+                        Column(
+                            Modifier.fillMaxWidth().clickable { picking = r }.padding(vertical = 8.dp)
+                        ) {
+                            Text(r.label.uppercase(), style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+                            Text(r.description, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                            Text(
+                                c?.let { "▸ ${it.provider.label} · ${it.label}" } ?: "▸ No model assigned",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (c == null) Spartan.Visorgold else Spartan.Text
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            HoloButton(
+                                if (c == null) "Choose model" else "Change model",
+                                Modifier.fillMaxWidth(),
+                                accent = if (c == null) Spartan.Visorgold else Spartan.Holo,
+                                filled = c == null,
+                            ) { picking = r }
+                        }
+                    }
+                }
+
+            }
+            SysPanel.CONNECTIONS -> ConnectionsPanel()
+            SysPanel.MEMORY -> MemoryPanel()
+            SysPanel.PHONE -> PhoneAccessPanel()
+            SysPanel.DOCS -> DocumentsPanel()
+            SysPanel.CLEAN -> SmartCleanPanel()
+            SysPanel.AUTO -> AutomationsPanel()
+            SysPanel.RESTART -> RestartPanel()
+            SysPanel.FINANCE -> FinancePanel()
+            SysPanel.EXTRAS -> ExtrasPanel()
+            SysPanel.UPDATES -> UpdatesPanel()
+            SysPanel.EMAIL -> EmailPanel(settings)
+            SysPanel.SECURITY -> SecurityPanel(settings.security)
+            SysPanel.VOICE -> voicePanel()
+            SysPanel.BACKDROPS -> BackdropPanel()
+            SysPanel.PORTRAITS -> PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait)
+            SysPanel.INTERFACE -> {
+                HudPanel(title = "Floating icons & start-up", accent = Spartan.Armor) {
+                    ToggleRow("Floating icons", "Over every app. Drag an icon onto ✕ to close" + if (!overlayGranted) " (needs permission)" else "", settings.overlayOn && overlayGranted, onOverlay)
+                    ToggleRow("Boot sequence", "Animated start-up", settings.bootAnimationOn, onBoot)
+                }
+            }
+            SysPanel.SOUND -> {
+                HudPanel(title = "Sound effects & music", accent = Spartan.Armor) {
+                    ToggleRow("Sound effects", "Futuristic interface sounds", settings.soundsOn, onSounds)
+                    if (settings.soundsOn) {
+                        val bctx = androidx.compose.ui.platform.LocalContext.current
+                        var bootMode by remember { mutableStateOf(com.masterchief.v2.sound.BootMusic.mode(bctx)) }
+                        var trackName by remember { mutableStateOf(com.masterchief.v2.sound.BootMusic.trackName(bctx)) }
+                        val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                            if (uri != null && com.masterchief.v2.sound.BootMusic.setTrack(bctx, uri)) {
+                                bootMode = com.masterchief.v2.sound.BootMusic.Mode.CUSTOM
+                                trackName = com.masterchief.v2.sound.BootMusic.trackName(bctx)
+                                com.masterchief.v2.sound.BootMusic.play(bctx)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("BOOT MUSIC", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                        Text(
+                            if (bootMode == com.masterchief.v2.sound.BootMusic.Mode.CUSTOM && trackName.isNotBlank()) "Playing the opening of “$trackName” at start-up."
+                            else "Spartan theme: an original choir-and-drums cue timed to the boot sequence. Or pick any song on your phone.",
+                            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            com.masterchief.v2.sound.BootMusic.Mode.entries.forEach { m ->
+                                HoloButton(m.label, Modifier.weight(1f), accent = Spartan.Armor, filled = bootMode == m) {
+                                    if (m == com.masterchief.v2.sound.BootMusic.Mode.CUSTOM && !com.masterchief.v2.sound.BootMusic.hasTrack(bctx)) {
+                                        pick.launch(arrayOf("audio/*"))
+                                    } else {
+                                        bootMode = m
+                                        com.masterchief.v2.sound.BootMusic.setMode(bctx, m)
+                                        com.masterchief.v2.sound.BootMusic.play(bctx)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HoloButton("▶ Preview", Modifier.weight(1f), accent = Spartan.Armor) { com.masterchief.v2.sound.BootMusic.play(bctx) }
+                            HoloButton("Choose a song…", Modifier.weight(1f), accent = Spartan.Armor) { pick.launch(arrayOf("audio/*")) }
+                            HoloButton("■", accent = Spartan.TextDim) { com.masterchief.v2.sound.BootMusic.stop() }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("THEME TONES — tap to hear", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                        Spacer(Modifier.height(4.dp))
+                        val tones = listOf(
+                            "Done" to com.masterchief.v2.sound.Sfx.DONE, "Sent" to com.masterchief.v2.sound.Sfx.SENT,
+                            "Approve?" to com.masterchief.v2.sound.Sfx.APPROVE, "Nudge" to com.masterchief.v2.sound.Sfx.NUDGE,
+                            "Reminder" to com.masterchief.v2.sound.Sfx.REMINDER, "Briefing" to com.masterchief.v2.sound.Sfx.BRIEFING,
+                            "Mission" to com.masterchief.v2.sound.Sfx.MISSION_START, "Complete" to com.masterchief.v2.sound.Sfx.MISSION_DONE,
+                            "Clean-up" to com.masterchief.v2.sound.Sfx.CLEAN, "Interrupt" to com.masterchief.v2.sound.Sfx.INTERRUPT,
+                            "Wake" to com.masterchief.v2.sound.Sfx.WAKE, "Standby" to com.masterchief.v2.sound.Sfx.SESSION_END,
+                            "Market ▲" to com.masterchief.v2.sound.Sfx.MARKET_UP, "Market ▼" to com.masterchief.v2.sound.Sfx.MARKET_DOWN,
+                            "Alert" to com.masterchief.v2.sound.Sfx.REMINDER,
+                        )
+                        tones.chunked(3).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { (label, sfx) ->
+                                    HoloButton(label, Modifier.weight(1f), accent = Spartan.Armor) { com.masterchief.v2.SpartanApp.instance.sounds.play(sfx, 0.8f) }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                }
+            }
+            SysPanel.BACKGROUND -> {
+                HudPanel(title = "Run in background", accent = Spartan.Armor) {
+                    Readout("Background protection", if (batteryExempt) "ACTIVE" else "OFF", valueColor = if (batteryExempt) Spartan.Ok else Spartan.Visorgold)
+                    if (!batteryExempt) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "ColorOS closes background apps. Allow Spartan OS to run unrestricted so the floating icons stay alive.",
+                            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        HoloButton("Allow background", Modifier.fillMaxWidth(), accent = Spartan.Armor, onClick = onBatteryExempt)
+                    }
+                }
+            }
+            SysPanel.ABOUT -> {
+                HudPanel(title = "About", accent = Spartan.TextDim) {
+                    Readout("Build", "v${BuildConfig.VERSION_NAME}")
+                    Readout("Device profile", "OPPO A74 5G · Android 13")
+                    Readout("Phase", "9 of 9 — complete")
+                }
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
-        Text("SYSTEMS", style = MaterialTheme.typography.headlineMedium, color = Spartan.Text)
+        val g = group
+        if (g == null) {
+            Text("SYSTEMS", style = MaterialTheme.typography.headlineMedium, color = Spartan.Text)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "‹ SYSTEMS", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo,
+                    modifier = Modifier.clickable { group = null }.padding(end = 12.dp, top = 8.dp, bottom = 8.dp),
+                )
+            }
+            Text(g.title.uppercase(), style = MaterialTheme.typography.headlineMedium, color = Spartan.Text)
+        }
         Spacer(Modifier.height(8.dp))
         SystemsSearchBar(query, { query = it }, focus) {
             results.firstOrNull()?.let { jump(it.panel) } ?: if (query.isNotBlank()) ask(query) else Unit
@@ -144,161 +326,19 @@ fun SystemsScreen(
         Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Anchor(SysPanel.PROVIDERS) {
-        HudPanel(title = "AI Providers", accent = Spartan.HoloViolet) {
-            ProviderRow(Provider.OPENROUTER, settings.openRouterKey, "OpenRouter API key (sk-or-…)", true, models, onSaveKey, onFetch)
-            Spacer(Modifier.height(14.dp))
-            ProviderRow(Provider.GEMINI, settings.geminiKey, "Gemini API key (from Google AI Studio)", true, models, onSaveKey, onFetch)
-            Spacer(Modifier.height(14.dp))
-            ProviderRow(Provider.LOCAL, settings.localServerUrl, "Server address, e.g. 192.168.1.20:11434", false, models, onSaveKey, onFetch)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Local AI: run Ollama or LM Studio on a computer on your Wi-Fi and enter its address. On-phone models arrive in a later update.",
-                style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        val g = group
+        if (g == null) {
+            QuickSwitches(
+                settings = settings,
+                overlayGranted = overlayGranted,
+                onOverlay = onOverlay,
+                onSounds = onSounds,
+                onModel = { picking = Role.CORTANA },
             )
-        }
-
-        }
-
-        Anchor(SysPanel.CONNECTIONS) { ConnectionsPanel() }
-
-        Anchor(SysPanel.CORE) {
-        HudPanel(title = "AI Core — model per role", accent = Spartan.Holo) {
-            Role.entries.forEach { r ->
-                val c = settings.choices[r]
-                Column(
-                    Modifier.fillMaxWidth().clickable { picking = r }.padding(vertical = 8.dp)
-                ) {
-                    Text(r.label.uppercase(), style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
-                    Text(r.description, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
-                    Text(
-                        c?.let { "▸ ${it.provider.label} · ${it.label}" } ?: "▸ No model assigned",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (c == null) Spartan.Visorgold else Spartan.Text
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    HoloButton(
-                        if (c == null) "Choose model" else "Change model",
-                        Modifier.fillMaxWidth(),
-                        accent = if (c == null) Spartan.Visorgold else Spartan.Holo,
-                        filled = c == null,
-                    ) { picking = r }
-                }
-            }
-        }
-
-        }
-
-        Anchor(SysPanel.MEMORY) { MemoryPanel() }
-
-        Anchor(SysPanel.PHONE) { PhoneAccessPanel() }
-
-        Anchor(SysPanel.DOCS) { DocumentsPanel() }
-
-        Anchor(SysPanel.CLEAN) { SmartCleanPanel() }
-
-        Anchor(SysPanel.AUTO) { AutomationsPanel() }
-        Anchor(SysPanel.RESTART) { RestartPanel() }
-        Anchor(SysPanel.FINANCE) { FinancePanel() }
-        Anchor(SysPanel.EXTRAS) { ExtrasPanel() }
-        Anchor(SysPanel.UPDATES) { UpdatesPanel() }
-
-        Anchor(SysPanel.EMAIL) { EmailPanel(settings) }
-
-        Anchor(SysPanel.SECURITY) { SecurityPanel(settings.security) }
-
-        Anchor(SysPanel.VOICE) { voicePanel() }
-
-        Anchor(SysPanel.BACKDROPS) { BackdropPanel() }
-
-        Anchor(SysPanel.PORTRAITS) { PortraitStudio(settings, portraitStatus, onGeneratePortrait, onGalleryPortrait, onResetPortrait) }
-
-        Anchor(SysPanel.INTERFACE) {
-        HudPanel(title = "Interface", accent = Spartan.Armor) {
-            ToggleRow("Floating icons", "Over every app. Drag an icon onto ✕ to close" + if (!overlayGranted) " (needs permission)" else "", settings.overlayOn && overlayGranted, onOverlay)
-            ToggleRow("Sound effects", "Futuristic interface sounds", settings.soundsOn, onSounds)
-            ToggleRow("Boot sequence", "Animated start-up", settings.bootAnimationOn, onBoot)
-            if (settings.soundsOn) {
-                val bctx = androidx.compose.ui.platform.LocalContext.current
-                var bootMode by remember { mutableStateOf(com.masterchief.v2.sound.BootMusic.mode(bctx)) }
-                var trackName by remember { mutableStateOf(com.masterchief.v2.sound.BootMusic.trackName(bctx)) }
-                val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-                    if (uri != null && com.masterchief.v2.sound.BootMusic.setTrack(bctx, uri)) {
-                        bootMode = com.masterchief.v2.sound.BootMusic.Mode.CUSTOM
-                        trackName = com.masterchief.v2.sound.BootMusic.trackName(bctx)
-                        com.masterchief.v2.sound.BootMusic.play(bctx)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("BOOT MUSIC", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
-                Text(
-                    if (bootMode == com.masterchief.v2.sound.BootMusic.Mode.CUSTOM && trackName.isNotBlank()) "Playing the opening of “$trackName” at start-up."
-                    else "Spartan theme: an original choir-and-drums cue timed to the boot sequence. Or pick any song on your phone.",
-                    style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    com.masterchief.v2.sound.BootMusic.Mode.entries.forEach { m ->
-                        HoloButton(m.label, Modifier.weight(1f), accent = Spartan.Armor, filled = bootMode == m) {
-                            if (m == com.masterchief.v2.sound.BootMusic.Mode.CUSTOM && !com.masterchief.v2.sound.BootMusic.hasTrack(bctx)) {
-                                pick.launch(arrayOf("audio/*"))
-                            } else {
-                                bootMode = m
-                                com.masterchief.v2.sound.BootMusic.setMode(bctx, m)
-                                com.masterchief.v2.sound.BootMusic.play(bctx)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HoloButton("▶ Preview", Modifier.weight(1f), accent = Spartan.Armor) { com.masterchief.v2.sound.BootMusic.play(bctx) }
-                    HoloButton("Choose a song…", Modifier.weight(1f), accent = Spartan.Armor) { pick.launch(arrayOf("audio/*")) }
-                    HoloButton("■", accent = Spartan.TextDim) { com.masterchief.v2.sound.BootMusic.stop() }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("THEME TONES — tap to hear", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
-                Spacer(Modifier.height(4.dp))
-                val tones = listOf(
-                    "Done" to com.masterchief.v2.sound.Sfx.DONE, "Sent" to com.masterchief.v2.sound.Sfx.SENT,
-                    "Approve?" to com.masterchief.v2.sound.Sfx.APPROVE, "Nudge" to com.masterchief.v2.sound.Sfx.NUDGE,
-                    "Reminder" to com.masterchief.v2.sound.Sfx.REMINDER, "Briefing" to com.masterchief.v2.sound.Sfx.BRIEFING,
-                    "Mission" to com.masterchief.v2.sound.Sfx.MISSION_START, "Complete" to com.masterchief.v2.sound.Sfx.MISSION_DONE,
-                    "Clean-up" to com.masterchief.v2.sound.Sfx.CLEAN, "Interrupt" to com.masterchief.v2.sound.Sfx.INTERRUPT,
-                    "Wake" to com.masterchief.v2.sound.Sfx.WAKE, "Standby" to com.masterchief.v2.sound.Sfx.SESSION_END,
-                    "Market ▲" to com.masterchief.v2.sound.Sfx.MARKET_UP, "Market ▼" to com.masterchief.v2.sound.Sfx.MARKET_DOWN,
-                    "Alert" to com.masterchief.v2.sound.Sfx.REMINDER,
-                )
-                tones.chunked(3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { (label, sfx) ->
-                            HoloButton(label, Modifier.weight(1f), accent = Spartan.Armor) { com.masterchief.v2.SpartanApp.instance.sounds.play(sfx, 0.8f) }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Readout("Background protection", if (batteryExempt) "ACTIVE" else "OFF", valueColor = if (batteryExempt) Spartan.Ok else Spartan.Visorgold)
-            if (!batteryExempt) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "ColorOS closes background apps. Allow Spartan OS to run unrestricted so the floating icons stay alive.",
-                    style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
-                )
-                Spacer(Modifier.height(8.dp))
-                HoloButton("Allow background", Modifier.fillMaxWidth(), accent = Spartan.Armor, onClick = onBatteryExempt)
-            }
-        }
-
-        }
-
-        Anchor(SysPanel.ABOUT) {
-        HudPanel(title = "About", accent = Spartan.TextDim) {
-            Readout("Build", "v${BuildConfig.VERSION_NAME}")
-            Readout("Device profile", "OPPO A74 5G · Android 13")
-            Readout("Phase", "9 of 9 — complete")
-        }
+            GroupList("SETTINGS", SysGroup.entries.filter { !it.more }) { group = it }
+            GroupList("MORE", SysGroup.entries.filter { it.more }) { group = it }
+        } else {
+            g.panels.forEach { p -> Anchor(p) { Panel(p) } }
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -496,4 +536,59 @@ private fun ModelRow(m: ModelInfo, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun Tag(text: String, color: Color) {
     Text(text, style = MaterialTheme.typography.labelSmall, color = color)
+}
+
+
+/** The main page's top: the switches people change most, one tap each. */
+@Composable
+private fun QuickSwitches(
+    settings: SpartanSettings,
+    overlayGranted: Boolean,
+    onOverlay: (Boolean) -> Unit,
+    onSounds: (Boolean) -> Unit,
+    onModel: () -> Unit,
+) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val switches by com.masterchief.v2.ai.ApiSwitch.state.collectAsState()
+    var nudges by remember { mutableStateOf(com.masterchief.v2.auto.Proactive.enabled(ctx)) }
+    fun set(key: String, on: Boolean) {
+        scope.launch { com.masterchief.v2.ai.SettingsControl.find(key)?.write?.invoke(ctx.applicationContext, if (on) "on" else "off") }
+    }
+    HudPanel(title = "Quick switches", accent = Spartan.Holo) {
+        ToggleRow("Speak replies", "Cortana and Chief answer out loud", settings.voice.speakReplies) { set("speak_replies", it) }
+        ToggleRow("Floating icons", "Cortana and Chief over every app" + if (!overlayGranted) " (needs permission)" else "",
+            settings.overlayOn && overlayGranted, onOverlay)
+        ToggleRow("Proactive nudges", "Cortana speaks up when something needs you", nudges) { nudges = it; set("proactive_nudges", it) }
+        ToggleRow("Web search", "Online answers and current information",
+            switches[com.masterchief.v2.ai.ApiSwitch.Api.WEB] != false) { set("web_search", it) }
+        ToggleRow("Sound effects", "Interface sounds and tones", settings.soundsOn, onSounds)
+        Spacer(Modifier.height(4.dp))
+        val c = settings.choices[Role.CORTANA]
+        Column(Modifier.fillMaxWidth().clickable(onClick = onModel).padding(vertical = 8.dp)) {
+            Text("CORTANA'S MODEL", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+            Text(c?.let { "${it.provider.label} · ${it.label}  ›" } ?: "None chosen — tap to choose  ›",
+                style = MaterialTheme.typography.bodyMedium, color = if (c == null) Spartan.Visorgold else Spartan.Holo)
+        }
+    }
+}
+
+/** One tappable row per group; each opens that group's page. */
+@Composable
+private fun GroupList(title: String, groups: List<SysGroup>, onOpen: (SysGroup) -> Unit) {
+    HudPanel(title = title.lowercase().replaceFirstChar { it.uppercase() }, accent = if (title == "MORE") Spartan.TextDim else Spartan.Visorgold) {
+        groups.forEachIndexed { i, g ->
+            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Spartan.TextDim.copy(alpha = 0.2f)))
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onOpen(g) }.padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = Spartan.Text)
+                    Text(g.subtitle, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+                }
+                Text("›", style = MaterialTheme.typography.titleLarge, color = Spartan.Holo, modifier = Modifier.padding(start = 12.dp))
+            }
+        }
+    }
 }

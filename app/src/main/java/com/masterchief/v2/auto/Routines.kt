@@ -20,7 +20,7 @@ object Routines {
 
     /** [percent] 0–100, or null for automatic brightness. */
     fun brightness(context: Context, percent: Int?): String {
-        if (!canWriteSettings(context)) return "NO ACCESS: brightness control is off — grant “Brightness & settings” in Systems → Phone Access."
+        if (!canWriteSettings(context)) return "NO ACCESS: brightness control is off — grant “Brightness & settings” in Systems → Permissions & startup → Phone Access."
         val cr = context.contentResolver
         return if (percent == null) {
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
@@ -36,7 +36,7 @@ object Routines {
     }
 
     fun dnd(context: Context, on: Boolean): String {
-        if (!canDnd(context)) return "NO ACCESS: Do Not Disturb control is off — grant it in Systems → Phone Access."
+        if (!canDnd(context)) return "NO ACCESS: Do Not Disturb control is off — grant it in Systems → Permissions & startup → Phone Access."
         context.getSystemService(NotificationManager::class.java).setInterruptionFilter(
             if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
         )

@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
 
 /**
- * On/off switches for each outside service Spartan connects to (Systems → Connections).
+ * On/off switches for each outside service Spartan connects to (Systems → AI & memory → Connections).
  * A switched-off service is never contacted: every request to its hosts is stopped on the phone
  * before anything leaves it.
  */
@@ -32,7 +32,7 @@ object ApiSwitch {
         VOICE_MODELS("Offline voice model download", "One-time download of the wake-word / voice-print models", listOf("alphacephei.com")),
     }
 
-    class Off(val api: Api) : IOException("${api.label} is switched off (Systems → Connections)")
+    class Off(val api: Api) : IOException("${api.label} is switched off (Systems → AI & memory → Connections)")
 
     private const val PREFS = "api_switches"
     private val _state = MutableStateFlow<Map<Api, Boolean>>(emptyMap())

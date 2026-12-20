@@ -101,7 +101,7 @@ object DocIndex {
     /** Brings the index up to date: new and changed files are read, deleted ones removed. */
     suspend fun update(context: Context) = withContext(Dispatchers.IO) {
         if (!Capability.FILES.granted(context)) {
-            _status.value = _status.value.copy(error = "All files access is off (Systems → Phone Access)")
+            _status.value = _status.value.copy(error = "All files access is off (Systems → Permissions & startup → Phone Access)")
             return@withContext
         }
         if (!lock.tryLock()) return@withContext

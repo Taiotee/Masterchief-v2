@@ -125,7 +125,7 @@ private fun OffNotice() {
     val sw by ApiSwitch.state.collectAsState()
     if (sw[ApiSwitch.Api.WEB] == false) {
         Text(
-            "⚠ Web search is switched off — turn it on in Systems → Connections.",
+            "⚠ Web search is switched off — turn it on in Systems → AI & memory → Connections.",
             style = MaterialTheme.typography.labelMedium, color = Spartan.Visorgold, modifier = Modifier.padding(vertical = 4.dp)
         )
     }

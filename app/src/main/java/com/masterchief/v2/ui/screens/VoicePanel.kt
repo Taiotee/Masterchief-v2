@@ -114,7 +114,7 @@ fun VoicePanel(
                     androidx.compose.runtime.LaunchedEffect(Unit) { com.masterchief.v2.voice.VoicePrint.refresh(vctx) }
                     Toggle(
                         "Answer only my voice",
-                        if (vp == null) "Record your voice first: Systems → Identity & Security → Record my voice"
+                        if (vp == null) "Record your voice first: Systems → Security & privacy → Record my voice"
                         else "Voice matching — or say “Cortana, turn off voice matching” / “turn on voice matching”",
                         all.security.voiceLock && vp != null,
                     ) { on ->
@@ -166,7 +166,7 @@ fun VoicePanel(
         Text(
             if (hasGemini) "Natural uses Google's neural voices through your Gemini key: real intonation and expression, like a person talking. " +
                 "It needs internet and costs roughly 1–2 cents per minute of speech; offline or at a limit it switches to the phone voice by itself."
-            else "Natural voices need a Gemini API key (Systems → AI Core). Until then the improved phone voice is used.",
+            else "Natural voices need a Gemini API key (Systems → AI & memory → AI Core). Until then the improved phone voice is used.",
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
         )
         Spacer(Modifier.height(4.dp))

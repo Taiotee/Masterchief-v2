@@ -70,7 +70,7 @@ fun CommandScreen(
         Objective("Assign Master Chief's operator model", settings.choices[Role.CHIEF] != null),
         Objective("Set a backup model", settings.choices[Role.BACKUP] != null),
         Objective("Deploy floating icons", settings.overlayOn && overlayGranted),
-        Objective("Grant phone intel (Systems → Phone Access)", intelOn),
+        Objective("Grant phone intel (Systems → Permissions & startup → Phone Access)", intelOn),
     )
     val pending = objectives.count { !it.done }
 
@@ -169,7 +169,7 @@ private fun statusText(h: HoloState) = when (h) {
 private fun cortanaLine(s: SpartanSettings, pending: Int): String = when {
     Provider.entries.none { s.isConfigured(it) } ->
         "I'm awake, but I need a mind to think with. Link OpenRouter, Gemini or a local AI in Systems."
-    s.choices[Role.CORTANA] == null -> "Provider linked. Pick my model in Systems → AI Core and we're in business."
+    s.choices[Role.CORTANA] == null -> "Provider linked. Pick my model in Systems → AI & memory → AI Core and we're in business."
     pending > 0 -> "Core online. Chief has $pending setup objective${if (pending == 1) "" else "s"} left — no rush."
     else -> "All systems green. What do you need, Spartan?"
 }

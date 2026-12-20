@@ -421,7 +421,7 @@ object PhoneTools {
         "DRAFT READY — shown to the user on an approval card. It is NOT sent yet: tell the user to check it and tap Send (or Cancel). Do not say it was sent."
 
     private const val NO_MAIL =
-        "NO EMAIL ACCOUNT: tell the user to connect their mailbox in Spartan OS → Systems → Email (Gmail needs an app password)."
+        "NO EMAIL ACCOUNT: tell the user to connect their mailbox in Spartan OS → Systems → Automations → Email (Gmail needs an app password)."
 
     private fun pick(accounts: List<MailConfig>, name: String?): MailConfig? =
         if (name.isNullOrBlank()) accounts.first()
@@ -508,7 +508,7 @@ object PhoneTools {
                     Duplicates.clean(context, str("folder"), int("min_kb", 1).coerceAtLeast(0) * 1024L)
                 }
                 "delete_files" -> {
-                    if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@executor "NO ACCESS: All files permission is off (Systems → Phone Access)."
+                    if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@executor "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
                     val given = (str("paths") ?: "").split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }
                     val files = given.mapNotNull { Docs.resolve(context, it) }.filter { !it.path.startsWith(context.filesDir.path) }.distinct()
                     if (files.isEmpty()) return@executor "None of those files were found. Use find_files first and pass exact paths."
@@ -530,7 +530,7 @@ object PhoneTools {
                     val st = Duplicates.status.value
                     r + "\nAutomatic clean-up is " + (if (Duplicates.autoEnabled(context)) "ON (runs about every 12 hours)" else "OFF") +
                         "; last automatic/real run: " + (if (st.lastRun == 0L) "never yet" else java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(st.lastRun)) + ", removed ${st.lastRemoved}") +
-                        ". To test the background job itself: Systems → Documents & Photos → Test in background."
+                        ". To test the background job itself: Systems → Automations → Documents & Photos → Test in background."
                 }
                 "set_reminder" -> {
                     val at = com.masterchief.v2.auto.Reminders.parseWhen(str("when") ?: "")
@@ -568,14 +568,14 @@ object PhoneTools {
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }
                 "find_photos" -> withContext(Dispatchers.IO) {
-                    if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@withContext "NO ACCESS: All files permission is off (Systems → Phone Access)."
+                    if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@withContext "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
                     val hits = PhotoIndex.search(
                         context, str("query"), PhotoIndex.parseDay(str("date_from"), false), PhotoIndex.parseDay(str("date_to"), true),
                         int("limit", 12).coerceIn(1, 40)
                     )
                     val n = PhotoIndex.count(context)
                     when {
-                        n == 0 -> "The photo index is empty — it builds in the background after All files access is granted (Systems → Documents → Index now)."
+                        n == 0 -> "The photo index is empty — it builds in the background after All files access is granted (Systems → Automations → Documents & Photos → Index now)."
                         hits.isEmpty() -> "No photos matched. Try other words (e.g. vehicle instead of car), a wider date range, or no query with just dates. ($n photos indexed)"
                         else -> hits.joinToString("\n") { PhotoIndex.describe(it) } + "\n($n photos indexed; show the best ones with show_photos)"
                     }
@@ -639,7 +639,7 @@ object PhoneTools {
                     // Turning voice matching OFF lowers protection: the user does that themselves.
                     com.masterchief.v2.ui.screens.SettingsJump.offer(com.masterchief.v2.ui.screens.SysPanel.SECURITY)
                     "NOT CHANGED: turning off \"Answer only my voice\" is a security setting the user switches off themselves. " +
-                        "A button that opens Systems → Identity & Security is attached to your reply; tell them that."
+                        "A button that opens Systems → Security & privacy is attached to your reply; tell them that."
                 }
                 "list_apps" -> Apps.list(context, str("query"))
                 "open_app" -> withContext(Dispatchers.Main) {
@@ -657,7 +657,7 @@ object PhoneTools {
                     val idx = com.masterchief.v2.ui.screens.SystemsIndex
                     val hits = idx.search(str("problem") ?: "").take(5)
                     (if (hits.isEmpty()) "No direct keyword match — choose from the map below.\n"
-                    else "Closest matches:\n" + hits.joinToString("\n") { "- ${it.label} → ${it.panel.name} (Systems → ${it.panel.title})" } + "\n") +
+                    else "Closest matches:\n" + hits.joinToString("\n") { "- ${it.label} → ${it.panel.name} (${it.panel.path})" } + "\n") +
                         "\nEvery setting by panel:\n" + idx.guide() +
                         "\n\nThen call open_setting with the panel id. If no setting fits, say so honestly instead of guessing."
                 }
@@ -665,9 +665,9 @@ object PhoneTools {
                     val panel = com.masterchief.v2.ui.screens.SystemsIndex.panel(str("panel"))
                         ?: return@executor "Unknown panel '${str("panel")}'. Use a panel id from find_setting."
                     com.masterchief.v2.ui.screens.SettingsJump.offer(panel)
-                    "A button that opens Systems → ${panel.title} is attached to your reply. In one or two short sentences tell the user " +
+                    "A button that opens ${panel.path} is attached to your reply. In one or two short sentences tell the user " +
                         "which setting to change there" + (str("setting")?.let { " (\"$it\")" } ?: "") +
-                        " and what to set it to. Say the path out loud too (Systems → ${panel.title}) in case they are not looking at the screen."
+                        " and what to set it to. Say the path out loud too (${panel.path}) in case they are not looking at the screen."
                 }
                 else -> "Unknown tool $name"
             }

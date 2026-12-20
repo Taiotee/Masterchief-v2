@@ -110,13 +110,13 @@ class ChatViewModel : ViewModel() {
                     if (!vs0.liveFallback) {
                         // the user chose Gemini Live: say why it didn't start rather than switching engines behind their back
                         _notice.value = "Gemini Live couldn't start: ${com.masterchief.v2.voice.LiveTalk.lastError}. " +
-                            "Try again, or choose the standard engine in Systems → Voice."
+                            "Try again, or choose the standard engine in Systems → Voice & sound → Voice."
                         app.sounds.play(Sfx.ERROR)
                         return@pausedWhile
                     }
                     _notice.value = "Gemini Live couldn't start (${com.masterchief.v2.voice.LiveTalk.lastError}) — using the standard engine this time"
                 } else if (vs0.liveVoice && !vs0.liveFallback) {
-                    _notice.value = "Gemini Live can't start: ${com.masterchief.v2.voice.LiveTalk.whyNot(app)}. Or choose the standard engine in Systems → Voice."
+                    _notice.value = "Gemini Live can't start: ${com.masterchief.v2.voice.LiveTalk.whyNot(app)}. Or choose the standard engine in Systems → Voice & sound → Voice."
                     app.sounds.play(Sfx.ERROR)
                     return@pausedWhile
                 }

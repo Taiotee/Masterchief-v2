@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Skills: little procedures the user teaches Cortana ("when I say 'wind down', dim the screen, turn on
  * Do Not Disturb and set an alarm for 6:30"). The AI can draft one, but it does nothing until the user
- * approves it in Systems → Updates & Skills. Approved skills can also run on a schedule.
+ * approves it in Systems → Updates & developer. Approved skills can also run on a schedule.
  */
 object Skills {
 
@@ -87,7 +87,7 @@ object Skills {
         Medals.award(c, "skill_smith")
         schedule(c)
         return "Skill “${s.name}” drafted (${s.steps.size} steps${t?.let { ", runs at $it" + (s.days?.let { d -> " $d" } ?: " daily") } ?: ""}). " +
-            "It is NOT active yet — the user must approve it in Systems → Updates & Skills. Tell them."
+            "It is NOT active yet — the user must approve it in Systems → Updates & developer. Tell them."
     }
 
     fun approve(c: Context, id: Long, ok: Boolean) = save(c, all(c).map { if (it.id == id) it.copy(approved = ok) else it })
@@ -107,7 +107,7 @@ object Skills {
 
     fun run(c: Context, which: String): String {
         val s = find(c, which) ?: return "No skill matches “$which”. Skills: ${all(c).joinToString { it.name }.ifEmpty { "none" }}"
-        if (!s.approved) return "The skill “${s.name}” hasn't been approved yet — ask the user to approve it in Systems → Updates & Skills."
+        if (!s.approved) return "The skill “${s.name}” hasn't been approved yet — ask the user to approve it in Systems → Updates & developer."
         save(c, all(c).map { if (it.id == s.id) it.copy(lastRun = System.currentTimeMillis()) else it })
         return "RUN SKILL “${s.name}” — carry out these steps now, in order, with your tools, then report briefly:\n" +
             s.steps.mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n")

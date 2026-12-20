@@ -43,7 +43,7 @@ import com.masterchief.v2.ui.components.HudPanel
 import com.masterchief.v2.ui.theme.Spartan
 import kotlinx.coroutines.launch
 
-/** Systems → Backdrops: a picture behind each main screen. */
+/** Systems → Look & feel → Backdrops: a picture behind each main screen. */
 @Composable
 fun BackdropPanel() {
     val context = LocalContext.current

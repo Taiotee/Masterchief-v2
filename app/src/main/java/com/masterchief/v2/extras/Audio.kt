@@ -114,7 +114,7 @@ object Audio {
     /** Transcript + summary + to-dos for one audio file. */
     suspend fun transcribe(c: Context, f: File, context: String = ""): String {
         val key = SpartanApp.instance.settings.current().geminiKey
-        if (key.isBlank()) return "Transcription needs a Gemini API key (Systems → AI Core)."
+        if (key.isBlank()) return "Transcription needs a Gemini API key (Systems → AI & memory → AI Core)."
         if (!f.isFile) return "Audio file not found: ${f.path}"
         if (f.length() > 18L * 1024 * 1024) return "That recording is too long to transcribe in one go (over 18 MB)."
         val m = model(c, key) ?: return "Couldn't find a Gemini model to listen with."
@@ -165,7 +165,7 @@ object Audio {
     }?.let { "${it.title} (${it.app})" }
 
     suspend fun transcribeVoiceNotes(c: Context, count: Int, from: String?): String {
-        if (!com.masterchief.v2.phone.Capability.FILES.granted(c)) return "NO ACCESS: voice notes need All-files access (Systems → Phone Access)."
+        if (!com.masterchief.v2.phone.Capability.FILES.granted(c)) return "NO ACCESS: voice notes need All-files access (Systems → Permissions & startup → Phone Access)."
         var notes = voiceNotes(30)
         if (!from.isNullOrBlank()) notes = notes.filter { senderOf(it)?.contains(from, true) == true }
         if (notes.isEmpty()) return if (from.isNullOrBlank()) "No voice notes found on the phone." else "No recent voice notes matched “$from”."

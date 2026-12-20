@@ -175,7 +175,7 @@ object Duplicates {
 
     /** Report only — nothing is deleted. */
     suspend fun find(context: Context, folder: String?, minBytes: Long): String {
-        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Phone Access)."
+        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         if (!lock.tryLock()) return "A duplicate scan is already running — try again in a minute."
         return try {
             _status.value = _status.value.copy(running = true, scanned = 0, error = null)
@@ -199,7 +199,7 @@ object Duplicates {
 
     /** Deletes every extra copy, keeping one of each. Permanent. */
     suspend fun clean(context: Context, folder: String?, minBytes: Long, auto: Boolean = false, record: Boolean = true): String {
-        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Phone Access)."
+        if (!Capability.FILES.granted(context)) return "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         if (!lock.tryLock()) return "A duplicate scan is already running — try again in a minute."
         try {
             _status.value = _status.value.copy(running = true, scanned = 0, error = null)
@@ -292,7 +292,7 @@ object Duplicates {
      */
     suspend fun selfTest(context: Context, via: String): String = withContext(Dispatchers.IO) {
         val result = runCatching {
-            if (!Capability.FILES.granted(context)) return@runCatching "FAILED ✗ — All files access is off, so clean-up can't run. Grant it in Systems → Phone Access."
+            if (!Capability.FILES.granted(context)) return@runCatching "FAILED ✗ — All files access is off, so clean-up can't run. Grant it in Systems → Permissions & startup → Phone Access."
             val dir = File(root, "Download/SpartanOS clean-up test")
             dir.deleteRecursively(); File(dir, "sub").mkdirs()
             val bytes = ByteArray(48 * 1024).also { java.util.Random().nextBytes(it) }
