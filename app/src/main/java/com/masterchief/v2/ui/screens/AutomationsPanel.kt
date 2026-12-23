@@ -14,6 +14,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +45,8 @@ fun AutomationsPanel() {
     var change by remember { mutableIntStateOf(0) }
     fun changed() { change++; Routines.schedule(context.applicationContext) }
 
-    val reminders = remember(tick, change) { Reminders.all(context) }
+    val saved by Reminders.changes.collectAsState()
+    val reminders = remember(tick, change, saved) { Reminders.all(context) }
     var city by remember { mutableStateOf(AutoPrefs.city(context)) }
     val accent = Spartan.Visorgold
 
@@ -185,7 +187,7 @@ fun AutomationsPanel() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(Reminders.describe(r), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
                 Spacer(Modifier.width(6.dp))
-                HoloButton("✕", accent = Spartan.TextDim) { Reminders.cancel(context, r.id.toString()); changed() }
+                HoloButton("✕", accent = Spartan.TextDim) { Reminders.remove(context, setOf(r.id)); changed() }
             }
             Spacer(Modifier.height(4.dp))
         }

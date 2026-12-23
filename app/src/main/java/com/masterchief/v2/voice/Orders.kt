@@ -12,7 +12,7 @@ internal object Orders {
     private const val LEAD =
         "^(?:(?:hey|hi|ok|okay|so|now|and|then|also|please|alright|right|yes|yeah|no|well|just|abeg|cortana|master chief|chief)[,.! ]+)*" +
             "(?:(?:can|could|will|would) you |i want you to |i need you to |i'?d like you to |i said |go ahead and |help me to |help me )?" +
-            "(?:please |kindly |now |just |quickly )*"
+            "(?:please |kindly |now |just |quickly )*(?:i (?=approve|activate|authori[sz]e))?"
 
     /** Things only the phone can do. */
     private val ORDER = Regex(
@@ -26,7 +26,7 @@ internal object Orders {
             "search|google|look (?:up|for)|close|increase|decrease|reduce|lower|raise|dim|copy|paste|share|save|" +
             "remember (?:that|this|my|to)|forget (?:that|my)|" +
             "(?:check|read|show|find|get|pull up|look at)(?: me| out)? (?:my|the|this|all|any|what'?s on)|" +
-            "pull up|order|buy|pay|transfer|book)\\b",
+            "approved?|activate|authori[sz]e|pull up|order|buy|pay|transfer|book)\\b",
         RegexOption.IGNORE_CASE
     )
 

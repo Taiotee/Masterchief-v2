@@ -228,13 +228,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                         )
                                         Tab.WEB -> com.masterchief.v2.ui.screens.WebScreen()
                                         Tab.CORTANA -> ChatScreen(
-                                            Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it) }, { chat.clear(Persona.CORTANA) },
+                                            Persona.CORTANA, cortanaUi, { chat.send(Persona.CORTANA, it, byUser = true) }, { chat.clear(Persona.CORTANA) },
                                             listening = listening == Persona.CORTANA, partial = partial,
                                             onMic = { withMic { chat.listen(Persona.CORTANA) } }, onStopVoice = chat::stopSpeaking,
                                             draft = draft?.takeIf { it.first == Persona.CORTANA }?.second, onDraftTaken = chat::draftTaken,
                                         )
                                         Tab.CHIEF -> ChatScreen(
-                                            Persona.CHIEF, chiefUi, { chat.send(Persona.CHIEF, it) }, { chat.clear(Persona.CHIEF) },
+                                            Persona.CHIEF, chiefUi, { chat.send(Persona.CHIEF, it, byUser = true) }, { chat.clear(Persona.CHIEF) },
                                             listening = listening == Persona.CHIEF, partial = partial,
                                             onMic = { withMic { chat.listen(Persona.CHIEF) } }, onStopVoice = chat::stopSpeaking,
                                             draft = draft?.takeIf { it.first == Persona.CHIEF }?.second, onDraftTaken = chat::draftTaken,

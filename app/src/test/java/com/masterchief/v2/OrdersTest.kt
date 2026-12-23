@@ -13,6 +13,7 @@ class OrdersTest {
         "Remind me to call the bank tomorrow at 3 pm", "Tell Ada I'm running late", "I want you to scroll down", "Do it now",
         "Go ahead.", "Try again", "Check my balance", "Set an alarm for six", "Call mum", "Master Chief, launch my banking app",
         "No, open the other one", "Read my messages", "Clear my notifications",
+        "Approve wind down", "Yes, I approve it", "Approved",
     ).forEach { assertTrue("Should be an order: $it", Orders.isOrder(it)) }
 
     @Test fun talkIsNotAnOrder() = listOf(

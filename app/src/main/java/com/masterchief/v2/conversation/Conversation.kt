@@ -96,20 +96,22 @@ class Conversation(
     }
 
     /** Sends from the chat screen (fire and forget). */
-    fun send(p: Persona, text: String) {
-        scope.launch { ask(p, text, speak = null) }
+    fun send(p: Persona, text: String, byUser: Boolean = false) {
+        scope.launch { ask(p, text, speak = null, byUser = byUser) }
     }
 
     /**
      * Sends a message and waits for the reply. [speak]: true = always speak the reply,
      * false = never (the caller speaks it), null = follow the "Speak replies" setting.
+     * [byUser]: the user typed or said exactly this. Only then can it approve a skill; anything prepared by the app,
+     * another app or a notification can't.
      * Returns the reply text, or the error message.
      */
-    suspend fun ask(p: Persona, text: String, speak: Boolean?): String {
+    suspend fun ask(p: Persona, text: String, speak: Boolean?, byUser: Boolean = false): String {
         val clean = text.trim()
         val f = flows.getValue(p)
         if (clean.isEmpty() || f.value.busy) return ""
-        val (reply, ok) = answer(p, clean, null)
+        val (reply, ok) = approval(p, clean, byUser)?.let { it to true } ?: answer(p, clean, null)
         if (!ok) return reply
         when {
             speak == true || (speak == null && speakReplies()) -> speaker(p, reply)
@@ -131,8 +133,30 @@ class Conversation(
     fun order(p: Persona, said: String, understood: String): Deferred<String> = scope.async {
         orders.withLock {
             withTimeoutOrNull(120_000) { flows.getValue(p).first { !it.busy } }
-            answer(p, said.trim(), understood.trim()).first
+            val heard = said.trim()
+            // no transcript: only Gemini's rewording, which is good enough for an order but not for an approval
+            if (heard.isBlank()) com.masterchief.v2.skills.SkillApproval.unheard(understood)?.let { return@withLock it }
+            approval(p, heard, byUser = heard.isNotBlank()) ?: answer(p, heard.ifBlank { understood.trim() }, understood.trim()).first
         }
+    }
+
+    /** A scheduled job: waits its turn, then runs like a typed message. Second = the model answered. */
+    suspend fun job(p: Persona, text: String): Pair<String, Boolean> = kotlinx.coroutines.withContext(Dispatchers.Main) {
+        orders.withLock {
+            if (withTimeoutOrNull(4 * 60_000L) { flows.getValue(p).first { !it.busy } } == null) "I was busy with something else the whole time." to false
+            else answer(p, text, null).also { flows.getValue(p).update { it.copy(holo = HoloState.IDLE) } }
+        }
+    }
+
+    /** The user's own words approving a skill are dealt with here, by Spartan, before any AI sees them. */
+    private fun approval(p: Persona, text: String, byUser: Boolean): String? {
+        if (!byUser) return null
+        val last = flows.getValue(p).value.messages.lastOrNull { !it.fromUser && it.meta != NOTE && it.meta != ERROR }?.text.orEmpty()
+        val reply = com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last) ?: return null
+        val add = listOf(ChatMessage(true, text), ChatMessage(false, reply, "Spartan OS · skill approval"))
+        flows.getValue(p).update { it.copy(messages = it.messages + add) }
+        add.forEach { persist(p, it) }
+        return reply
     }
 
     /** Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked. */
@@ -171,14 +195,20 @@ class Conversation(
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
             val photos = com.masterchief.v2.docs.ShownPhotos.take()
             val setting = com.masterchief.v2.ui.screens.SettingsJump.take()
-            val answer = ChatMessage(false, reply.text, tag, photos, setting?.name, com.masterchief.v2.ai.SettingsControl.take())
+            // a skill was drafted: Spartan reads out what was really saved, and asks for the user's approval
+            val text2 = listOf(reply.text, com.masterchief.v2.skills.SkillApproval.takeReadBack(appContext)).filter { it.isNotBlank() }.joinToString("\n\n")
+            val answer = ChatMessage(false, text2, tag, photos, setting?.name, com.masterchief.v2.ai.SettingsControl.take())
             f.update { it.copy(messages = it.messages + answer, busy = false, holo = if (spoken) it.holo else HoloState.SPEAKING) }
             persist(p, answer)
             com.masterchief.v2.screen.Mission.end(reply.text)
             Learner.learn(appContext, text, reply.text)
             runCatching { com.masterchief.v2.extras.Medals.add(appContext, "first_contact"); com.masterchief.v2.extras.Medals.add(appContext, "hundred") }
             if (!spoken) sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
-            reply.text to true
+            text2 to true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            f.update { it.copy(messages = it.messages + ChatMessage(false, "Stopped before it finished.", ERROR), busy = false, holo = HoloState.IDLE) }
+            com.masterchief.v2.screen.Mission.end("Stopped before it finished.")
+            throw e
         } catch (e: Exception) {
             val msg = e.message ?: "Something went wrong"
             f.update { it.copy(messages = it.messages + ChatMessage(false, msg, ERROR), busy = false, holo = if (spoken) it.holo else HoloState.IDLE) }

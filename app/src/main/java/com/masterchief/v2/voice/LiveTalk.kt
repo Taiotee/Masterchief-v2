@@ -484,7 +484,8 @@ object LiveTalk {
         /** Has her tell the user how an order went, once she and the user have finished what they're saying. */
         suspend fun tell(order: String, report: String): Unit = telling.withLock {
             val text = "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
-                "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it."
+                (if (com.masterchief.v2.skills.SkillApproval.isReadBack(report)) "Read all of it to the user now, WORD FOR WORD, leaving nothing out: they must hear every step before approving."
+                else "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it.")
             for (asTurn in listOf(false, true)) {
                 withTimeoutOrNull(12_000) {
                     while (out.playing || replyStarted > 0 || System.currentTimeMillis() - lastWords < 700) delay(100)
@@ -510,7 +511,7 @@ object LiveTalk {
             lastOrderAt = System.currentTimeMillis()
             answering = false
             heardAnything = true
-            val item = order to app.conversation.order(persona, order, understood)
+            val item = order to app.conversation.order(persona, said, understood)
             orders += item
             tellers += launch {
                 val report = item.second.await()
@@ -554,7 +555,8 @@ object LiveTalk {
                 }
                 val bye = BargeIn.isGoodbye(u)
                 // the transcript of an order can turn up late, after it was passed on: not a second order
-                if (orders.isNotEmpty() && !answering && System.currentTimeMillis() - lastOrderAt < 15_000 && Orders.same(u, lastOrder)) return
+                if (orders.isNotEmpty() && !answering && System.currentTimeMillis() - lastOrderAt < 15_000 && Orders.same(u, lastOrder) &&
+                    !com.masterchief.v2.skills.SkillRules.soundsLikeApproval(u)) return
                 if (finished && !bye && Orders.missed(u, r, answering)) {
                     note("Gemini didn't pass that on (it said “${r.take(80)}”), so Spartan did")
                     give(u, "")

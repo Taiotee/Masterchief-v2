@@ -50,7 +50,7 @@ object SelfBuild {
     val PROTECTED = listOf(
         "app/src/main/java/com/masterchief/v2/finance/SolWallet.kt", "app/src/main/java/com/masterchief/v2/security/",
         "app/src/main/java/com/masterchief/v2/selfbuild/", "app/src/main/java/com/masterchief/v2/update/",
-        "app/src/main/java/com/masterchief/v2/data/SecureStore.kt", ".github/", "app/build.gradle", "build.gradle",
+        "app/src/main/java/com/masterchief/v2/data/SecureStore.kt", "app/src/main/java/com/masterchief/v2/skills/", "app/src/main/java/com/masterchief/v2/screen/ScreenTools.kt", "app/src/main/java/com/masterchief/v2/conversation/", ".github/", "app/build.gradle", "build.gradle",
         "settings.gradle", "gradle/", "gradlew", "signing/", "app/src/main/AndroidManifest.xml", "brain/",
     )
 

@@ -51,13 +51,15 @@ object ExtrasTools {
         ToolSpec("install_update", "Download the newest build, verify it's signed with the same key, and show Android's install prompt (the user confirms).", schema(), "updates"),
         ToolSpec("update_brain", "Fetch the latest scam patterns / blocked domains without reinstalling.", schema(), "updates"),
         ToolSpec("create_skill",
-            "Draft a new skill the user is teaching you: a trigger phrase and the steps to carry out (in plain words, each doable with your tools). " +
-                "Optional daily time. It stays inactive until the USER approves it in Systems → Updates & developer — you cannot approve it.",
+            "Draft a skill or a scheduled job: steps to carry out (plain words, each doable with your tools), run by a trigger phrase and/or by itself at a time. " +
+                "Use it whenever the user wants something DONE at a time ('at 12:00 open X and send Y', once or repeating); set_reminder only tells them something. " +
+                "It stays off until the USER approves it. Spartan reads the steps out and takes their approval by itself; you cannot approve it.",
             schema(
                 Triple("name", "string", "Short name, e.g. Wind down"),
                 Triple("trigger", "string", "Phrase that runs it, e.g. 'wind down'"),
                 Triple("steps", "array", "Steps in order"),
-                Triple("time", "string", "Optional HH:mm to run automatically"),
+                Triple("time", "string", "Optional HH:mm to run by itself"),
+                Triple("date", "string", "Only for a one-time job: yyyy-MM-dd (needs time). Leave out for repeating"),
                 Triple("days", "string", "Optional: weekdays, weekends, mon-fri, sat,sun (default every day)"),
                 Triple("persona", "string", "cortana (default) or chief (for steps that operate other apps)"),
                 required = listOf("name", "steps"),
@@ -133,7 +135,7 @@ object ExtrasTools {
             "check_for_update" -> Updater.check(c, notify = false)
             "install_update" -> Updater.install(c)
             "update_brain" -> Brain.refresh(c, force = true)
-            "create_skill" -> Skills.create(c, str("name") ?: "", str("trigger"), list("steps"), str("time"), str("days"), str("persona"))
+            "create_skill" -> Skills.create(c, str("name") ?: "", str("trigger"), list("steps"), str("time"), str("days"), str("persona"), str("date"))
             "list_skills" -> Skills.listText(c)
             "run_skill" -> Skills.run(c, str("name") ?: return "Which skill?")
             "delete_skill" -> Skills.delete(c, str("name") ?: return "Which skill?")

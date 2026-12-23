@@ -27,7 +27,7 @@ jobs:
           git fetch origin main
           changed=$(git diff --name-only origin/main...HEAD)
           echo "Changed files:"; echo "$changed"
-          bad=$(echo "$changed" | grep -E '^(\.github/|brain/|gradle/|gradlew|signing/|build\.gradle|settings\.gradle|app/build\.gradle|app/src/main/AndroidManifest\.xml|app/src/main/java/com/masterchief/v2/(security|selfbuild|update)/|app/src/main/java/com/masterchief/v2/finance/SolWallet\.kt|app/src/main/java/com/masterchief/v2/data/SecureStore\.kt)' || true)
+          bad=$(echo "$changed" | grep -E '^(\.github/|brain/|gradle/|gradlew|signing/|build\.gradle|settings\.gradle|app/build\.gradle|app/src/main/AndroidManifest\.xml|app/src/main/java/com/masterchief/v2/(security|selfbuild|update)/|app/src/main/java/com/masterchief/v2/finance/SolWallet\.kt|app/src/main/java/com/masterchief/v2/data/SecureStore\.kt|app/src/main/java/com/masterchief/v2/skills/|app/src/main/java/com/masterchief/v2/screen/ScreenTools\.kt|app/src/main/java/com/masterchief/v2/conversation/)' || true)
           outside=$(echo "$changed" | grep -v '^app/src/main/' | grep -v '^$' || true)
           if [ -n "$bad$outside" ]; then
             echo "::error::PROTECTED code was changed: $bad $outside"

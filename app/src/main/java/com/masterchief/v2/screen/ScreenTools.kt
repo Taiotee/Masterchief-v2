@@ -116,6 +116,9 @@ object ScreenTools {
     suspend fun run(context: Context, name: String, args: JsonObject): String {
         val s = ScreenControl.instance ?: return NO_ACCESS
         if (Mission.stopped) return STOPPED
+        // Approvals live on Spartan's own screens and in its chat: those are the user's to press and type, never the AI's.
+        if (name in setOf("tap", "type_text", "send_in_app") && s.currentPackage() == context.packageName)
+            return "This is Spartan OS's own screen, and only the user may press or type here. Use your other tools instead, or open the app you need first."
         return when (name) {
             "read_screen" -> { Mission.step("Reading the screen"); s.describe() }
 

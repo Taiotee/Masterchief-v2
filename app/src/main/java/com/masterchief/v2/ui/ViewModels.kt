@@ -49,11 +49,12 @@ class ChatViewModel : ViewModel() {
     fun draftTaken() { _draft.value = null }
     private var lastVoiceDraft: String? = null
 
-    fun send(persona: Persona, text: String) {
+    /** [byUser]: typed (or checked and sent) by the user in the chat, rather than prepared by the app or another app. */
+    fun send(persona: Persona, text: String, byUser: Boolean = false) {
         // A checked voice command still gets a spoken reply.
         val fromVoice = lastVoiceDraft != null && text.trim() == lastVoiceDraft
         lastVoiceDraft = null
-        if (fromVoice) viewModelScope.launch { conv.ask(persona, text, speak = true) } else conv.send(persona, text)
+        if (fromVoice) viewModelScope.launch { conv.ask(persona, text, speak = true, byUser = byUser) } else conv.send(persona, text, byUser)
     }
     fun clear(persona: Persona) = conv.clear(persona)
     fun stopSpeaking() = app.voice.stop()
@@ -154,7 +155,7 @@ class ChatViewModel : ViewModel() {
                         is VoiceIn.Result.Heard -> {
                             if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
                             // the live transcript was shown while speaking; send straight away
-                            val reply = conv.ask(persona, result.text, speak = false)
+                            val reply = conv.ask(persona, result.text, speak = false, byUser = true)
                             if (reply.isBlank()) break
                             val vs = app.settings.current().voice
                             conv.setHolo(persona, HoloState.SPEAKING)

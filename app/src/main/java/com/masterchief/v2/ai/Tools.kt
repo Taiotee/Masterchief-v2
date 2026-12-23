@@ -298,7 +298,7 @@ object PhoneTools {
         // ---- automations ----
         ToolSpec(
             "set_reminder",
-            "Set a reminder that pops up and is spoken at a time. Work out the exact time yourself from the current date/time.",
+            "Set a reminder that pops up and is spoken at a time. It ONLY tells the user something: if they want you to DO something at that time, use create_skill. Work out the exact time yourself from the current date/time.",
             schema(
                 Triple("text", "string", "What to remind the user about"),
                 Triple("when", "string", "yyyy-MM-dd HH:mm, or 'in 20 minutes' / 'in 2 hours'"),

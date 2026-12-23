@@ -271,16 +271,16 @@ fun UpdatesPanel() {
         val skills by Skills.list.collectAsState()
         LaunchedEffect(Unit) { Skills.all(context) }
         if (skills.isEmpty()) Text("Teach Cortana a routine: “when I say wind down, dim the screen, turn on Do Not Disturb and set an alarm for 6:30”. " +
-            "New skills wait here for your approval.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+            "New skills are off until you approve them: say or type “approve” and the skill's name, or use the button here.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
         skills.forEach { s ->
             Column(Modifier.fillMaxWidth().padding(top = 6.dp).border(1.dp, if (s.approved) accent.copy(alpha = 0.6f) else Spartan.Visorgold).padding(8.dp)) {
                 Text(s.name.uppercase() + if (s.approved) "" else "  · AWAITING APPROVAL", style = MaterialTheme.typography.labelMedium,
                     color = if (s.approved) accent else Spartan.Visorgold)
-                Text("Say “${s.trigger}”" + (s.time?.let { " · auto at $it" + (s.days?.let { d -> " ($d)" } ?: " daily") } ?: "") + " · ${s.persona.lowercase()}",
+                Text("Say “${s.trigger}”" + (Skills.whenText(s)?.let { " · runs $it" } ?: "") + (if (s.lastResult.isNotBlank()) " · last: ${s.lastResult}" else "") + " · ${s.persona.lowercase()}",
                     style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
                 s.steps.forEachIndexed { i, st -> Text("${i + 1}. $st", style = MaterialTheme.typography.bodySmall, color = Spartan.Text) }
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!s.approved) HoloButton("APPROVE", Modifier.weight(1f), accent = Spartan.Ok, filled = true) { Skills.approve(context, s.id, true); Skills.schedule(context) }
+                    if (!s.approved) HoloButton("APPROVE", Modifier.weight(1f), accent = Spartan.Ok, filled = true) { Skills.approve(context, s.id, true) }
                     else HoloButton("PAUSE", Modifier.weight(1f), accent = accent) { Skills.approve(context, s.id, false) }
                     HoloButton("DELETE", Modifier.weight(1f), accent = Spartan.Danger) { Skills.delete(context, s.id) }
                 }

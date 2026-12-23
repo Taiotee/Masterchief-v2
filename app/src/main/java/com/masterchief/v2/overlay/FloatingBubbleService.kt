@@ -372,7 +372,7 @@ class FloatingBubbleService : Service() {
                             break@session
                         }
                         showCaption(p, "PROCESSING", "“${r.text}”")
-                        val reply = app.conversation.ask(p, r.text, speak = false)
+                        val reply = app.conversation.ask(p, r.text, speak = false, byUser = true)
                         if (reply.isBlank()) break@session
                         showCaption(p, "TRANSMITTING · TALK TO INTERRUPT", reply)
                         app.conversation.setHolo(p, HoloState.SPEAKING)

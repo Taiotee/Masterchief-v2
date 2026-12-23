@@ -56,6 +56,15 @@ class AutoReceiver : BroadcastReceiver() {
                 NotifManager.noisyChoice(ctx, intent.getStringExtra("pkg").orEmpty(), intent.getStringExtra("choice").orEmpty())
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
             }
+            ACTION_SKILL -> {
+                com.masterchief.v2.skills.SkillJob.enqueue(ctx, intent.getLongExtra("id", 0), intent.getLongExtra("slot", 0))
+                com.masterchief.v2.skills.Skills.schedule(ctx)      // set the next one
+            }
+            ACTION_SKILL_NOW -> {
+                val id = intent.getLongExtra("id", 0)
+                ctx.getSystemService(NotificationManager::class.java).cancel(com.masterchief.v2.skills.SkillJob.noteId(id))
+                com.masterchief.v2.skills.SkillJob.enqueue(ctx, id, System.currentTimeMillis())
+            }
             ACTION_NIGHT -> {
                 val r = Routines.run(ctx, "night")
                 show(ctx, 7960, "🌙 Night mode", r, "spartan_routines", "Routines", NotificationManager.IMPORTANCE_LOW)
@@ -99,6 +108,8 @@ class AutoReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_REMINDER = "com.masterchief.v2.REMINDER"
         const val ACTION_ADD_SUGGESTED = "com.masterchief.v2.ADD_REMINDER"
+        const val ACTION_SKILL = "com.masterchief.v2.SKILL"
+        const val ACTION_SKILL_NOW = "com.masterchief.v2.SKILL_NOW"
         const val ACTION_NIGHT = "com.masterchief.v2.NIGHT"
         const val ACTION_NUDGE = "com.masterchief.v2.NUDGE"
         const val ACTION_NOISY = "com.masterchief.v2.NOISY"
