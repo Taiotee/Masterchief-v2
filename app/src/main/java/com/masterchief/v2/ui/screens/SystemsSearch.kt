@@ -146,6 +146,7 @@ object SystemsIndex {
         SysEntry("Fingerprint to send", SysPanel.SECURITY, "biometric approve send"),
         SysEntry("Voice signature (answer only my voice)", SysPanel.SECURITY, "voiceprint voice match lock enroll tv television someone else other people strangers wakes waking up random answers others"),
         // Voice
+        SysEntry("Microphone (phone / Bluetooth earbuds)", SysPanel.VOICE, "mic microphone bluetooth earbuds headset earphones airpods listening through input"),
         SysEntry("Voice engine (natural / phone voice)", SysPanel.VOICE, "voice tts speak natural gemini robotic sounds weird strange slow delay offline"),
         SysEntry("Cortana & Chief voices", SysPanel.VOICE, "voice pitch speed rate choose"),
         SysEntry("Character effects", SysPanel.VOICE, "effect robot filter subtle full"),

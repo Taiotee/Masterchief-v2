@@ -77,6 +77,7 @@ fun ChatScreen(
         if (draft != null) { input = draft; reviewing = true; onDraftTaken() }
     }
     val list = rememberLazyListState()
+    val micNow by com.masterchief.v2.voice.MicRoute.now.collectAsState()
     val pendingApprovals by com.masterchief.v2.actions.Approvals.items.collectAsState()
     LaunchedEffect(ui.messages.size, ui.busy, pendingApprovals.size) {
         val count = ui.messages.size + (if (ui.busy) 1 else 0) + 2
@@ -126,7 +127,7 @@ fun ChatScreen(
             // Live transcript: see exactly what's being written as you speak.
             HudPanel(Modifier.fillMaxWidth().padding(top = 8.dp), accent = Spartan.Ok, title = "● Transcribing", contentPadding = 12.dp, cut = 10.dp) {
                 Text(
-                    if (partial.isBlank()) "Listening… speak now" else partial,
+                    if (partial.isBlank()) "Listening… speak now" + (if (micNow.isNotBlank()) "\nListening through: $micNow" else "") else partial,
                     style = MaterialTheme.typography.titleMedium, color = if (partial.isBlank()) Spartan.TextDim else Spartan.Text
                 )
             }

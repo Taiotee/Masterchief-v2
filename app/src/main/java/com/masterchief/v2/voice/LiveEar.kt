@@ -181,7 +181,7 @@ object LiveEar {
         val model = WakeWord.loadModel(context) ?: throw IllegalStateException("speech engine not ready")
         tap = false
         val startSpeaking = speaking?.isActive == true
-        var mic = Mic.open(echoCancel = startSpeaking)
+        var mic = Mic.open(context, echoCancel = startSpeaking)
         val rec = Recognizer(model, RATE.toFloat())
         val replyWords = words(VoiceOut.cleanForSpeech(reply)).toSet()
         val audio = Shorts()
@@ -266,7 +266,7 @@ object LiveEar {
                             finished -> {
                                 // she's done: switch to the phone's plain speech mic (clearest for recognition) at once
                                 runCatching { mic.close() }
-                                mic = Mic.open(echoCancel = false)
+                                mic = Mic.open(context, echoCancel = false)
                                 phase = Phase.WAIT
                                 limit = levels.size; waitFrom = levels.size
                                 rec.reset(); voicedRun = 0
@@ -334,7 +334,7 @@ object LiveEar {
         }
         companion object {
             @SuppressLint("MissingPermission")
-            fun open(echoCancel: Boolean): Mic {
+            fun open(context: Context, echoCancel: Boolean): Mic {
                 val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 val source = if (echoCancel) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
                 var ar = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, RATE))
@@ -347,7 +347,9 @@ object LiveEar {
                 val effects = if (echoCancel && AcousticEchoCanceler.isAvailable())
                     listOfNotNull<AudioEffect>(runCatching { AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull())
                 else emptyList()
+                MicRoute.attach(context, ar)
                 ar.startRecording()
+                MicRoute.started(ar)
                 return Mic(ar, effects)
             }
         }
@@ -394,6 +396,38 @@ object LiveEar {
         val gain = (0.5f * 32767f / peak).coerceIn(1f, 4f)
         if (gain <= 1.1f) return x
         return ShortArray(x.size) { (x[it] * gain).toInt().coerceIn(-32768, 32767).toShort() }
+    }
+
+    /** Records for a few seconds and reports which microphone was really used, and how loud it was. */
+    suspend fun micTest(context: Context, choice: String, onStatus: (String) -> Unit): String {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            return "Microphone permission is needed first."
+        onStatus("Getting the microphone ready…")
+        var lost = ""
+        val problem = MicRoute.start(context, choice) { lost = it }
+        try {
+            return kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val mic = Mic.open(context, echoCancel = true)
+                var peak = 0f
+                try {
+                    val end = System.currentTimeMillis() + 6_000
+                    val buf = ShortArray(RATE / 10)
+                    var shown = 0L
+                    while (System.currentTimeMillis() < end) {
+                        val n = mic.ar.read(buf, 0, buf.size)
+                        if (n < 0) break
+                        if (n > 0) peak = maxOf(peak, rms(buf, n))
+                        kotlinx.coroutines.yield()
+                        val left = (end - System.currentTimeMillis()) / 1000 + 1
+                        if (left != shown) { shown = left; launch(Dispatchers.Main) { onStatus("🎙 ${MicRoute.line().ifBlank { "Listening" }}\nTalk now, and tap the mic you expect… $left") } }
+                    }
+                } finally { mic.close() }
+                listOf(
+                    problem.orEmpty(), lost, MicRoute.line().ifBlank { "Android didn't say which mic was used." },
+                    if (peak >= 0.003f) "✓ It heard you (loudest ${"%.3f".format(peak)})" else "✗ It was almost silent"
+                ).filter { it.isNotBlank() }.joinToString("\n")
+            }
+        } finally { MicRoute.stop(context) }
     }
 
     /**

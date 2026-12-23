@@ -234,6 +234,11 @@ class FloatingBubbleService : Service() {
         captionSwiped = false
         WakeWord.stop()
         bubbles[p]?.active = true
+        // earbuds' mic first (if chosen), so the chime means it's ready
+        if (settings.voice.mic != com.masterchief.v2.voice.MicRoute.PHONE) showCaption(p, "CONNECTING THE BLUETOOTH MIC", "")
+        val micNote = com.masterchief.v2.voice.MicRoute.start(this, settings.voice.mic) { showCaption(p, "MICROPHONE", it) }
+        if (micNote != null) { showCaption(p, "MICROPHONE", micNote); delay(1800) }
+        val micLine = scope.launch { com.masterchief.v2.voice.MicRoute.now.collect { if (it.isNotBlank() && captionIdle) showCaption(p, captionStatus, "") } }
         app.sounds.play(Sfx.WAKE)
         app.sounds.haptic()
         val name = if (p == Persona.CORTANA) "Cortana" else "Chief"
@@ -422,15 +427,23 @@ class FloatingBubbleService : Service() {
                 }
             }
         } finally {
+            micLine.cancel()
+            com.masterchief.v2.voice.MicRoute.stop(this)
             bubbles[p]?.active = false
             busy = false; captionSwiped = false
             applyWake()
         }
     }
 
+    /** The caption is waiting for the user to speak: it shows which microphone is listening. */
+    private var captionIdle = false
+    private var captionStatus = ""
+
     private fun showCaption(p: Persona, status: String, text: String) {
         if (!canOverlay() || captionSwiped) return
         captionHide?.cancel()
+        captionStatus = status
+        captionIdle = text.isBlank() && "LISTENING" in status
         val view = caption ?: CaptionView(this).also { v ->
             val dm = resources.displayMetrics
             val params = WindowManager.LayoutParams(
@@ -451,7 +464,7 @@ class FloatingBubbleService : Service() {
             swipeAway(v, params)
             caption = v
         }
-        view.show(p, status, text)
+        view.show(p, status, if (captionIdle) com.masterchief.v2.voice.MicRoute.line() else text)
     }
 
     /**

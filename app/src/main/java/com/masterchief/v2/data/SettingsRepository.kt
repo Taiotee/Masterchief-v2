@@ -72,6 +72,8 @@ data class VoiceSettings(
     val liveFallback: Boolean = false,
     /** Which Gemini Live model to use; "" = choose automatically. */
     val liveModel: String = "",
+    /** Microphone for conversations: "phone", "bluetooth" or "auto" (Bluetooth when connected). The wake word always uses the phone's. */
+    val mic: String = "phone",
     /** After a reply, keep listening this long for a follow-up without the wake word (0 = off). */
     val followUpSeconds: Int = 15,
     val effects: Boolean = true,
@@ -111,6 +113,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val liveVoice = booleanPreferencesKey("voice_live")
         val liveFallback = booleanPreferencesKey("voice_live_fallback")
         val liveModel = stringPreferencesKey("voice_live_model")
+        val mic = stringPreferencesKey("voice_mic")
         val followUp = androidx.datastore.preferences.core.intPreferencesKey("voice_follow_up")
         val fx = booleanPreferencesKey("voice_fx")
         val wake = booleanPreferencesKey("voice_wake")
@@ -180,6 +183,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 liveVoice = this[Keys.liveVoice] ?: d.liveVoice,
                 liveFallback = this[Keys.liveFallback] ?: d.liveFallback,
                 liveModel = this[Keys.liveModel] ?: d.liveModel,
+                mic = this[Keys.mic] ?: d.mic,
                 followUpSeconds = this[Keys.followUp] ?: d.followUpSeconds,
                 effects = this[Keys.fx] ?: d.effects,
                 wakeWord = this[Keys.wake] ?: d.wakeWord,
@@ -229,6 +233,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.liveVoice] = v.liveVoice
             it[Keys.liveFallback] = v.liveFallback
             it[Keys.liveModel] = v.liveModel
+            it[Keys.mic] = v.mic
             it[Keys.followUp] = v.followUpSeconds
             it[Keys.fx] = v.effects
             it[Keys.wake] = v.wakeWord

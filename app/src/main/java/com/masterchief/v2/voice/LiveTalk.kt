@@ -633,6 +633,7 @@ object LiveTalk {
                 val now = System.currentTimeMillis()
                 if (!micChecked && now - started > 3000) {
                     micChecked = true
+                    if (MicRoute.now.value.isNotBlank()) note(MicRoute.line())
                     note("Mic loudest so far: ${"%.3f".format(micPeak)}" + if (micPeak < 0.003f) " (almost silent — another app may be holding the mic)" else "")
                 }
                 // the user has clearly been talking, but Gemini hasn't reacted at all: don't leave them talking to nothing
@@ -865,11 +866,14 @@ object LiveTalk {
             MediaRecorder.AudioSource.VOICE_RECOGNITION to "speech mic",
             MediaRecorder.AudioSource.MIC to "plain mic",
         )
+        val route = MicRoute.start(context, all.voice.mic) {}
+        if (route != null) line("⚠ $route")
         app.sounds.play(com.masterchief.v2.sound.Sfx.WAKE)
-        for ((src, label) in sources) {
+        try { for ((src, label) in sources) {
             val micState = CompletableDeferred<Boolean>()
             var peak = 0f
             var micOk = false
+            var via = ""
             val out = Player()
             coroutineScope {
                 val job = launch(Dispatchers.IO) {
@@ -882,19 +886,20 @@ object LiveTalk {
                         onStatus(sb.toString().trim() + "\n🎙 MICROPHONE TEST ($label): talk now — count to five out loud… $left")
                         delay(1000)
                     }
+                    via = MicRoute.line()
                 }
                 job.cancel()
             }
             out.release()
             if (!micOk) { line("✗ $label couldn't start"); continue }
             val heard = peak >= 0.003f
-            line("Microphone ($label) loudest: ${"%.3f".format(peak)} " + if (heard) "✓" else "✗ silent")
+            line("Microphone ($label) loudest: ${"%.3f".format(peak)} " + (if (heard) "✓" else "✗ silent") + (if (via.isNotBlank()) "\n$via" else ""))
             if (heard) {
                 context.getSharedPreferences(PREFS, 0).edit().putInt("mic", src).apply()
                 if (src != MediaRecorder.AudioSource.VOICE_COMMUNICATION) line("→ Live conversation will use the $label")
                 break
             }
-        }
+        } } finally { MicRoute.stop(context) }
         return sb.toString().trim()
     }
 
@@ -926,7 +931,9 @@ object LiveTalk {
         var echo = 0f
         var openUntil = 0L
         try {
+            MicRoute.attach(SpartanApp.instance, ar)
             ar.startRecording()
+            MicRoute.started(ar)
             started.complete(ar.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             while (isActive) {
                 val n = ar.read(buf, 0, CHUNK)
@@ -966,6 +973,7 @@ object LiveTalk {
         private val q = LinkedBlockingQueue<Pair<ByteArray, Int>>()
         @Volatile private var track: AudioTrack? = null
         @Volatile private var rate = 0
+        @Volatile private var usage = 0
         @Volatile private var gen = 0
         @Volatile private var endAt = 0L
         @Volatile private var running = true
@@ -991,19 +999,20 @@ object LiveTalk {
         }.apply { isDaemon = true; start() }
 
         private fun trackFor(r: Int): AudioTrack? {
-            if (track != null && rate == r) return track
+            val use = MicRoute.usage()                   // changes if the earbuds drop out
+            if (track != null && rate == r && usage == use) return track
             track?.let { runCatching { it.stop() }; it.release() }
             val min = AudioTrack.getMinBufferSize(r, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val t = runCatching {
                 AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioAttributes(AudioAttributes.Builder().setUsage(use).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(r).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                     .setBufferSizeInBytes(maxOf(min, r / 5 * 2))     // ~200 ms: small, so a cut-in stops her quickly
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             }.getOrNull() ?: return null
             t.play()
-            track = t; rate = r
+            track = t; rate = r; usage = use
             return t
         }
 

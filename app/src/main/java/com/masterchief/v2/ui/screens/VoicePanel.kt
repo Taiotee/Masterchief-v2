@@ -50,6 +50,7 @@ fun VoicePanel(
         Toggle("Speak replies", "Cortana and Chief answer out loud in chat", voice.speakReplies) { onChange(voice.copy(speakReplies = it)) }
         Toggle("Confirm hands-free", "Wake word: shows what it heard for 2 seconds at the start of a conversation — tap the caption to cancel", voice.confirmHandsFree) { onChange(voice.copy(confirmHandsFree = it)) }
         EngineChoice(voice, onChange)
+        MicChoice(voice, onChange)
         if (voice.liveVoice) {
             LiveCheck()
             LiveVoices(voice, onChange)
@@ -408,6 +409,48 @@ private fun LiveVoices(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) 
     if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
 }
 
+
+/** Which microphone conversations use, and a test that shows the one really recording. */
+@Composable
+private fun MicChoice(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tick = rememberResumeTick()
+    val buds = androidx.compose.runtime.remember(tick, voice.mic) { com.masterchief.v2.voice.MicRoute.connected(context) }
+    var testing by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var report by rememberSaveable { mutableStateOf("") }
+    Text("MICROPHONE", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+    Text(
+        "Phone: always the phone's own mic. Bluetooth: your earbuds' mic, best when the phone isn't near you; music sounds worse while you talk. " +
+            "Automatic: Bluetooth when it's connected, otherwise the phone. The wake word always uses the phone's mic.",
+        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+    )
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("phone" to "Phone", "bluetooth" to "Bluetooth", "auto" to "Automatic").forEach { (id, label) ->
+            HoloButton(label, Modifier.weight(1f), filled = voice.mic == id) { onChange(voice.copy(mic = id)); report = "" }
+        }
+    }
+    Text(
+        if (buds.isEmpty()) "No Bluetooth mic connected. If your earbuds are, switch on Calls for them in the phone's Bluetooth settings."
+        else "Bluetooth mic available: " + buds.joinToString(),
+        style = MaterialTheme.typography.bodySmall, color = if (buds.isEmpty() && voice.mic == "bluetooth") Spartan.Visorgold else Spartan.TextDim
+    )
+    Spacer(Modifier.height(4.dp))
+    HoloButton(if (testing) "Testing…" else "Test the microphone", Modifier.fillMaxWidth(), enabled = !testing) {
+        testing = true
+        scope.launch {
+            report = runCatching {
+                com.masterchief.v2.voice.WakeWord.pausedWhile {
+                    com.masterchief.v2.voice.LiveEar.micTest(context.applicationContext, voice.mic) { report = it }
+                }
+            }.getOrElse { "Test failed: ${it.message}" }
+            testing = false
+        }
+    }
+    if (report.isNotBlank()) Text(report, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+    Spacer(Modifier.height(6.dp))
+}
 
 /** Which engine runs voice conversations — the user's choice, never switched behind their back. */
 @Composable

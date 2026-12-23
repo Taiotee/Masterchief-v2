@@ -81,7 +81,9 @@ object BargeIn {
         val ns = if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
         try {
             if (ar.state != AudioRecord.STATE_INITIALIZED) return@coroutineScope
+            MicRoute.attach(context, ar)
             ar.startRecording()
+            MicRoute.started(ar)
             val start = System.currentTimeMillis()
             val buf = ShortArray(1600)
             while (isActive && !heard.isCompleted) {

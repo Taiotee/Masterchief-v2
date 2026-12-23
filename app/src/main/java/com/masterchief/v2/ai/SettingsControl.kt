@@ -59,6 +59,14 @@ object SettingsControl {
                     ?: throw IllegalArgumentException("Use on, off or a number of seconds.")
                 voice { it.copy(followUpSeconds = s) }; null
             }),
+        Setting("microphone", "Microphone for voice conversations (the wake word always uses the phone's)", SysPanel.VOICE, values = "phone, bluetooth, auto",
+            read = { repo.current().voice.mic },
+            write = { c, v ->
+                val m = com.masterchief.v2.voice.MicPick.parse(v) ?: throw IllegalArgumentException("Use phone, bluetooth or auto.")
+                voice { it.copy(mic = m) }
+                if (m == "bluetooth" && com.masterchief.v2.voice.MicRoute.connected(c).isEmpty()) "Saved, but no Bluetooth mic is connected right now, so the phone's is used until one is. It starts with the next conversation."
+                else "It starts with the next conversation."
+            }),
         bool("talk_over_to_interrupt", "Talk over Cortana/Chief to interrupt", SysPanel.VOICE,
             { repo.current().voice.bargeIn }, { _, b -> voice { it.copy(bargeIn = b) }; null }),
         bool("character_effects", "Character voice effects", SysPanel.VOICE,

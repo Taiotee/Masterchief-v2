@@ -145,6 +145,7 @@ object VoiceIn {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             recognizer.startListening(intent)
+            MicRoute.byService()
             cont.invokeOnCancellation {
                 runCatching { recognizer.cancel(); recognizer.destroy() }
             }

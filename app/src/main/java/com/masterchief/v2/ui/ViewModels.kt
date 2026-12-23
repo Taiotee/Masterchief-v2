@@ -80,6 +80,12 @@ class ChatViewModel : ViewModel() {
             WakeWord.pausedWhile {
                 // Live conversation (Gemini Live): one continuous two-way voice stream, like a phone call.
                 val vs0 = app.settings.current().voice
+                // earbuds' mic first (if chosen), so the chime means it's ready
+                try {
+                if (vs0.mic != com.masterchief.v2.voice.MicRoute.PHONE) { _listening.value = persona; _partial.value = "Connecting the Bluetooth mic…" }
+                com.masterchief.v2.voice.MicRoute.start(app, vs0.mic) { _notice.value = it }?.let { _notice.value = it }
+                _partial.value = ""
+                _listening.value = null
                 if (com.masterchief.v2.voice.LiveTalk.usable(app, vs0)) {
                     app.sounds.play(Sfx.WAKE)
                     _listening.value = persona
@@ -222,6 +228,7 @@ class ChatViewModel : ViewModel() {
                         }
                     }
                 }
+                } finally { com.masterchief.v2.voice.MicRoute.stop(app) }
             }
         }
     }
