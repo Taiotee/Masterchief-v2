@@ -270,11 +270,16 @@ class FloatingBubbleService : Service() {
                 app.conversation.setHolo(p, HoloState.IDLE)
                 if (!ran && !settings.voice.liveFallback) {
                     app.sounds.play(Sfx.ERROR)
-                    showCaption(p, "GEMINI LIVE COULDN'T START", "${com.masterchief.v2.voice.LiveTalk.lastError}. Try again, or choose the standard engine in Systems → Voice & sound → Voice.")
+                    showCaption(p, if (com.masterchief.v2.voice.LiveTalk.dropped) "GEMINI LIVE STOPPED" else "GEMINI LIVE COULDN'T START", "${com.masterchief.v2.voice.LiveTalk.lastError}. Try again, or choose the standard engine in Systems → Voice & sound → Voice.")
                     hideCaptionLater(6000)
                     return
                 }
-                if (!ran) showCaption(p, "LISTENING", "Live couldn't run (${com.masterchief.v2.voice.LiveTalk.lastError}) — using the standard engine this time")
+                if (!ran) {
+                    // say so out loud, then carry on listening the standard way
+                    val say = com.masterchief.v2.voice.LiveTalk.handover()
+                    showCaption(p, "SWITCHING TO STANDARD", "$say (${com.masterchief.v2.voice.LiveTalk.lastError.take(120)})")
+                    app.voice.speak(p, say, settings.voice)
+                }
                 if (ran) {
                     app.sounds.play(Sfx.SESSION_END, 0.5f)
                     showCaption(p, "STANDING BY", "Say “$name” when you need me.")

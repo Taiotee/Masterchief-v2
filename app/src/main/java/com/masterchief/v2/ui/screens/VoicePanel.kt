@@ -416,7 +416,8 @@ private fun EngineChoice(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit
     Text("VOICE CONVERSATION ENGINE", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
     Text(
         "Gemini Live: like a phone call — hears you the whole time, stops the instant you cut in, natural voice, almost no delay " +
-            "(your Gemini key; audio is streamed to Gemini). Standard: your own AI models (OpenRouter etc.) with speech recognition.",
+            "(your Gemini key; audio is streamed to Gemini). Anything you ask to be done on the phone goes to the model you chose for " +
+            "Master Chief in AI Core, just like a typed message. Standard: your own AI models (OpenRouter etc.) with speech recognition.",
         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
     )
     Spacer(Modifier.height(4.dp))

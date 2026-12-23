@@ -30,6 +30,13 @@ object Mission {
     /** Called at the start of every request. */
     fun begin() { stopped = false; lastTyped = ""; steps = 0 }
 
+    /** Calls the job off (the user said "stop"): the tools do nothing more and the model reports where it got to. */
+    fun stop() {
+        stopped = true
+        pending?.complete(false)
+        if (active) ScreenControl.overlay?.showStep("Stopping — standing down.") {}
+    }
+
     private var steps = 0
 
     fun step(text: String) {

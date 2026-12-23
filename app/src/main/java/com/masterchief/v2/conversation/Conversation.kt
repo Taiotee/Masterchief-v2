@@ -13,14 +13,20 @@ import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.sound.SoundFx
 import com.masterchief.v2.ui.components.HoloState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Persona { CORTANA, CHIEF }
 
@@ -77,9 +83,6 @@ class Conversation(
     fun recent(p: Persona, n: Int): List<ChatMessage> =
         flows.getValue(p).value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(n)
 
-    /** The phone tools and their executor, for live voice mode. */
-    fun toolKit(): Pair<List<ToolSpec>, ToolExecutor>? = tools?.invoke()
-
     /** A finished exchange from live voice mode (it was already answered out loud): adds it to the chat and memory. */
     fun record(p: Persona, user: String, reply: String, tag: String) {
         val add = buildList {
@@ -106,58 +109,89 @@ class Conversation(
         val clean = text.trim()
         val f = flows.getValue(p)
         if (clean.isEmpty() || f.value.busy) return ""
-        f.update { it.copy(messages = it.messages + ChatMessage(true, clean), busy = true, holo = HoloState.THINKING) }
-        persist(p, ChatMessage(true, clean))
+        val (reply, ok) = answer(p, clean, null)
+        if (!ok) return reply
+        when {
+            speak == true || (speak == null && speakReplies()) -> speaker(p, reply)
+            speak == null -> delay(2200)
+            else -> Unit
+        }
+        f.update { if (it.holo == HoloState.SPEAKING) it.copy(holo = HoloState.IDLE) else it }
+        return reply
+    }
+
+    /** One job at a time: they share the screen. */
+    private val orders = Mutex()
+
+    /**
+     * An order spoken in a live conversation. It goes to the operator's own model (AI Core → Master Chief) with all
+     * the phone tools, exactly like a typed message. [said] is what the user said; [understood] is how the live voice
+     * took it (for words the transcript got wrong). It keeps running if the call drops. Returns the report.
+     */
+    fun order(p: Persona, said: String, understood: String): Deferred<String> = scope.async {
+        orders.withLock {
+            withTimeoutOrNull(120_000) { flows.getValue(p).first { !it.busy } }
+            answer(p, said.trim(), understood.trim()).first
+        }
+    }
+
+    /** Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked. */
+    private suspend fun answer(p: Persona, text: String, understood: String?): Pair<String, Boolean> {
+        val spoken = understood != null
+        val f = flows.getValue(p)
+        f.update { it.copy(messages = it.messages + ChatMessage(true, text), busy = true, holo = if (spoken) it.holo else HoloState.THINKING) }
+        persist(p, ChatMessage(true, text))
         sounds.play(Sfx.SEND)
         val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
+            // the live voice's own "I can't do that" or "done" must not talk the operator out of doing it
+            .filterNot { spoken && !it.fromUser && it.meta == LIVE && com.masterchief.v2.voice.Orders.isEmptyTalk(it.text) }
         val used = linkedSetOf<String>()
         com.masterchief.v2.screen.Mission.begin()
         com.masterchief.v2.docs.ShownPhotos.take()
         com.masterchief.v2.ui.screens.SettingsJump.take()
         com.masterchief.v2.ai.SettingsControl.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
-            AiRouter.ToolKit(specs, exec) { name ->
+            val run: ToolExecutor = if (!spoken) exec else { name, args ->
+                if (com.masterchief.v2.screen.Mission.stopped) com.masterchief.v2.screen.SendFlow.STOPPED else exec(name, args)
+            }
+            AiRouter.ToolKit(specs, run) { name ->
                 used += PhoneTools.labelFor(name)
                 sounds.play(Sfx.SCAN, 0.3f)
             }
         }
         return try {
-            val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, clean) }.getOrDefault("") } +
+            val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, text) }.getOrDefault("") } +
                 runCatching { com.masterchief.v2.skills.Skills.context(appContext) }.getOrDefault("")
-            val reply = if (p == Persona.CORTANA) {
-                router.chat(Role.CORTANA, Personas.cortana(memory), history, kit)
-            } else {
-                router.chat(Role.CHIEF, Personas.chief(memory), history, kit)
+            val reply = when {
+                understood != null -> router.chat(Role.CHIEF, Personas.chief(memory) + Personas.spokenOrder(p, understood), history, kit)
+                p == Persona.CORTANA -> router.chat(Role.CORTANA, Personas.cortana(memory), history, kit)
+                else -> router.chat(Role.CHIEF, Personas.chief(memory), history, kit)
             }
-            val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") +
+            val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") + (if (spoken) " · voice order" else "") +
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
             val photos = com.masterchief.v2.docs.ShownPhotos.take()
             val setting = com.masterchief.v2.ui.screens.SettingsJump.take()
             val answer = ChatMessage(false, reply.text, tag, photos, setting?.name, com.masterchief.v2.ai.SettingsControl.take())
-            f.update { it.copy(messages = it.messages + answer, busy = false, holo = HoloState.SPEAKING) }
+            f.update { it.copy(messages = it.messages + answer, busy = false, holo = if (spoken) it.holo else HoloState.SPEAKING) }
             persist(p, answer)
             com.masterchief.v2.screen.Mission.end(reply.text)
-            Learner.learn(appContext, clean, reply.text)
+            Learner.learn(appContext, text, reply.text)
             runCatching { com.masterchief.v2.extras.Medals.add(appContext, "first_contact"); com.masterchief.v2.extras.Medals.add(appContext, "hundred") }
-            sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
-            when {
-                speak == true || (speak == null && speakReplies()) -> speaker(p, reply.text)
-                speak == null -> delay(2200)
-                else -> Unit
-            }
-            f.update { if (it.holo == HoloState.SPEAKING) it.copy(holo = HoloState.IDLE) else it }
-            reply.text
+            if (!spoken) sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
+            reply.text to true
         } catch (e: Exception) {
             val msg = e.message ?: "Something went wrong"
-            f.update { it.copy(messages = it.messages + ChatMessage(false, msg, ERROR), busy = false, holo = HoloState.IDLE) }
+            f.update { it.copy(messages = it.messages + ChatMessage(false, msg, ERROR), busy = false, holo = if (spoken) it.holo else HoloState.IDLE) }
             com.masterchief.v2.screen.Mission.end("⚠ $msg")
             sounds.play(Sfx.ERROR)
-            msg
+            msg to false
         }
     }
 
     companion object {
         const val ERROR = "error"
         const val NOTE = "status"
+        /** Tag on answers the live voice gave itself. */
+        const val LIVE = "Gemini Live"
     }
 }

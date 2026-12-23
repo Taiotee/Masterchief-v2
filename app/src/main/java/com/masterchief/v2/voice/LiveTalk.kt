@@ -24,6 +24,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
@@ -49,8 +51,10 @@ import kotlin.math.sqrt
  * Live conversation, the way people talk: one continuous two-way audio stream with Gemini Live (the user's
  * Gemini key). Gemini hears the user the whole time — while Cortana or Chief is speaking too — decides when
  * they've finished, stops at once when they cut in, and answers in its own natural voice with almost no delay.
- * Cortana's and Chief's characters, memory, recent chat and every phone tool come along; each exchange is
- * written into the chat as usual.
+ *
+ * Gemini only talks. Anything to be done on the phone goes to the user's own model (AI Core → Master Chief) as an
+ * order, exactly like a typed message, and Gemini tells the user how it went. Gemini passes orders on with one tool,
+ * give_order; if it refuses, forgets or pretends, Spartan passes the user's words on itself ([Orders]).
  */
 object LiveTalk {
 
@@ -60,6 +64,25 @@ object LiveTalk {
     private const val MODELS = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
     private const val FALLBACK_MODEL = "gemini-3.1-flash-live-preview"
     private const val PREFS = "live_talk"
+
+    /** Gemini's one tool: hand what the user wants to the operator. */
+    internal val GIVE_ORDER = com.masterchief.v2.ai.ToolSpec(
+        "give_order",
+        "Pass on what the user wants to the operator, which does everything on the phone (open and operate any app, messages, " +
+            "calls, settings, reminders, alarms, email, calendar, files, money, web search, memory). Call it for every request to " +
+            "do or look up something, and for the user's answer to a question the operator asked.",
+        buildJsonObject {
+            put("type", "object")
+            put("properties", buildJsonObject {
+                put("order", buildJsonObject {
+                    put("type", "string")
+                    put("description", "What the user wants, complete and in their words, with names and details from the conversation")
+                })
+            })
+            put("required", buildJsonArray { add(JsonPrimitive("order")) })
+        },
+        "operator"
+    )
 
     enum class Phase { LISTENING, THINKING, SPEAKING }
 
@@ -80,6 +103,17 @@ object LiveTalk {
 
     /** End the live conversation. */
     fun end() { endRequested = true; player?.flush() }
+
+    /** The last call was running and Gemini dropped it (limit reached, server trouble), rather than never starting. */
+    @Volatile var dropped = false
+        private set
+
+    /** Said out loud when the standard engine takes over from Gemini Live. */
+    fun handover(): String =
+        if (isLimit(lastError)) "Gemini's limit is reached, so I'm carrying on with your other model."
+        else "Gemini Live isn't available right now, so I'm carrying on without it."
+
+    private fun isLimit(e: String) = Regex("quota|RESOURCE_EXHAUSTED|\\b429\\b|rate.?limit|billing|limit is reached", RegexOption.IGNORE_CASE).containsMatchIn(e)
 
     /** Why live mode last failed to start, for the Voice panel. */
     @Volatile var lastError: String = ""
@@ -163,7 +197,9 @@ object LiveTalk {
 
     private fun failed(c: Context, why: String) {
         lastError = why
-        c.getSharedPreferences(PREFS, 0).edit().putLong("cool", System.currentTimeMillis() + 2 * 60_000L).apply()
+        // a used-up limit doesn't come back in two minutes; anything else might
+        val pause = if (isLimit(why)) 15 * 60_000L else 2 * 60_000L
+        c.getSharedPreferences(PREFS, 0).edit().putLong("cool", System.currentTimeMillis() + pause).apply()
     }
 
     // ---------------------------------------------------------------- what happened (shown in Voice)
@@ -230,7 +266,7 @@ object LiveTalk {
         return conn
     }
 
-    private fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
+    internal fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
         put("setup", buildJsonObject {
             put("model", "models/$model")
             put("generationConfig", buildJsonObject {
@@ -259,28 +295,22 @@ object LiveTalk {
         })
     }
 
-    private suspend fun systemFor(context: Context, persona: Persona): String {
+    private suspend fun systemFor(context: Context, persona: Persona, canPass: Boolean): String {
         val app = SpartanApp.instance
         val name = if (persona == Persona.CORTANA) "Cortana" else "Chief"
-        val memory = withContext(Dispatchers.IO) { runCatching { com.masterchief.v2.memory.MemoryStore.contextFor(context, "") }.getOrDefault("") } +
-            runCatching { com.masterchief.v2.skills.Skills.context(context) }.getOrDefault("")
+        val memory = withContext(Dispatchers.IO) { runCatching { com.masterchief.v2.memory.MemoryStore.contextFor(context, "") }.getOrDefault("") }
         val recent = app.conversation.recent(persona, 12).joinToString("\n") { (if (it.fromUser) "User: " else "$name: ") + it.text.take(400) }
-        return (if (persona == Persona.CORTANA) Personas.cortana(memory) else Personas.chief(memory)) +
-            "\n\nLIVE VOICE CONVERSATION: you are talking out loud with the user in real time. Speak naturally and briefly, " +
-            "like a person on a call — no markdown, lists, emojis or links read out. The user may cut in while you talk; that's " +
-            "normal, just respond to what they said. Use your tools whenever they help, and say in a few words what you're doing " +
-            "if it will take a moment. Anything that sends a message, pays or deletes still needs the user's approval card. " +
-            "If they say goodbye or that's all, sign off in a few words." +
-            (if (recent.isNotBlank()) "\n\nRecent conversation:\n$recent" else "")
+        return Personas.live(persona, memory, canPass) + (if (recent.isNotBlank()) "\n\nRecent conversation:\n$recent" else "")
     }
 
     // ---------------------------------------------------------------- a conversation
 
-    private enum class Outcome { RAN, NO_CONNECT, NO_MIC, NO_RESPONSE }
+    private enum class Outcome { RAN, NO_CONNECT, NO_MIC, NO_RESPONSE, DROPPED }
 
     /**
      * Runs one live conversation until the user goes quiet, says goodbye, or [end] is called.
-     * Returns false if it couldn't connect, the mic didn't work, or Gemini didn't respond to the user's voice —
+     * Returns false if it couldn't connect, the mic didn't work, Gemini didn't respond to the user's voice, or it
+     * dropped the call —
      * then the caller carries straight on with the standard way of listening.
      */
     suspend fun converse(context: Context, persona: Persona, settings: VoiceSettings, ui: Ui): Boolean {
@@ -291,17 +321,17 @@ object LiveTalk {
         endRequested = false
         synchronized(logLines) { logLines.clear(); _log.value = "" }
         ui.status("Connecting…")
-        val system = systemFor(context, persona)
-        val kit = app.conversation.toolKit()
+        dropped = false
         val voiceName = liveVoice(persona, settings)
-        val liteKnown = context.getSharedPreferences(PREFS, 0).getBoolean("lite", false)
-        // Every way of getting a live conversation going, most capable first: each model with tools, then without,
-        // then with the model's own default voice (in case the chosen voice isn't one this model has).
+        val prompts = mapOf(false to systemFor(context, persona, true), true to systemFor(context, persona, false))
+        // Every way of getting a live conversation going, best first: each model with the tool for passing orders on,
+        // then without it (Spartan passes them on by itself), then with the model's own default voice (in case the
+        // chosen voice isn't one this model has). Nothing is remembered between calls: each one starts from the best.
         data class Try(val model: String, val lite: Boolean, val voice: String?)
         val plan = ArrayDeque<Try>()
         val models = if (settings.liveModel.isNotBlank()) listOf(settings.liveModel) else candidates(context, key).take(2)
         for (m in models) {
-            if (!liteKnown) plan += Try(m, false, voiceName)
+            plan += Try(m, false, voiceName)
             plan += Try(m, true, voiceName)
             plan += Try(m, true, null)
         }
@@ -309,13 +339,18 @@ object LiveTalk {
         var why = ""
         while (plan.isNotEmpty() && !endRequested) {
             val t = plan.removeFirst()
-            note("Model: ${t.model}" + (if (t.lite) " · without phone tools" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
-            val out = session(context, persona, settings, ui, key, setupJson(t.model, system, t.voice, kit?.first, t.lite), kit, t.lite)
+            note("Model: ${t.model}" + (if (t.lite) " · Spartan passes orders on by itself" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
+            val out = session(context, persona, settings, ui, key, setupJson(t.model, prompts.getValue(t.lite), t.voice, listOf(GIVE_ORDER), t.lite))
             when (out) {
                 Outcome.RAN -> {
-                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", t.lite).apply()
                     markGood(context, t.model)
                     return true
+                }
+                Outcome.DROPPED -> {
+                    markGood(context, t.model)
+                    dropped = true
+                    failed(context, lastError.ifBlank { "the connection to Gemini was lost" })
+                    return false
                 }
                 Outcome.NO_MIC -> { failed(context, "the microphone gave no sound"); return false }
                 Outcome.NO_RESPONSE -> {
@@ -341,6 +376,8 @@ object LiveTalk {
                         return false                      // no pause: the next try goes live again
                     }
                     why = lastError.ifBlank { "Gemini Live didn't accept the connection" }
+                    // this model's limit is used up: another setup won't help, another model might
+                    if (isLimit(why)) plan.removeAll { it.model == t.model }
                 }
             }
         }
@@ -351,7 +388,6 @@ object LiveTalk {
 
     private suspend fun session(
         context: Context, persona: Persona, settings: VoiceSettings, ui: Ui, key: String, setup: JsonObject,
-        kit: Pair<List<com.masterchief.v2.ai.ToolSpec>, com.masterchief.v2.ai.ToolExecutor>?, lite: Boolean,
     ): Outcome = coroutineScope {
         val app = SpartanApp.instance
         val conn = connect(key, setup)
@@ -404,31 +440,188 @@ object LiveTalk {
 
         val started = System.currentTimeMillis()
         val idleMs = maxOf(6_000L, settings.followUpSeconds * 1000L)
-        var toolsRunning = 0
         var goodbye = false
         var goAway = false
+        var weClosed = false
         var heardAnything = false
         var serverHeard = false
         var noResponse = false
         var micChecked = false
         var phase = Phase.LISTENING
+        // the turn so far: what the user said, what they began saying over the answer, and the answer
         val userBuf = StringBuilder()
+        val nextUser = StringBuilder()
         val replyBuf = StringBuilder()
-        val cancelled = HashSet<String>()
+        var lastWords = 0L                // when the last piece of the user's transcript arrived
+        var replyStarted = 0L             // when this turn's answer began (0 = not yet)
+        // orders given to the operator and not yet reported to the user
+        val orders = ArrayList<Pair<String, kotlinx.coroutines.Deferred<String>>>()
+        val tellers = ArrayList<kotlinx.coroutines.Job>()
+        val telling = Mutex()
+        var passed = false                // this turn's words went to the operator
+        var taking = false                // …but their transcript is still arriving
+        var takenAt = 0L
+        var lastOrder = ""
+        var lastOrderAt = 0L
+        var relaying = false              // the answer being spoken is an operator's report
+        var gotVoice = false
+        var answering = false             // the user's next words answer a question about an order
         ui.phase(Phase.LISTENING)
 
-        fun commit(interrupted: Boolean) {
-            val u = userBuf.toString().trim()
-            val r = replyBuf.toString().trim()
-            userBuf.setLength(0); replyBuf.setLength(0)
-            if (u.isBlank() && r.isBlank()) return
+        /** Hands Gemini a text to act on. Newer live models only take it as live input, older ones also as a turn. */
+        fun say(text: String, asTurn: Boolean): Boolean = ws.send(
+            if (asTurn) buildJsonObject {
+                put("clientContent", buildJsonObject {
+                    put("turns", buildJsonArray {
+                        add(buildJsonObject { put("role", "user"); put("parts", buildJsonArray { add(buildJsonObject { put("text", text) }) }) })
+                    })
+                    put("turnComplete", true)
+                })
+            }.toString()
+            else buildJsonObject { put("realtimeInput", buildJsonObject { put("text", text) }) }.toString()
+        )
+
+        /** Has her tell the user how an order went, once she and the user have finished what they're saying. */
+        suspend fun tell(order: String, report: String): Unit = telling.withLock {
+            val text = "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
+                "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it."
+            for (asTurn in listOf(false, true)) {
+                withTimeoutOrNull(12_000) {
+                    while (out.playing || replyStarted > 0 || System.currentTimeMillis() - lastWords < 700) delay(100)
+                }
+                gotVoice = false
+                relaying = true
+                if (!say(text, asTurn)) { relaying = false; return@withLock }
+                if (withTimeoutOrNull(7_000) { while (!gotVoice) delay(50); true } == true) break
+                relaying = false
+                note(if (asTurn) "She didn't read the report out; it's in the chat" else "No reaction to the report — sending it another way")
+                ui.status(report)
+            }
+            withTimeoutOrNull(30_000) { while (out.playing || relaying) delay(100) }
+            Unit
+        }
+
+        /** Sends the user's words to the operator's model, exactly like a typed message, and reports back when it's done. */
+        fun give(said: String, understood: String) {
+            val order = said.ifBlank { understood }.trim()
+            if (order.isBlank()) return
+            note("Order to the operator: “${order.take(120)}”")
+            lastOrder = order
+            lastOrderAt = System.currentTimeMillis()
+            answering = false
             heardAnything = true
-            app.conversation.record(persona, u, if (interrupted && r.isNotBlank()) "$r …" else r, "Gemini Live")
-            if (u.isNotBlank() && BargeIn.isGoodbye(u)) goodbye = true
-            // each spoken request that operated the phone ends its own mission panel, rather than at the end of the call
-            if (com.masterchief.v2.screen.Mission.active) {
-                com.masterchief.v2.screen.Mission.end(r.ifBlank { "Done." })
-                com.masterchief.v2.screen.Mission.begin()
+            val item = order to app.conversation.order(persona, order, understood)
+            orders += item
+            tellers += launch {
+                val report = item.second.await()
+                note("Operator: ${report.replace('\n', ' ').take(160)}")
+                answering = Orders.asksBack(report)
+                tell(order, report)
+                orders -= item
+                lastActivity = System.currentTimeMillis()
+            }
+        }
+
+        fun stopJob() {
+            note("The user called the job off")
+            com.masterchief.v2.screen.Mission.stop()
+        }
+
+        fun commit(interrupted: Boolean, finished: Boolean) {
+            val said = replyBuf.toString().trim()
+            replyBuf.setLength(0)
+            replyStarted = 0L
+            val wasRelay = relaying && (said.isNotBlank() || gotVoice)
+            if (wasRelay) relaying = false
+            val wasPassed = passed
+            passed = false
+            if (taking) return                       // the order being passed on collects its own words
+            val u = userBuf.toString().trim()
+            userBuf.setLength(0)
+            userBuf.append(nextUser); nextUser.setLength(0)
+            if (wasPassed) {                         // only an "On it": the order and its report are in the chat
+                if (u.isNotBlank()) userBuf.insert(0, "$u ")
+                return
+            }
+            if (u.isBlank() && said.isBlank()) return
+            heardAnything = true
+            val r = if (wasRelay) "" else said
+            if (u.isNotBlank()) {
+                if (orders.isNotEmpty() && Orders.isStop(u)) {
+                    stopJob()
+                    app.conversation.record(persona, u, "", com.masterchief.v2.conversation.Conversation.LIVE)
+                    return
+                }
+                val bye = BargeIn.isGoodbye(u)
+                // the transcript of an order can turn up late, after it was passed on: not a second order
+                if (orders.isNotEmpty() && !answering && System.currentTimeMillis() - lastOrderAt < 15_000 && Orders.same(u, lastOrder)) return
+                if (finished && !bye && Orders.missed(u, r, answering)) {
+                    note("Gemini didn't pass that on (it said “${r.take(80)}”), so Spartan did")
+                    give(u, "")
+                    return
+                }
+                // "Open what?": the next words belong to this order too
+                answering = Orders.asksBack(r) && (answering || Orders.isOrder(u))
+                if (bye) goodbye = true
+            }
+            if (u.isNotBlank() || r.isNotBlank())
+                app.conversation.record(persona, u, if (interrupted && r.isNotBlank()) "$r …" else r, com.masterchief.v2.conversation.Conversation.LIVE)
+        }
+
+        fun toolReply(calls: List<JsonObject>, text: String) {
+            ws.send(buildJsonObject {
+                put("toolResponse", buildJsonObject {
+                    put("functionResponses", buildJsonArray {
+                        calls.forEach { fc ->
+                            add(buildJsonObject {
+                                fc.str("id")?.let { put("id", it) }
+                                put("name", fc.str("name") ?: GIVE_ORDER.name)
+                                put("response", buildJsonObject { put("result", text) })
+                            })
+                        }
+                    })
+                })
+            }.toString())
+        }
+
+        /** Gemini passes an order on. It's answered at once, so the conversation never waits for the job. */
+        fun onOrder(calls: List<JsonObject>) {
+            val understood = calls.mapNotNull { c -> (c["args"] as? JsonObject)?.let { it.str("order") ?: it.values.firstNotNullOfOrNull { v -> (v as? JsonPrimitive)?.contentOrNull } } }
+                .joinToString("; then ")
+            val now = System.currentTimeMillis()
+            val heard = userBuf.toString().trim()
+            when {
+                // it took the operator's own report for a new request
+                relaying && heard.isBlank() ->
+                    toolReply(calls, "That was the operator's report, not a request, so nothing was started. Tell the user what the report says.")
+                orders.isNotEmpty() && (Orders.isStop(heard) || (heard.isBlank() && Orders.isStop(understood))) -> {
+                    userBuf.setLength(0)
+                    passed = true
+                    stopJob()
+                    toolReply(calls, "The job is being stopped. Say so in a few words.")
+                }
+                // a second call for the same words: the operator already has all of them
+                taking || (heard.isBlank() && orders.isNotEmpty() && now - lastOrderAt < 10_000) -> {
+                    passed = true
+                    toolReply(calls, "The operator already has the user's full request. Say nothing more about it until the report arrives.")
+                }
+                else -> {
+                    passed = true
+                    taking = true
+                    toolReply(calls, "The operator has it and is starting now. Say only a few words such as \"On it.\" You don't know the result yet: its report will follow.")
+                    launch {
+                        // the last words of the transcript can arrive just after the call
+                        withTimeoutOrNull(1_500) {
+                            while (userBuf.isBlank() || System.currentTimeMillis() - lastWords < 350) delay(50)
+                        }
+                        val said = userBuf.toString().trim()
+                        userBuf.setLength(0)
+                        userBuf.append(nextUser); nextUser.setLength(0)
+                        taking = false
+                        takenAt = System.currentTimeMillis()
+                        give(said, understood)
+                    }
+                }
             }
         }
 
@@ -444,97 +637,103 @@ object LiveTalk {
                 if (!serverHeard && firstVoice > 0 && voicedMs >= 2500 && now - firstVoice > 12_000) {
                     note("Heard ${voicedMs} ms of your voice but Gemini sent nothing back")
                     noResponse = true
+                    weClosed = true
                     ws.close(1000, "no response"); incoming.close(); break
                 }
-                if (out.playing || toolsRunning > 0) lastActivity = now
-                val p = when { out.playing -> Phase.SPEAKING; toolsRunning > 0 -> Phase.THINKING; else -> Phase.LISTENING }
+                val working = taking || orders.isNotEmpty()
+                if (out.playing || working) lastActivity = now
+                val p = when { out.playing -> Phase.SPEAKING; working -> Phase.THINKING; else -> Phase.LISTENING }
                 if (p != phase) { phase = p; ui.phase(p) }
                 val idle = now - lastActivity > (if (heardAnything) idleMs else 9_000L)
                 val done = endRequested || idle || now - started > 14 * 60_000L ||
-                    ((goodbye || goAway) && !out.playing && toolsRunning == 0)
-                if (done) { ws.close(1000, "done"); incoming.close(); break }
+                    ((goodbye || goAway) && !out.playing && !working)
+                if (done) { weClosed = true; ws.close(1000, "done"); incoming.close(); break }
             }
         }
 
         try {
-            com.masterchief.v2.screen.Mission.begin()
             for (o in incoming) {
                 (o["serverContent"] as? JsonObject)?.let { sc ->
                     if (!serverHeard) { serverHeard = true; note("Gemini is responding ✓") }
                     (sc["inputTranscription"] as? JsonObject)?.str("text")?.let {
-                        userBuf.append(it); lastActivity = System.currentTimeMillis(); ui.user(userBuf.toString().trim())
+                        val now = System.currentTimeMillis()
+                        lastActivity = now
+                        when {
+                            // the tail of an order already passed on
+                            !taking && takenAt > 0 && now - takenAt < 800 && userBuf.length == 0 && now - lastWords < 900 -> Unit
+                            // said over her answer: the start of the next turn
+                            replyStarted > 0 && now - replyStarted > 1200 -> { nextUser.append(it); ui.user(nextUser.toString().trim()) }
+                            else -> { userBuf.append(it); ui.user(userBuf.toString().trim()) }
+                        }
+                        lastWords = now
                     }
-                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) }
+                    (sc["outputTranscription"] as? JsonObject)?.str("text")?.let {
+                        if (replyStarted == 0L) replyStarted = System.currentTimeMillis()
+                        replyBuf.append(it); ui.reply(replyBuf.toString().trim())
+                    }
                     ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
                         val po = part as? JsonObject ?: return@forEach
+                        if ((po["thought"] as? JsonPrimitive)?.booleanOrNull == true) return@forEach
+                        if (replyStarted == 0L) replyStarted = System.currentTimeMillis()
                         po.str("text")?.let { if (sc["outputTranscription"] == null) { replyBuf.append(it); ui.reply(replyBuf.toString().trim()) } }
                         val inline = po["inlineData"] as? JsonObject ?: return@forEach
                         val data = inline.str("data") ?: return@forEach
                         val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000
+                        gotVoice = true
                         if (!hushed && !endRequested) out.play(Base64.decode(data, Base64.DEFAULT), rate)
                         lastActivity = System.currentTimeMillis()
                     }
                     if ((sc["interrupted"] as? JsonPrimitive)?.booleanOrNull == true) {
                         out.flush()                      // the user cut in: stop speaking at once
-                        commit(interrupted = true)
+                        commit(interrupted = true, finished = false)
                         hushed = false
                     }
                     if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) {
-                        commit(interrupted = hushed)
+                        commit(interrupted = hushed, finished = true)
                         hushed = false
                     }
                 }
                 (o["toolCall"] as? JsonObject)?.let { tc ->
                     serverHeard = true
                     val calls = (tc["functionCalls"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-                    if (calls.isNotEmpty() && kit != null) {
-                        note("Using tools: " + calls.joinToString { it.str("name").orEmpty() })
-                        toolsRunning++
-                        launch {
-                            try {
-                                val responses = calls.map { fc ->
-                                    val id = fc.str("id")
-                                    val fn = fc.str("name").orEmpty()
-                                    val args = fc["args"] as? JsonObject ?: JsonObject(emptyMap())
-                                    app.sounds.play(com.masterchief.v2.sound.Sfx.SCAN, 0.3f)
-                                    val result = runCatching { kit.second(fn, args) }.getOrElse { "Failed: ${it.message}" }
-                                    buildJsonObject {
-                                        if (id != null) put("id", id)
-                                        put("name", fn)
-                                        put("response", buildJsonObject { put("result", result.take(12_000)) })
-                                    }.takeIf { id == null || id !in cancelled }
-                                }.filterNotNull()
-                                if (responses.isNotEmpty()) {
-                                    ws.send(buildJsonObject {
-                                        put("toolResponse", buildJsonObject { put("functionResponses", JsonArray(responses)) })
-                                    }.toString())
-                                }
-                            } finally {
-                                toolsRunning--
-                                lastActivity = System.currentTimeMillis()
-                            }
-                        }
-                    }
-                }
-                (o["toolCallCancellation"] as? JsonObject)?.let { c ->
-                    (c["ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.let { cancelled += it }
+                    if (calls.isNotEmpty()) onOrder(calls)
                 }
                 if (o.containsKey("goAway")) { goAway = true; note("Gemini asked to end the session soon") }
             }
-            commit(interrupted = false)
+            if (!taking) commit(interrupted = false, finished = !endRequested)
         } finally {
             watchdog.cancel()
             mic.cancel()
             ws.close(1000, "done")
             out.release()
             player = null
-            com.masterchief.v2.screen.Mission.end("")
         }
-        if (!heardAnything && !noResponse && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000")) lastError = conn.closeReason
+        val lost = !weClosed && !endRequested && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000")
+        // words whose order was just being passed on still count
+        withTimeoutOrNull(2_000) { while (taking) delay(50) }
+        val unfinished = orders.toList()
+        hushed = false
+        tellers.forEach { it.cancel() }
+        // The call is over but a job isn't: it carries on, and its report is read out with the normal voice.
+        for ((_, job) in unfinished) {
+            if (endRequested) break
+            ui.phase(Phase.THINKING)
+            while (!job.isCompleted && !endRequested) delay(200)
+            if (endRequested) break
+            val report = runCatching { job.await() }.getOrNull() ?: continue
+            ui.phase(Phase.SPEAKING)
+            ui.reply(report)
+            val speaking = launch { runCatching { app.voice.speak(persona, report, settings) } }
+            while (speaking.isActive) { if (hushed || endRequested) { app.voice.stop(); break }; delay(100) }
+            hushed = false
+        }
+        if (!noResponse && lost) lastError = conn.closeReason
         when {
             noResponse -> Outcome.NO_RESPONSE
-            // closed by Gemini before anything happened (e.g. it rejected the tools): worth the simpler setup
-            !serverHeard && !heardAnything && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000") && !lite && !endRequested -> Outcome.NO_CONNECT
+            // closed by Gemini before anything happened (e.g. it rejected the setup): worth the next way of connecting
+            !serverHeard && !heardAnything && lost -> Outcome.NO_CONNECT
+            // dropped in the middle (limit reached, server trouble): the caller carries on with the standard engine
+            lost && !goAway && !goodbye -> Outcome.DROPPED
             else -> Outcome.RAN
         }
     }
@@ -603,15 +802,14 @@ object LiveTalk {
         line("✓ Gemini server reachable")
         retryNow(context)
         val settings = app.settings.current().voice
-        val kit = app.conversation.toolKit()
         val models = candidates(context, key)
         line("Conversation models available: " + models.take(4).joinToString(", "))
         var working: String? = null
         modelLoop@ for (model in models.take(3)) {
             line("Trying $model…")
             for (lite in listOf(false, true)) {
-                val label = if (lite) "simple setup (no tools)" else "full setup (${kit?.first?.size ?: 0} tools)"
-                val conn = connect(key, setupJson(model, "You are a helpful assistant. Answer in one short sentence.", settings.cortanaNeural, kit?.first, lite))
+                val label = if (lite) "simple setup (Spartan passes orders on by itself)" else "full setup (Gemini passes orders on)"
+                val conn = connect(key, setupJson(model, "You are a helpful assistant. Answer in one short sentence.", settings.cortanaNeural, listOf(GIVE_ORDER), lite))
                 val ok = withTimeoutOrNull(12_000) { conn.ready.await() } == true
                 if (!ok) {
                     line("  ✗ $label rejected: ${conn.closeReason.ifBlank { "no answer in 12 s" }.take(160)}")
@@ -640,7 +838,6 @@ object LiveTalk {
                 conn.ws.close(1000, "test done")
                 if (replied) {
                     line("  ✓ $label: spoken reply (${"%.1f".format(audioBytes / 48_000.0)} s)" + (if (said.isNotBlank()) " “${said.toString().trim()}”" else ""))
-                    context.getSharedPreferences(PREFS, 0).edit().putBoolean("lite", lite).apply()
                     markGood(context, model)
                     working = model
                     break@modelLoop
@@ -653,6 +850,12 @@ object LiveTalk {
             }
         }
         line(if (working != null) "✓ Live conversation will use $working" else "✗ No live model replied — the standard way of listening will be used")
+        val all = app.settings.current()
+        val operator = all.choices[com.masterchief.v2.ai.Role.CHIEF] ?: all.choices[com.masterchief.v2.ai.Role.CORTANA]
+        line(if (operator != null) "✓ Phone jobs go to ${operator.label} (AI Core → Master Chief)"
+             else "✗ No model chosen for phone jobs: pick one for Master Chief in Systems → AI & memory → AI Core")
+        line(if (com.masterchief.v2.screen.ScreenControl.instance != null) "✓ Screen control is on"
+             else "✗ Screen control is off: Systems → Permissions & startup → Phone Access")
 
         // the microphone, the way live conversation opens it; if that's silent, the phone's other speech input
         val sources = listOf(
