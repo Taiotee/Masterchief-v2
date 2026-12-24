@@ -450,6 +450,7 @@ object PhoneTools {
             ), "settings"
         ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
+        ToolSpec("check_internet", "Test how good the phone's internet connection is right now (answer time, sending and receiving speed) and what it means for Spartan.", schema(), "device"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
 
@@ -689,6 +690,7 @@ object PhoneTools {
                 "web_search" -> com.masterchief.v2.web.Web.toolSearch(context, str("query") ?: return@executor "Missing query.")
                 "read_webpage" -> com.masterchief.v2.web.Web.read(str("url") ?: return@executor "Missing url.", int("max_chars", 8000).coerceIn(500, 20000))
                 "storage_summary" -> PhoneData.storage(context)
+                "check_internet" -> com.masterchief.v2.net.NetHealth.let { it.report(it.test()) }
                 "device_status" -> PhoneData.device(context)
                 "change_setting" -> SettingsControl.change(context, str("setting"), str("value"))
                 "find_setting" -> {

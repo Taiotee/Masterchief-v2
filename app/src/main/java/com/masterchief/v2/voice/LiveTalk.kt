@@ -17,6 +17,8 @@ import com.masterchief.v2.ai.Http
 import com.masterchief.v2.ai.Personas
 import com.masterchief.v2.conversation.Persona
 import com.masterchief.v2.data.VoiceSettings
+import com.masterchief.v2.net.NetHealth
+import com.masterchief.v2.net.NetRules
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -111,6 +113,7 @@ object LiveTalk {
     /** Said out loud when the standard engine takes over from Gemini Live. */
     fun handover(): String =
         if (isLimit(lastError)) "Gemini's limit is reached, so I'm carrying on with your other model."
+        else if (isNetwork(lastError)) "Your internet is too weak for a live conversation, so I'm carrying on the standard way."
         else "Gemini Live isn't available right now, so I'm carrying on without it."
 
     private fun isLimit(e: String) = Regex("quota|RESOURCE_EXHAUSTED|\\b429\\b|rate.?limit|billing|limit is reached", RegexOption.IGNORE_CASE).containsMatchIn(e)
@@ -193,7 +196,7 @@ object LiveTalk {
         c.getSharedPreferences(PREFS, 0).edit().putString("model", model).remove("strike_$model").apply()
     }
 
-    private fun isNetwork(e: String) = Regex("resolve host|UnknownHost|No address|unreachable|timed? ?out|failed to connect|Connection reset|Software caused|ECONN|ENET", RegexOption.IGNORE_CASE).containsMatchIn(e)
+    private fun isNetwork(e: String) = NetRules.isNetwork(e)
 
     private fun failed(c: Context, why: String) {
         lastError = why
@@ -225,18 +228,30 @@ object LiveTalk {
 
     private class Conn(val ws: WebSocket, val incoming: Channel<JsonObject>, val ready: CompletableDeferred<Boolean>) {
         @Volatile var closeReason = ""
+        /** The internet connection failed, not Gemini. */
+        @Volatile var network = false
+        @Volatile var opened = false
+        @Volatile var heardAt = System.currentTimeMillis()
+
+        /** Nothing is getting through any more: gives up on this connection. */
+        fun lose(why: String) {
+            if (closeReason.isBlank()) { closeReason = why; network = true }
+            ready.complete(false); incoming.close(); ws.cancel()
+        }
     }
 
     private fun connect(key: String, setup: JsonObject): Conn {
         val incoming = Channel<JsonObject>(Channel.UNLIMITED)
         val ready = CompletableDeferred<Boolean>()
         lateinit var conn: Conn
-        val client = Http.client.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
+        val client = Http.client.newBuilder().socketFactory(com.masterchief.v2.net.SmallSendBuffer)
+            .connectTimeout(8, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).pingInterval(25, TimeUnit.SECONDS).build()
         val ws = client.newWebSocket(
             Request.Builder().url(WS).header("x-goog-api-key", key).build(),
             object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) { note("Connected to Gemini; sending setup…") }
+                override fun onOpen(webSocket: WebSocket, response: Response) { conn.opened = true; note("Connected to Gemini; sending setup…") }
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    conn.heardAt = System.currentTimeMillis()
                     val o = runCatching { Http.json.parseToJsonElement(text).jsonObject }.getOrNull()
                     if (o == null) { note("Unreadable message: ${text.take(120)}"); return }
                     if (o.containsKey("setupComplete")) { note("Setup accepted ✓"); ready.complete(true) }
@@ -254,6 +269,8 @@ object LiveTalk {
                 }
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { ready.complete(false); incoming.close() }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (conn.closeReason.isNotBlank()) { ready.complete(false); incoming.close(); return }     // already given up on
+                    conn.network = response == null && t !is com.masterchief.v2.ai.ApiSwitch.Off
                     val body = runCatching { response?.body?.string()?.take(300) }.getOrNull().orEmpty()
                     conn.closeReason = response?.let { "HTTP ${it.code} ${it.message} $body".trim() } ?: (t.message ?: "connection failed")
                     note("Connection failed: ${conn.closeReason}")
@@ -305,7 +322,7 @@ object LiveTalk {
 
     // ---------------------------------------------------------------- a conversation
 
-    private enum class Outcome { RAN, NO_CONNECT, NO_MIC, NO_RESPONSE, DROPPED }
+    private enum class Outcome { RAN, NO_CONNECT, NO_MIC, NO_RESPONSE, DROPPED, LOST }
 
     /**
      * Runs one live conversation until the user goes quiet, says goodbye, or [end] is called.
@@ -323,7 +340,7 @@ object LiveTalk {
         ui.status("Connecting…")
         dropped = false
         val voiceName = liveVoice(persona, settings)
-        val prompts = mapOf(false to systemFor(context, persona, true), true to systemFor(context, persona, false))
+        var prompts = mapOf(false to systemFor(context, persona, true), true to systemFor(context, persona, false))
         // Every way of getting a live conversation going, best first: each model with the tool for passing orders on,
         // then without it (Spartan passes them on by itself), then with the model's own default voice (in case the
         // chosen voice isn't one this model has). Nothing is remembered between calls: each one starts from the best.
@@ -335,12 +352,24 @@ object LiveTalk {
             plan += Try(m, true, voiceName)
             plan += Try(m, true, null)
         }
-        var netRetried = false
+        var netTries = 0
+        var losses = 0
+        var back = false                  // connecting again after the internet dropped the call
+        suspend fun weak(what: String): Boolean {
+            val blame = NetHealth.blame()
+            lastError = "$what ${blame.ifBlank { "The phone couldn't reach Google's servers over the internet. If it keeps happening, check that Spartan OS may use mobile data and Wi-Fi (Settings → Apps → Spartan OS → Data usage)." }}".trim().trimEnd('.')
+            return false                      // no pause: the next try goes live again
+        }
         var why = ""
         while (plan.isNotEmpty() && !endRequested) {
             val t = plan.removeFirst()
             note("Model: ${t.model}" + (if (t.lite) " · Spartan passes orders on by itself" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
-            val out = session(context, persona, settings, ui, key, setupJson(t.model, prompts.getValue(t.lite), t.voice, listOf(GIVE_ORDER), t.lite))
+            val net = NetHealth.now.value
+            val light = NetRules.light(net.level, net.age) &&
+                System.currentTimeMillis() - context.getSharedPreferences(PREFS, 0).getLong("light_bad", 0) > 86_400_000L
+            if (light) note("Bad connection: sending lighter sound")
+            val began = System.currentTimeMillis()
+            val out = session(context, persona, settings, ui, key, setupJson(t.model, prompts.getValue(t.lite), t.voice, listOf(GIVE_ORDER), t.lite), light, back)
             when (out) {
                 Outcome.RAN -> {
                     markGood(context, t.model)
@@ -353,7 +382,30 @@ object LiveTalk {
                     return false
                 }
                 Outcome.NO_MIC -> { failed(context, "the microphone gave no sound"); return false }
+                Outcome.LOST -> {
+                    markGood(context, t.model)
+                    if (System.currentTimeMillis() - began > 60_000) losses = 0
+                    if (++losses > 3) { dropped = true; return weak("The internet connection kept dropping.") }
+                    note("The internet dropped the call — connecting again ($losses of 3)")
+                    ui.status("Weak internet — reconnecting…")
+                    withTimeoutOrNull(20_000) { while (!NetHealth.online(context) && !endRequested) delay(300) }
+                    delay(700L * losses)
+                    // carries on where it was: what has been said so far is in the chat
+                    prompts = mapOf(false to systemFor(context, persona, true), true to systemFor(context, persona, false))
+                    back = true
+                    netTries = 0
+                    plan.addFirst(t)
+                }
                 Outcome.NO_RESPONSE -> {
+                    if (light) {
+                        val p = context.getSharedPreferences(PREFS, 0)
+                        if (p.getBoolean("light_ok", false)) {       // it has understood lighter sound before: the connection is to blame
+                            if (++losses > 3) return weak("The connection was too slow for an answer.")
+                        } else p.edit().putLong("light_bad", System.currentTimeMillis()).apply()     // full sound for a day
+                        ui.status("Please say that again")
+                        plan.addFirst(t)
+                        continue
+                    }
                     strike(context, t.model)
                     why = "Gemini (${t.model}) didn't respond to your voice"
                     // the next model gets a fresh start; the user is asked to say it again
@@ -363,17 +415,15 @@ object LiveTalk {
                 Outcome.NO_CONNECT -> {
                     if (isNetwork(lastError)) {
                         // the phone couldn't reach Google (signal drop, network switch): not Gemini's fault
-                        if (!netRetried) {
-                            netRetried = true
-                            note("Couldn't reach Google — retrying in a moment…")
-                            ui.status("Connection hiccup — retrying…")
+                        if (netTries++ < 2) {
+                            note("Couldn't reach Google — trying again…")
+                            ui.status("Weak internet — connecting…")
                             delay(1500)
                             plan.addFirst(t)
                             continue
                         }
-                        lastError = "the phone couldn't reach Google's servers (${lastError.take(80)}). Check the internet connection, " +
-                            "and that Spartan OS is allowed to use mobile data and Wi-Fi (Settings → Apps → Spartan OS → Data usage)."
-                        return false                      // no pause: the next try goes live again
+                        dropped = back
+                        return weak(if (back) "The internet connection dropped and I couldn't get back." else "I couldn't connect.")
                     }
                     why = lastError.ifBlank { "Gemini Live didn't accept the connection" }
                     // this model's limit is used up: another setup won't help, another model might
@@ -387,7 +437,7 @@ object LiveTalk {
     }
 
     private suspend fun session(
-        context: Context, persona: Persona, settings: VoiceSettings, ui: Ui, key: String, setup: JsonObject,
+        context: Context, persona: Persona, settings: VoiceSettings, ui: Ui, key: String, setup: JsonObject, light: Boolean, back: Boolean,
     ): Outcome = coroutineScope {
         val app = SpartanApp.instance
         val conn = connect(key, setup)
@@ -397,7 +447,11 @@ object LiveTalk {
         // the microphone starts at once; anything said while connecting is sent as soon as it's ready
         val out = Player()
         player = out
-        val pending = ArrayList<String>()
+        val pending = ArrayList<Pair<String, Boolean>>()        // sound said while connecting, and whether it's speech
+        var pieces = 0L
+        var skipped = 0
+        var lastVoice = 0L
+        var loudNow = false
         val connected = java.util.concurrent.atomic.AtomicBoolean(false)
         val micState = CompletableDeferred<Boolean>()
         var lastActivity = System.currentTimeMillis()
@@ -405,10 +459,13 @@ object LiveTalk {
         var firstVoice = 0L
         var micPeak = 0f
         val mic = launch(Dispatchers.IO) {
-            try { micLoop(out, micState, source = micSource(context), onChunk = { msg ->
-                if (connected.get()) ws.send(msg) else synchronized(pending) { if (connected.get()) ws.send(msg) else if (pending.size < 200) pending += msg }
+            try { micLoop(out, micState, source = micSource(context), light = light, onChunk = { msg ->
+                if (!connected.get()) synchronized(pending) { if (!connected.get() && pending.size < 400) pending += msg to loudNow }
+                else if (NetRules.send((ws.queueSize() / msg.length).toInt(), loudNow, pieces++)) ws.send(msg) else skipped++
             }, onLevel = { level ->
                 micPeak = maxOf(micPeak, level)
+                loudNow = level > 0.012f
+                if (level > 0.02f) lastVoice = System.currentTimeMillis()
                 if (level > 0.012f) lastActivity = System.currentTimeMillis()
                 if (level > 0.02f && connected.get()) { voicedMs += 50; if (firstVoice == 0L) firstVoice = System.currentTimeMillis() }
             }) } catch (e: Exception) {
@@ -424,19 +481,26 @@ object LiveTalk {
         }
         note("Microphone on")
 
-        val ok = withTimeoutOrNull(10_000) { conn.ready.await() } == true
+        val ok = withTimeoutOrNull(18_000) { conn.ready.await() } == true
         if (!ok) {
-            if (conn.closeReason.isBlank()) note("No answer to the setup within 10 s")
-            lastError = conn.closeReason.ifBlank { "Gemini Live didn't answer" }
+            if (conn.closeReason.isBlank()) note("No answer to the setup within 18 s")
+            val slow = conn.closeReason.isBlank() && (!conn.opened || NetHealth.now.value.level > NetRules.Level.GOOD)
+            lastError = if (conn.network || slow) "the internet connection timed out (${conn.closeReason})" else conn.closeReason.ifBlank { "Gemini Live didn't answer" }
             mic.cancel(); out.release(); player = null; ws.cancel()
             return@coroutineScope Outcome.NO_CONNECT
         }
         synchronized(pending) {
-            note("Sending ${pending.size * 50} ms of speech said while connecting")
-            pending.forEach { ws.send(it) }; pending.clear(); connected.set(true)
+            // from just before the first word on: silence would only hold the words up
+            val first = pending.indexOfFirst { it.second }
+            val say = if (first < 0) pending.takeLast(4) else pending.drop(maxOf(0, first - 4))
+            note("Sending ${say.size * 50} ms of speech said while connecting")
+            say.forEach { ws.send(it.first) }; pending.clear(); connected.set(true)
         }
         lastError = ""
-        ui.status("")
+        ui.status(if (back) "Connected again — say that again if I missed it" else "")
+        if (back) app.sounds.play(com.masterchief.v2.sound.Sfx.WAKE)
+        val netCheck = launch { runCatching { NetHealth.quick(60_000) } }        // so a late answer is given the time it needs
+        lastActivity = System.currentTimeMillis()
 
         val started = System.currentTimeMillis()
         val idleMs = maxOf(6_000L, settings.followUpSeconds * 1000L)
@@ -633,18 +697,37 @@ object LiveTalk {
             }
         }
 
+        var behindSince = 0L
+        var weakShown = false
         val watchdog = launch {
             while (isActive) {
                 delay(200)
                 val now = System.currentTimeMillis()
+                // is the connection keeping up with the sound?
+                val waiting = ws.queueSize() / (if (light) 1_150 else 2_210)
+                if (waiting >= NetRules.BEHIND) { if (behindSince == 0L) behindSince = now } else behindSince = 0L
+                if (behindSince > 0 && now - behindSince > 1_500 && !weakShown) {
+                    weakShown = true
+                    NetHealth.fellBehind()
+                    note("The internet isn't keeping up: ${waiting * 50} ms of sound is waiting to go out")
+                    ui.status("Weak internet — answers may be late")
+                }
+                if (weakShown && NetHealth.now.value.age > 10_000) NetHealth.fellBehind()
+                if (weakShown && behindSince == 0L) { weakShown = false; note("Caught up again ($skipped pieces of sound left out)"); ui.status("") }
+                if (behindSince > 0 && now - behindSince > 15_000 && now - conn.heardAt > 15_000) {
+                    note("Nothing has got through for 15 s")
+                    conn.lose("the internet connection stopped carrying anything"); break
+                }
+                val poor = weakShown || NetHealth.now.value.level > NetRules.Level.GOOD
                 if (!micChecked && now - started > 3000) {
                     micChecked = true
                     if (MicRoute.now.value.isNotBlank()) note(MicRoute.line())
                     note("Mic loudest so far: ${"%.3f".format(micPeak)}" + if (micPeak < 0.003f) " (almost silent — another app may be holding the mic)" else "")
                 }
                 // the user has clearly been talking, but Gemini hasn't reacted at all: don't leave them talking to nothing
-                if (!serverHeard && firstVoice > 0 && voicedMs >= 2500 && now - firstVoice > 12_000) {
+                if (!serverHeard && firstVoice > 0 && voicedMs >= 2500 && now - firstVoice > (if (poor) 25_000 else 12_000)) {
                     note("Heard ${voicedMs} ms of your voice but Gemini sent nothing back")
+                    if (poor && !light) { conn.lose("the internet connection was too slow for an answer"); break }
                     noResponse = true
                     weClosed = true
                     ws.close(1000, "no response"); incoming.close(); break
@@ -653,7 +736,9 @@ object LiveTalk {
                 if (out.playing || working) lastActivity = now
                 val p = when { out.playing -> Phase.SPEAKING; working -> Phase.THINKING; else -> Phase.LISTENING }
                 if (p != phase) { phase = p; ui.phase(p) }
-                val idle = now - lastActivity > (if (heardAnything) idleMs else 9_000L)
+                // they've spoken and nothing has come back yet: on a poor connection the answer may still be on its way
+                val owed = voicedMs >= 300 && lastVoice > conn.heardAt - 500
+                val idle = now - lastActivity > NetRules.patience(if (heardAnything) idleMs else 9_000L, owed, if (weakShown) NetRules.Level.WEAK else NetHealth.now.value.level)
                 val done = endRequested || idle || now - started > 14 * 60_000L ||
                     ((goodbye || goAway) && !out.playing && !working)
                 if (done) { weClosed = true; ws.close(1000, "done"); incoming.close(); break }
@@ -663,7 +748,7 @@ object LiveTalk {
         try {
             for (o in incoming) {
                 (o["serverContent"] as? JsonObject)?.let { sc ->
-                    if (!serverHeard) { serverHeard = true; note("Gemini is responding ✓") }
+                    if (!serverHeard) { serverHeard = true; note("Gemini is responding ✓"); if (light) context.getSharedPreferences(PREFS, 0).edit().putBoolean("light_ok", true).apply() }
                     (sc["inputTranscription"] as? JsonObject)?.str("text")?.let {
                         val now = System.currentTimeMillis()
                         lastActivity = now
@@ -712,6 +797,7 @@ object LiveTalk {
             if (!taking) commit(interrupted = false, finished = !endRequested)
         } finally {
             watchdog.cancel()
+            netCheck.cancel()
             mic.cancel()
             ws.close(1000, "done")
             out.release()
@@ -738,8 +824,11 @@ object LiveTalk {
             hushed = false
         }
         if (!noResponse && lost) lastError = conn.closeReason
+        if (conn.closeReason.isNotBlank() && lost) NetHealth.now.value.let { note("Internet: ${it.level.label.lowercase()}" + (it.delay?.let { d -> ", answers in $d ms" } ?: "") + (if (skipped > 0) ", $skipped pieces of sound left out" else "")) }
         when {
             noResponse -> Outcome.NO_RESPONSE
+            // the internet dropped it, not Gemini: connect again and carry on
+            lost && conn.network && !goodbye -> Outcome.LOST
             // closed by Gemini before anything happened (e.g. it rejected the setup): worth the next way of connecting
             !serverHeard && !heardAnything && lost -> Outcome.NO_CONNECT
             // dropped in the middle (limit reached, server trouble): the caller carries on with the standard engine
@@ -802,6 +891,8 @@ object LiveTalk {
         val key = app.settings.current().geminiKey
         if (key.isBlank()) return "✗ No Gemini API key (Systems → AI & memory → AI Providers)."
         line("✓ Gemini key present")
+        NetHealth.test { onStatus(sb.toString() + it) }.let { line((if (it.level == NetRules.Level.GOOD) "✓ " else if (it.level == NetRules.Level.NONE) "✗ " else "⚠ ") + NetHealth.report(it)) }
+        context.getSharedPreferences(PREFS, 0).edit().remove("light_bad").apply()
         val reach = runCatching { Http.get(MODELS, mapOf("x-goog-api-key" to key)) }.exceptionOrNull()
         if (reach != null) {
             line("✗ Can't reach Google's Gemini server: ${reach.message?.take(160)}")
@@ -922,7 +1013,7 @@ object LiveTalk {
     @SuppressLint("MissingPermission")
     private suspend fun micLoop(
         out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit,
-        source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+        source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION, light: Boolean = false,
     ) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var ar = AudioRecord(source, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
@@ -934,7 +1025,9 @@ object LiveTalk {
         val aec = if (source == MediaRecorder.AudioSource.VOICE_COMMUNICATION && AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(ar.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
         val buf = ShortArray(CHUNK)
         val bytes = ByteArray(CHUNK * 2)
-        val silence = Base64.encodeToString(ByteArray(CHUNK * 2), Base64.NO_WRAP)
+        val rate = if (light) IN_RATE / 2 else IN_RATE
+        val silence = Base64.encodeToString(ByteArray(if (light) CHUNK else CHUNK * 2), Base64.NO_WRAP)
+        var tail: Short = 0
         var echo = 0f
         var openUntil = 0L
         try {
@@ -956,9 +1049,12 @@ object LiveTalk {
                     if (level > gate) openUntil = now + 1200 else echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
                     now < openUntil
                 } else true
-                if (!send) { onChunk(msg(silence)); continue }
-                for (i in 0 until n) { bytes[2 * i] = (buf[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (buf[i].toInt() shr 8 and 255).toByte() }
-                onChunk(msg(Base64.encodeToString(bytes, 0, n * 2, Base64.NO_WRAP)))
+                val pcm = if (light) NetRules.halve(buf, n, tail) else buf
+                val m = if (light) pcm.size else n
+                tail = buf[n - 1]
+                if (!send) { onChunk(msg(silence, rate)); continue }
+                for (i in 0 until m) { bytes[2 * i] = (pcm[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (pcm[i].toInt() shr 8 and 255).toByte() }
+                onChunk(msg(Base64.encodeToString(bytes, 0, m * 2, Base64.NO_WRAP), rate))
             }
         } finally {
             started.complete(false)
@@ -971,7 +1067,7 @@ object LiveTalk {
     /** The microphone input that gives sound on this phone (the self-test switches it if the first is silent). */
     private fun micSource(c: Context) = c.getSharedPreferences(PREFS, 0).getInt("mic", MediaRecorder.AudioSource.VOICE_COMMUNICATION)
 
-    private fun msg(b64: String) = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$IN_RATE"}}}"""
+    private fun msg(b64: String, rate: Int) = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$rate"}}}"""
 
     // ---------------------------------------------------------------- her voice
 

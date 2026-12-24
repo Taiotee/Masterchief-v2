@@ -28,6 +28,8 @@ import com.masterchief.v2.ui.theme.Spartan
 fun ConnectionsPanel() {
     val state by ApiSwitch.state.collectAsState()
     val off = ApiSwitch.Api.entries.count { state[it] == false }
+    NetPanel()
+    Spacer(Modifier.height(10.dp))
     HudPanel(title = "Connections", accent = Spartan.HoloViolet) {
         Text(
             "Switch any outside service off and Spartan stops contacting it at once — nothing is sent to it until you switch it back on. " +

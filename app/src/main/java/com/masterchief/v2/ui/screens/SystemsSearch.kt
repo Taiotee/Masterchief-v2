@@ -76,6 +76,7 @@ object SystemsIndex {
         SysEntry("After a restart — start by itself, wake word, screen control", SysPanel.RESTART, "reboot restart boot auto start autostart auto launch power on turn on startup screen control accessibility switched off wake word not listening"),
         SysEntry("Backdrops — a picture behind each screen", SysPanel.BACKDROPS, "background wallpaper backdrop image picture theme look generate gallery darken"),
         SysEntry("Web search & online answers (on/off)", SysPanel.CONNECTIONS, "internet online web search google browse chatgpt research news"),
+        SysEntry("Internet check — is it my connection or Spartan?", SysPanel.CONNECTIONS, "internet speed test network signal slow weak bad connection offline lag delay wifi 5g 4g data broken"),
         SysEntry("Connections — switch each API on or off", SysPanel.CONNECTIONS, "api apis switch toggle disable enable off on openrouter gemini email prices news weather solana github network privacy block"),
         SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm slow wrong answers dumb errors failing rate limit free smarter faster"),
         // Memory

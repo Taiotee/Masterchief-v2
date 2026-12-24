@@ -343,7 +343,7 @@ private fun LiveCheck() {
     val log by com.masterchief.v2.voice.LiveTalk.log.collectAsState()
     val err = com.masterchief.v2.voice.LiveTalk.lastError
     if (err.isNotBlank()) {
-        Text("Live conversation didn't work last time: $err — the standard way was used instead.", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
+        Text("Live conversation didn't work last time: $err.", style = MaterialTheme.typography.bodySmall, color = Spartan.Visorgold)
     }
     Spacer(Modifier.height(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

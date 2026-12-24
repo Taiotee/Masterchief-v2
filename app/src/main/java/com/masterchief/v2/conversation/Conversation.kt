@@ -13,6 +13,8 @@ import com.masterchief.v2.ai.ToolSpec
 import com.masterchief.v2.memory.Learner
 import com.masterchief.v2.memory.MemoryStore
 import com.masterchief.v2.messages.MessageGate
+import com.masterchief.v2.net.NetHealth
+import com.masterchief.v2.net.NetRules
 import com.masterchief.v2.screen.Mission
 import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.sound.SoundFx
@@ -208,12 +210,12 @@ class Conversation(
     }
 
     /** Drops an order that couldn't start in time, and says so (once, for all of them). */
-    private fun giveUp(p: Persona, item: Waiting, offline: Boolean, shown: Boolean = false): String {
+    private suspend fun giveUp(p: Persona, item: Waiting, offline: Boolean, shown: Boolean = false): String {
         missed += item.text to System.currentTimeMillis()
         if (!shown) say(p, item.text, "Not done: I couldn't start this in time.", ERROR)
         if (queue.any { it !== item && !it.calledOff }) return ""       // the last one waiting speaks for all of them
         val list = stillMissed()
-        val text = OrderQueue.report(list, offline)
+        val text = listOf(if (offline) "" else NetHealth.blame(), OrderQueue.report(list, offline)).filter { it.isNotBlank() }.joinToString(" ")
         if (offline) whenOnline() else asked = text
         say(p, "", text)
         return text
@@ -284,6 +286,8 @@ class Conversation(
             say(p, text, a.reply)
             return Own(a.reply, then = a.then)
         }
+        // answered here, because the AI can't be reached when it matters
+        if (NetRules.asks(text)) return NetHealth.report(NetHealth.test()).let { say(p, text, it); Own(it) }
         val reply = com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last) ?: return null
         say(p, text, reply, "Spartan OS · skill approval")
         return Own(reply)
@@ -361,7 +365,8 @@ class Conversation(
         } catch (e: Exception) {
             val dropped = e is NoConnection
             if (dropped) troubleAt = System.currentTimeMillis()
-            val why = e.message ?: "Something went wrong"
+            val blame = if (dropped) NetHealth.blame() else ""
+            val why = listOf(e.message ?: "Something went wrong", blame).filter { it.isNotBlank() }.joinToString(". ")
             val msg = when {
                 !Mission.begun -> why
                 dropped -> "The connection dropped partway, so I stopped. ${Mission.progress()} I won't carry on by myself. ($why)"
