@@ -151,10 +151,10 @@ class MissionOverlay(private val context: Context) {
         buttons?.addView(button("◉ APPROVE", gold, true, onApprove))
     }
 
-    fun showResult(textLine: String, onOpen: () -> Unit) = post {
+    fun showResult(textLine: String, cutShort: Boolean = false, onOpen: () -> Unit) = post {
         ensure()
-        status?.text = "◆ MISSION COMPLETE · TAP TO OPEN CHAT"
-        status?.setTextColor(green)
+        status?.text = if (cutShort) "■ MISSION STOPPED · TAP TO OPEN CHAT" else "◆ MISSION COMPLETE · TAP TO OPEN CHAT"
+        status?.setTextColor(if (cutShort) gold else green)
         detail?.text = textLine.take(400)
         buttons?.removeAllViews()
         buttons?.addView(button("✕ CLOSE", dim, false) { hide() })

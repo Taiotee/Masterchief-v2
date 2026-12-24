@@ -1,6 +1,7 @@
 package com.masterchief.v2.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -8,13 +9,19 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Finds a server's address. The phone's own lookup first; if that fails for a name (it happened for Google's
@@ -52,6 +59,7 @@ internal object Http {
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .dns(SafeDns)
+        .dispatcher(Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 32 })
         .addInterceptor(ApiSwitch.interceptor)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
@@ -63,40 +71,46 @@ internal object Http {
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): JsonElement =
         execute(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.get().build())
 
-    suspend fun post(url: String, body: JsonElement, headers: Map<String, String> = emptyMap()): JsonElement =
+    /** [step]: the AI's next move in a job, which a spoken order only waits so long for ([JobControl]). */
+    suspend fun post(url: String, body: JsonElement, headers: Map<String, String> = emptyMap(), step: Boolean = false): JsonElement =
         execute(
             Request.Builder().url(url)
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .post(json.encodeToString(JsonElement.serializer(), body).toRequestBody(JSON_TYPE))
-                .build()
+                .build(), step
         )
 
     /** Plain text (RSS feeds, pages). */
-    suspend fun text(url: String, headers: Map<String, String> = emptyMap()): String = withContext(Dispatchers.IO) {
+    suspend fun text(url: String, headers: Map<String, String> = emptyMap()): String {
         val request = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android) SpartanOS")
             .apply { headers.forEach { (k, v) -> header(k, v) } }.get().build()
-        val response = try { client.newCall(request).execute() } catch (e: ApiSwitch.Off) {
-            throw AiException(e.message!!)
-        } catch (e: IOException) {
-            throw AiException("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
-        }
-        response.use {
-            if (!it.isSuccessful) throw AiException("${request.url.host} returned ${it.code}")
-            it.body?.string().orEmpty()
-        }
+        val (code, body) = JobControl.guard(false, request.url.host) { fetch(request) }
+        if (code !in 200..299) throw AiException("${request.url.host} returned $code")
+        return body
     }
 
-    private suspend fun execute(request: Request): JsonElement = withContext(Dispatchers.IO) {
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: ApiSwitch.Off) {
-            throw AiException(e.message!!)
-        } catch (e: IOException) {
-            throw AiException("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
+    /** Status and body. Cancelling (Stop, or taking too long) ends the request itself. */
+    private suspend fun fetch(request: Request): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        fun fail(e: Throwable) {
+            if (cont.isActive) cont.resumeWithException(
+                if (e is ApiSwitch.Off) AiException(e.message!!) else NoConnection("Can't reach ${request.url.host}: ${e.message ?: "network error"}")
+            )
         }
-        response.use {
-            val text = it.body?.string().orEmpty()
-            if (!it.isSuccessful) throw AiException("${request.url.host} returned ${it.code}: ${errorMessage(text)}")
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = fail(e)
+            override fun onResponse(call: Call, response: Response) {
+                val r = runCatching { response.use { it.code to it.body?.string().orEmpty() } }
+                r.onSuccess { if (cont.isActive) cont.resume(it) }.onFailure { fail(it) }
+            }
+        })
+    }
+
+    private suspend fun execute(request: Request, step: Boolean = false): JsonElement {
+        val (code, text) = JobControl.guard(step, request.url.host) { fetch(request) }
+        return withContext(Dispatchers.IO) {
+            if (code !in 200..299) throw AiException("${request.url.host} returned $code: ${errorMessage(text)}")
             try {
                 json.parseToJsonElement(text)
             } catch (e: Exception) {

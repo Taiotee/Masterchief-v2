@@ -47,7 +47,7 @@ internal object Orders {
 
     /** Calls off the job that's running. */
     private val STOP = Regex(
-        LEAD + "(?:stop|cancel|abort|never ?mind|leave|forget|stand down)(?: (?:it|that|this|everything|the (?:job|task|mission)))?" +
+        LEAD + "(?:stop|cancel|abort|never ?mind|leave|forget|stand down)(?: (?:it|that|this|them|all|everything|all of (?:it|them|that|those)|(?:the|this|that|these|those|all|all the|your|my|every) (?:jobs?|tasks?|missions?|orders?)|doing (?:it|that|this)))?" +
             "(?: now| please)*[.! ]*$",
         RegexOption.IGNORE_CASE
     )

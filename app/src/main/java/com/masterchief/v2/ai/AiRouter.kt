@@ -104,9 +104,15 @@ class AiRouter(private val settings: SettingsRepository) {
         if (tries.isEmpty()) throw AiException("No AI model selected yet")
         var last: Exception? = null
         for (c in tries) {
-            try { return providerFor(c.provider, s).vision(c.modelId, prompt, jpeg) } catch (e: Exception) { last = e }
+            try { return providerFor(c.provider, s).vision(c.modelId, prompt, jpeg) } catch (e: StoppedByUser) { throw e } catch (e: Exception) { last = e }
         }
         throw AiException("Couldn't look at the image (${last?.message}). Pick a model that can see images, e.g. a Gemini or GPT-4o model.")
+    }
+
+    /** Does this role's model live on the internet (rather than on the user's own Wi-Fi)? */
+    suspend fun needsInternet(role: Role): Boolean {
+        val s = settings.current()
+        return listOfNotNull(s.choices[role] ?: s.choices[Role.CORTANA], s.choices[Role.BACKUP]).none { it.provider == Provider.LOCAL }
     }
 
     suspend fun chat(role: Role, system: String, history: List<ChatMessage>, kit: ToolKit? = null): AiReply {
@@ -126,6 +132,8 @@ class AiRouter(private val settings: SettingsRepository) {
                 return AiReply(text, primary, usedBackup = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: StoppedByUser) {
+                throw e
             } catch (e: Exception) {
                 com.masterchief.v2.extras.Rampancy.record(role.name, primary.label, inChars, 0, ok = false, backup = false)
                 if (backup == null) throw e
@@ -134,6 +142,8 @@ class AiRouter(private val settings: SettingsRepository) {
         val b = backup!!
         val text = try {
             run(providerFor(b.provider, s), b.modelId, system + progress?.handOver().orEmpty(), history, tracked)
+        } catch (e: StoppedByUser) {
+            throw e
         } catch (e: Exception) {
             com.masterchief.v2.extras.Rampancy.record(role.name, b.label, inChars, 0, ok = false, backup = true); throw e
         }

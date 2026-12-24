@@ -65,6 +65,7 @@ class AutoReceiver : BroadcastReceiver() {
                 ctx.getSystemService(NotificationManager::class.java).cancel(com.masterchief.v2.skills.SkillJob.noteId(id))
                 com.masterchief.v2.skills.SkillJob.enqueue(ctx, id, System.currentTimeMillis())
             }
+            ACTION_MISSED -> SpartanApp.instance.conversation.missedChoice(intent.getBooleanExtra("yes", false))
             ACTION_NIGHT -> {
                 val r = Routines.run(ctx, "night")
                 show(ctx, 7960, "🌙 Night mode", r, "spartan_routines", "Routines", NotificationManager.IMPORTANCE_LOW)
@@ -110,6 +111,8 @@ class AutoReceiver : BroadcastReceiver() {
         const val ACTION_ADD_SUGGESTED = "com.masterchief.v2.ADD_REMINDER"
         const val ACTION_SKILL = "com.masterchief.v2.SKILL"
         const val ACTION_SKILL_NOW = "com.masterchief.v2.SKILL_NOW"
+        /** The user's answer (from the notification) to "Do you still want them?". */
+        const val ACTION_MISSED = "com.masterchief.v2.MISSED"
         const val ACTION_NIGHT = "com.masterchief.v2.NIGHT"
         const val ACTION_NUDGE = "com.masterchief.v2.NUDGE"
         const val ACTION_NOISY = "com.masterchief.v2.NOISY"

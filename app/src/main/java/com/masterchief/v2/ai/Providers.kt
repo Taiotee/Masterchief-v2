@@ -77,7 +77,7 @@ private suspend fun openAiToolLoop(
             put("messages", JsonArray(messages))
             put("tools", toolsJson)
         }
-        val reply = Http.post(url, body, headers).jsonObject
+        val reply = Http.post(url, body, headers, step = true).jsonObject
         val msg = reply["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message") as? JsonObject
             ?: throw AiException("The model returned no answer")
         val calls = msg["tool_calls"] as? JsonArray
@@ -268,7 +268,7 @@ class GeminiProvider(private val apiKey: String) : AiProvider {
                 put("contents", JsonArray(contents))
                 put("tools", toolsJson)
             }
-            val reply = Http.post("$base/models/$modelId:generateContent", body, headers).jsonObject
+            val reply = Http.post("$base/models/$modelId:generateContent", body, headers, step = true).jsonObject
             val candidate = reply["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
                 ?: throw AiException("Gemini returned no answer")
             val content = candidate["content"] as? JsonObject ?: throw AiException("Gemini returned an empty answer")

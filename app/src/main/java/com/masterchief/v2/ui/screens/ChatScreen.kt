@@ -106,7 +106,8 @@ fun ChatScreen(
                     style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim
                 )
             }
-            if (ui.holo == HoloState.SPEAKING) HoloButton("Mute", accent = Spartan.Visorgold, onClick = onStopVoice)
+            if (ui.busy) HoloButton("■ Stop", accent = Spartan.Danger) { com.masterchief.v2.screen.Mission.stop() }
+            else if (ui.holo == HoloState.SPEAKING) HoloButton("Mute", accent = Spartan.Visorgold, onClick = onStopVoice)
             else if (ui.messages.isNotEmpty()) HoloButton("Clear", accent = Spartan.TextDim, onClick = onClear)
         }
 

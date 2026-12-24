@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import com.masterchief.v2.MainActivity
 import com.masterchief.v2.SpartanApp
+import com.masterchief.v2.ai.JobControl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,28 +28,53 @@ object Mission {
     private var pending: CompletableDeferred<Boolean>? = null
     private var bio: CompletableDeferred<Boolean>? = null
 
-    /** Called at the start of every request. */
-    fun begin() { stopped = false; lastTyped = ""; steps = 0 }
+    /** Goes up with every Stop: an order given before the latest Stop never runs. */
+    @Volatile var stops = 0
+        private set
+    private val running = java.util.concurrent.CopyOnWriteArraySet<JobControl>()
 
-    /** Calls the job off (the user said "stop"): the tools do nothing more and the model reports where it got to. */
+    /** What this request has really done in apps, in words, for when it's cut short. */
+    @Volatile private var lastStep = ""
+    private val did = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** Called at the start of every request. */
+    fun begin(control: JobControl) { stopped = false; lastTyped = ""; steps = 0; lastStep = ""; did.clear(); running += control }
+
+    /** The request is over, whichever way it ended. */
+    fun finished(control: JobControl) { running -= control }
+
+    /** Something that can't be undone or repeated has happened (a message went). */
+    fun did(what: String) { did += what }
+
+    /** Has this request touched anything yet? */
+    val begun get() = lastStep.isNotEmpty() || did.isNotEmpty()
+
+    /** Where a request that was cut short got to, or "" if it hadn't started. */
+    fun progress(): String = listOfNotNull(
+        did.takeIf { it.isNotEmpty() }?.joinToString("; ", "Already done: ", "."),
+        lastStep.takeIf { it.isNotEmpty() }?.let { "The last thing I did was: ${it.trimEnd('.')}." },
+    ).joinToString(" ")
+
+    /** One Stop ends everything: the job that's running (even while it waits for an answer) and every order behind it. */
     fun stop() {
         stopped = true
+        stops++
+        running.forEach { it.stop() }
         pending?.complete(false)
-        if (active) ScreenControl.overlay?.showStep("Stopping — standing down.") {}
+        bio?.complete(false)
+        if (active) ScreenControl.overlay?.showStep("Stopped — standing down.") {}
     }
 
     private var steps = 0
 
     fun step(text: String) {
+        if (stopped) return
+        lastStep = text
         SpartanApp.instance.sounds.play(if (steps == 0) com.masterchief.v2.sound.Sfx.MISSION_START else com.masterchief.v2.sound.Sfx.STEP, if (steps == 0) 0.7f else 0.4f)
         steps++
         active = true
         hideJob?.cancel()
-        ScreenControl.overlay?.showStep(text) {
-            stopped = true
-            pending?.complete(false)
-            ScreenControl.overlay?.showStep("Stopping — standing down.") {}
-        }
+        ScreenControl.overlay?.showStep(text) { stop() }
         // The panel never lingers: if no further step comes for a while, it gets out of the way (the next step brings it back).
         hideJob = scope.launch { delay(IDLE_HIDE_MS); if (pending == null) ScreenControl.overlay?.hide() }
     }
@@ -93,7 +119,7 @@ object Mission {
         )
         val overlay = ScreenControl.overlay ?: return
         val ctx = SpartanApp.instance
-        overlay.showResult(reply) {
+        overlay.showResult(reply, stopped || reply.startsWith("⚠")) {
             overlay.hide()
             ctx.startActivity(
                 Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

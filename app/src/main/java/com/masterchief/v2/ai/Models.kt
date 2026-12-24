@@ -55,4 +55,7 @@ data class ChatMessage(
 
 data class AiReply(val text: String, val model: ModelChoice, val usedBackup: Boolean)
 
-class AiException(message: String) : Exception(message)
+open class AiException(message: String) : Exception(message)
+
+/** The service couldn't be reached, or didn't answer in time. */
+class NoConnection(message: String) : AiException(message)

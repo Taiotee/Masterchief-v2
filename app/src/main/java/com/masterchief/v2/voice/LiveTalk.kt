@@ -516,8 +516,11 @@ object LiveTalk {
             tellers += launch {
                 val report = item.second.await()
                 note("Operator: ${report.replace('\n', ' ').take(160)}")
-                answering = Orders.asksBack(report)
-                tell(order, report)
+                // nothing to say: it was stopped, or a later report covers it
+                if (report.isNotBlank() && report != com.masterchief.v2.conversation.Conversation.STOPPED) {
+                    answering = Orders.asksBack(report)
+                    tell(order, report)
+                }
                 orders -= item
                 lastActivity = System.currentTimeMillis()
             }
@@ -723,7 +726,7 @@ object LiveTalk {
             ui.phase(Phase.THINKING)
             while (!job.isCompleted && !endRequested) delay(200)
             if (endRequested) break
-            val report = runCatching { job.await() }.getOrNull() ?: continue
+            val report = runCatching { job.await() }.getOrNull()?.takeIf { it.isNotBlank() } ?: continue
             ui.phase(Phase.SPEAKING)
             ui.reply(report)
             val speaking = launch { runCatching { app.voice.speak(persona, report, settings) } }

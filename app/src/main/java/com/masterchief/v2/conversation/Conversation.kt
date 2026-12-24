@@ -2,16 +2,22 @@ package com.masterchief.v2.conversation
 
 import com.masterchief.v2.ai.AiRouter
 import com.masterchief.v2.ai.ChatMessage
+import com.masterchief.v2.ai.JobControl
+import com.masterchief.v2.ai.NoConnection
 import com.masterchief.v2.ai.Personas
 import com.masterchief.v2.ai.PhoneTools
 import com.masterchief.v2.ai.Role
+import com.masterchief.v2.ai.StoppedByUser
 import com.masterchief.v2.ai.ToolExecutor
 import com.masterchief.v2.ai.ToolSpec
 import com.masterchief.v2.memory.Learner
 import com.masterchief.v2.memory.MemoryStore
+import com.masterchief.v2.screen.Mission
 import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.sound.SoundFx
 import com.masterchief.v2.ui.components.HoloState
+import com.masterchief.v2.voice.Orders
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -110,8 +116,14 @@ class Conversation(
     suspend fun ask(p: Persona, text: String, speak: Boolean?, byUser: Boolean = false): String {
         val clean = text.trim()
         val f = flows.getValue(p)
+        if (byUser && Orders.isStop(clean) && working()) {
+            Mission.stop()
+            say(p, clean, STOPPED)
+            return STOPPED
+        }
         if (clean.isEmpty() || f.value.busy) return ""
-        val (reply, ok) = approval(p, clean, byUser)?.let { it to true } ?: answer(p, clean, null)
+        val own = own(p, clean, byUser)
+        val (reply, ok) = own?.reply?.let { Outcome(it, true) } ?: answer(p, own?.instead ?: clean, null)
         if (!ok) return reply
         when {
             speak == true || (speak == null && speakReplies()) -> speaker(p, reply)
@@ -125,58 +137,165 @@ class Conversation(
     /** One job at a time: they share the screen. */
     private val orders = Mutex()
 
+    private class Waiting(var text: String) {
+        val since = System.currentTimeMillis()
+        val stops = Mission.stops
+        /** Stop was pressed after this order was given. */
+        val calledOff get() = Mission.stops != stops
+    }
+
+    /** Orders given and not finished: the one running and those behind it. */
+    private val queue = java.util.concurrent.CopyOnWriteArrayList<Waiting>()
+    /** Orders that were given up because they couldn't start in time, and when. */
+    private val missed = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Long>>()
+    /** Spartan's last "Do you still want them?". */
+    @Volatile private var asked = ""
+    /** When the connection last let a job down. */
+    @Volatile private var troubleAt = 0L
+
+    private fun working() = queue.isNotEmpty() || Mission.active || flows.values.any { it.value.busy }
+
+    /** Adds a finished exchange that Spartan dealt with itself. */
+    private fun say(p: Persona, said: String, reply: String, tag: String = SPARTAN) {
+        val add = listOfNotNull(said.takeIf { it.isNotBlank() }?.let { ChatMessage(true, it) }, ChatMessage(false, reply, tag))
+        flows.getValue(p).update { it.copy(messages = it.messages + add) }
+        add.forEach { persist(p, it) }
+    }
+
     /**
      * An order spoken in a live conversation. It goes to the operator's own model (AI Core → Master Chief) with all
      * the phone tools, exactly like a typed message. [said] is what the user said; [understood] is how the live voice
-     * took it (for words the transcript got wrong). It keeps running if the call drops. Returns the report.
+     * took it (for words the transcript got wrong). It keeps running if the call drops. Returns the report, or "" when
+     * there's nothing to say (it was called off, or the report of a later order covers it).
+     *
+     * An order is wanted now: one that can't start soon is dropped and the user asked, never run later by surprise.
      */
-    fun order(p: Persona, said: String, understood: String): Deferred<String> = scope.async {
-        orders.withLock {
-            withTimeoutOrNull(120_000) { flows.getValue(p).first { !it.busy } }
-            val heard = said.trim()
-            // no transcript: only Gemini's rewording, which is good enough for an order but not for an approval
-            if (heard.isBlank()) com.masterchief.v2.skills.SkillApproval.unheard(understood)?.let { return@withLock it }
-            approval(p, heard, byUser = heard.isNotBlank()) ?: answer(p, heard.ifBlank { understood.trim() }, understood.trim()).first
+    fun order(p: Persona, said: String, understood: String): Deferred<String> {
+        val item = Waiting(said.ifBlank { understood }.trim())
+        if (Orders.isStop(item.text) && working()) {
+            Mission.stop()
+            say(p, item.text, STOPPED)
+            return CompletableDeferred(STOPPED)
         }
+        if (queue.any { !it.calledOff && OrderQueue.repeats(it.text, item.text) }) return CompletableDeferred("I'm still on that one.")
+        queue += item
+        return scope.async {
+            try {
+                orders.withLock { runOrder(p, item, said.trim(), understood.trim()) }
+            } finally {
+                queue -= item
+                if (queue.isEmpty()) askMissed()
+            }
+        }
+    }
+
+    private suspend fun runOrder(p: Persona, item: Waiting, heard: String, understood: String): String {
+        if (item.calledOff) return ""
+        val free = withTimeoutOrNull(OrderQueue.MOST_MS) { flows.getValue(p).first { !it.busy } } != null
+        if (item.calledOff) return ""
+        if (!free || !OrderQueue.stillWanted(System.currentTimeMillis() - item.since, troubleAt > item.since)) return giveUp(p, item, offline = !online())
+        // no transcript: only Gemini's rewording, which is good enough for an order but not for an approval
+        if (heard.isBlank()) com.masterchief.v2.skills.SkillApproval.unheard(understood)?.let { return it }
+        val own = own(p, heard, byUser = heard.isNotBlank())
+        own?.reply?.let { return it }
+        own?.instead?.let { item.text = it }
+        if (!online()) return giveUp(p, item, offline = true)
+        val out = answer(p, own?.instead ?: heard.ifBlank { understood }, if (own == null) understood else "")
+        // the connection let it down before it did anything: nothing is half done, so it can simply be offered again
+        if (out.neverStarted && !item.calledOff) return giveUp(p, item, offline = !online(), shown = true)
+        return out.text
+    }
+
+    /** Drops an order that couldn't start in time, and says so (once, for all of them). */
+    private fun giveUp(p: Persona, item: Waiting, offline: Boolean, shown: Boolean = false): String {
+        missed += item.text to System.currentTimeMillis()
+        if (!shown) say(p, item.text, "Not done: I couldn't start this in time.", ERROR)
+        if (queue.any { it !== item && !it.calledOff }) return ""       // the last one waiting speaks for all of them
+        val list = stillMissed()
+        val text = OrderQueue.report(list, offline)
+        if (offline) whenOnline() else asked = text
+        say(p, "", text)
+        return text
+    }
+
+    private fun stillMissed(): List<String> {
+        missed.removeAll { System.currentTimeMillis() - it.second > OrderQueue.KEEP_MS }
+        if (missed.isEmpty()) asked = ""
+        return missed.map { it.first }.distinct()
+    }
+
+    /** Orders were dropped and haven't been asked about yet: asks once, in the chat and as a notification. */
+    private fun askMissed() {
+        val list = stillMissed()
+        if (list.isEmpty() || asked.isNotEmpty()) return
+        if (!online()) { whenOnline(); return }
+        asked = OrderQueue.backOnline(list)
+        say(Persona.CORTANA, "", asked)
+        MissedNotice.show(appContext, asked)
+    }
+
+    private fun online(): Boolean = !needsNet || MissedNotice.online(appContext)
+    private fun whenOnline() = MissedNotice.whenOnline(appContext) { scope.launch { asked = ""; askMissed() } }
+    @Volatile private var needsNet = true
+
+    /** The user answered "Do you still want them?" on the notification. */
+    fun missedChoice(yes: Boolean) {
+        val list = stillMissed()
+        missed.clear(); asked = ""
+        MissedNotice.clear(appContext)
+        if (yes && list.isNotEmpty()) order(Persona.CHIEF, OrderQueue.redo(list), "")
     }
 
     /** A scheduled job: waits its turn, then runs like a typed message. Second = the model answered. */
     suspend fun job(p: Persona, text: String): Pair<String, Boolean> = kotlinx.coroutines.withContext(Dispatchers.Main) {
+        val item = Waiting(text)
         orders.withLock {
+            if (item.calledOff) return@withLock STOPPED to false
             if (withTimeoutOrNull(4 * 60_000L) { flows.getValue(p).first { !it.busy } } == null) "I was busy with something else the whole time." to false
-            else answer(p, text, null).also { flows.getValue(p).update { it.copy(holo = HoloState.IDLE) } }
+            else if (item.calledOff) STOPPED to false
+            else answer(p, text, null).let { o -> flows.getValue(p).update { it.copy(holo = HoloState.IDLE) }; o.text to o.ok }
         }
     }
 
-    /** The user's own words approving a skill are dealt with here, by Spartan, before any AI sees them. */
-    private fun approval(p: Persona, text: String, byUser: Boolean): String? {
+    /** What Spartan does with the user's words itself: [reply] answers them; [instead] is what to carry out in their place. */
+    private class Own(val reply: String?, val instead: String? = null)
+
+    /** The user's own words answering Spartan itself (approving a skill, dropped orders) are dealt with here, before any AI sees them. */
+    private fun own(p: Persona, text: String, byUser: Boolean): Own? {
         if (!byUser) return null
         val last = flows.getValue(p).value.messages.lastOrNull { !it.fromUser && it.meta != NOTE && it.meta != ERROR }?.text.orEmpty()
+        if (asked.isNotEmpty() && last == asked) when (OrderQueue.answer(text)) {
+            true -> { val list = stillMissed(); missed.clear(); asked = ""; MissedNotice.clear(appContext); if (list.isNotEmpty()) return Own(null, OrderQueue.redo(list)) }
+            false -> { missed.clear(); asked = ""; MissedNotice.clear(appContext); return "Okay, I've dropped it.".let { say(p, text, it); Own(it) } }
+            null -> Unit
+        }
         val reply = com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last) ?: return null
-        val add = listOf(ChatMessage(true, text), ChatMessage(false, reply, "Spartan OS · skill approval"))
-        flows.getValue(p).update { it.copy(messages = it.messages + add) }
-        add.forEach { persist(p, it) }
-        return reply
+        say(p, text, reply, "Spartan OS · skill approval")
+        return Own(reply)
     }
 
+    /** How a request ended. [neverStarted]: the connection failed before anything was done. */
+    private data class Outcome(val text: String, val ok: Boolean, val neverStarted: Boolean = false)
+
     /** Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked. */
-    private suspend fun answer(p: Persona, text: String, understood: String?): Pair<String, Boolean> {
+    private suspend fun answer(p: Persona, text: String, understood: String?): Outcome {
         val spoken = understood != null
+        val control = JobControl(if (spoken) FIRST_ANSWER_MS else null)
         val f = flows.getValue(p)
         f.update { it.copy(messages = it.messages + ChatMessage(true, text), busy = true, holo = if (spoken) it.holo else HoloState.THINKING) }
         persist(p, ChatMessage(true, text))
         sounds.play(Sfx.SEND)
         val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
             // the live voice's own "I can't do that" or "done" must not talk the operator out of doing it
-            .filterNot { spoken && !it.fromUser && it.meta == LIVE && com.masterchief.v2.voice.Orders.isEmptyTalk(it.text) }
+            .filterNot { spoken && !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
         val used = linkedSetOf<String>()
-        com.masterchief.v2.screen.Mission.begin()
+        Mission.begin(control)
         com.masterchief.v2.docs.ShownPhotos.take()
         com.masterchief.v2.ui.screens.SettingsJump.take()
         com.masterchief.v2.ai.SettingsControl.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
-            val run: ToolExecutor = if (!spoken) exec else { name, args ->
-                if (com.masterchief.v2.screen.Mission.stopped) com.masterchief.v2.screen.SendFlow.STOPPED else exec(name, args)
+            val run: ToolExecutor = { name, args ->
+                if (Mission.stopped) com.masterchief.v2.screen.SendFlow.STOPPED else exec(name, args)
             }
             AiRouter.ToolKit(specs, run) { name ->
                 used += PhoneTools.labelFor(name)
@@ -186,11 +305,12 @@ class Conversation(
         return try {
             val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, text) }.getOrDefault("") } +
                 runCatching { com.masterchief.v2.skills.Skills.context(appContext) }.getOrDefault("")
-            val reply = when {
+            needsNet = router.needsInternet(if (p == Persona.CORTANA && !spoken) Role.CORTANA else Role.CHIEF)
+            val reply = kotlinx.coroutines.withContext(control) { when {
                 understood != null -> router.chat(Role.CHIEF, Personas.chief(memory) + Personas.spokenOrder(p, understood), history, kit)
                 p == Persona.CORTANA -> router.chat(Role.CORTANA, Personas.cortana(memory), history, kit)
                 else -> router.chat(Role.CHIEF, Personas.chief(memory), history, kit)
-            }
+            } }
             val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") + (if (spoken) " · voice order" else "") +
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
             val photos = com.masterchief.v2.docs.ShownPhotos.take()
@@ -200,27 +320,48 @@ class Conversation(
             val answer = ChatMessage(false, text2, tag, photos, setting?.name, com.masterchief.v2.ai.SettingsControl.take())
             f.update { it.copy(messages = it.messages + answer, busy = false, holo = if (spoken) it.holo else HoloState.SPEAKING) }
             persist(p, answer)
-            com.masterchief.v2.screen.Mission.end(reply.text)
+            Mission.end(reply.text)
             Learner.learn(appContext, text, reply.text)
             runCatching { com.masterchief.v2.extras.Medals.add(appContext, "first_contact"); com.masterchief.v2.extras.Medals.add(appContext, "hundred") }
             if (!spoken) sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
-            text2 to true
+            Outcome(text2, true)
         } catch (e: kotlinx.coroutines.CancellationException) {
             f.update { it.copy(messages = it.messages + ChatMessage(false, "Stopped before it finished.", ERROR), busy = false, holo = HoloState.IDLE) }
-            com.masterchief.v2.screen.Mission.end("Stopped before it finished.")
+            Mission.end("Stopped before it finished.")
             throw e
+        } catch (e: StoppedByUser) {
+            val msg = listOf(STOPPED, Mission.progress()).filter { it.isNotBlank() }.joinToString(" ")
+            val m = ChatMessage(false, msg, SPARTAN)
+            f.update { it.copy(messages = it.messages + m, busy = false, holo = if (spoken) it.holo else HoloState.IDLE) }
+            persist(p, m)
+            Mission.end(msg)
+            Outcome(msg, false)
         } catch (e: Exception) {
-            val msg = e.message ?: "Something went wrong"
+            val dropped = e is NoConnection
+            if (dropped) troubleAt = System.currentTimeMillis()
+            val why = e.message ?: "Something went wrong"
+            val msg = when {
+                !Mission.begun -> why
+                dropped -> "The connection dropped partway, so I stopped. ${Mission.progress()} I won't carry on by myself. ($why)"
+                else -> "$why ${Mission.progress()}"
+            }
             f.update { it.copy(messages = it.messages + ChatMessage(false, msg, ERROR), busy = false, holo = if (spoken) it.holo else HoloState.IDLE) }
-            com.masterchief.v2.screen.Mission.end("⚠ $msg")
+            Mission.end("⚠ $msg")
             sounds.play(Sfx.ERROR)
-            msg to false
+            Outcome(msg, false, neverStarted = dropped && !Mission.begun && used.isEmpty())
+        } finally {
+            Mission.finished(control)
         }
     }
 
     companion object {
         const val ERROR = "error"
         const val NOTE = "status"
+        /** Tag on answers Spartan gives itself, without the AI. */
+        const val SPARTAN = "Spartan OS"
+        const val STOPPED = "Stopped."
+        /** A spoken order must get its first answer from the AI within this. */
+        private const val FIRST_ANSWER_MS = 60_000L
         /** Tag on answers the live voice gave itself. */
         const val LIVE = "Gemini Live"
     }

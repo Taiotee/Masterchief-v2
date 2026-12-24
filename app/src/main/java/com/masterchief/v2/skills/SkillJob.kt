@@ -46,25 +46,25 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         }
         if (s.lastSlot >= slot) return Result.success()
         val at = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(slot))
-        if (System.currentTimeMillis() - slot > LATE_MS) {
-            finish(c, s, "missed", "It was due at $at, but the phone was off or didn't let Spartan run.", slot)
+        // Too late to start by surprise: the user decides.
+        val unlocked = inputData.getBoolean("unlocked", false)      // it waited for the unlock, within the time allowed
+        if (System.currentTimeMillis() - slot > LATE_MS + (if (unlocked) 60_000L else 0L)) {
+            finish(c, s, "not run", "It was due at $at, but the phone was off or didn't let Spartan start it in time. Tap Run now if you still want it.", slot)
             return Result.success()
         }
 
         // Working in other apps needs an unlocked phone: ask, wait, then carry on.
         val chief = s.persona == "CHIEF"
         if (locked(c) && SkillRules.needsScreen(chief, s.steps)) {
-            val asked = inputData.getLong("asked", 0).takeIf { it > 0 } ?: System.currentTimeMillis().also {
-                show(c, s, "🔒 Unlock to run “${s.name}”", "It's due now and needs the screen. I'll carry on as soon as you unlock.", again = false)
-                Routines.say("It's time for ${s.name}. Unlock your phone and I'll carry on.")
-            }
-            withTimeoutOrNull(7 * 60_000L) { while (locked(c)) delay(2_000) }
-            if (!locked(c)) delay(1_500)
-            else if (System.currentTimeMillis() - asked > UNLOCK_MS) {
-                finish(c, s, "missed", "It was due at $at and needs the screen, but the phone stayed locked.", slot)
+            show(c, s, "🔒 Unlock to run “${s.name}”", "It's due now and needs the screen. Unlock in the next few minutes and I'll carry on.", again = false)
+            Routines.say("It's time for ${s.name}. Unlock your phone and I'll carry on.")
+            withTimeoutOrNull(maxOf(30_000L, slot + LATE_MS - System.currentTimeMillis())) { while (locked(c)) delay(2_000) }
+            if (locked(c)) {
+                finish(c, s, "not run", "It was due at $at and needs the screen, but the phone stayed locked. Tap Run now if you still want it.", slot)
                 return Result.success()
             }
-            enqueue(c, id, slot, asked)          // a fresh run, with its full time
+            delay(1_500)
+            enqueue(c, id, slot, unlocked = true)          // a fresh run, with its full time
             return Result.success()
         }
 
@@ -114,16 +114,15 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
     }
 
     companion object {
-        private const val LATE_MS = 60 * 60_000L
-        private const val UNLOCK_MS = 20 * 60_000L
+        private const val LATE_MS = 5 * 60_000L
         private const val JOB_MS = 9 * 60_000L           // Android allows background work 10 minutes
 
         fun noteId(id: Long) = (id % 100_000).toInt() + 60_000
 
-        fun enqueue(c: Context, id: Long, slot: Long, asked: Long = 0) {
-            val req = OneTimeWorkRequestBuilder<SkillJob>().setInputData(workDataOf("id" to id, "slot" to slot, "asked" to asked))
+        fun enqueue(c: Context, id: Long, slot: Long, unlocked: Boolean = false) {
+            val req = OneTimeWorkRequestBuilder<SkillJob>().setInputData(workDataOf("id" to id, "slot" to slot, "unlocked" to unlocked))
                 .apply { if (android.os.Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }.build()
-            WorkManager.getInstance(c).enqueueUniqueWork("skill-$id-$slot-$asked" + (if (asked > 0) "-${System.currentTimeMillis()}" else ""), ExistingWorkPolicy.KEEP, req)
+            WorkManager.getInstance(c).enqueueUniqueWork("skill-$id-$slot" + (if (unlocked) "-${System.currentTimeMillis()}" else ""), ExistingWorkPolicy.KEEP, req)
         }
     }
 }
