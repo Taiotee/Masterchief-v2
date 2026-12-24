@@ -159,11 +159,13 @@ class ChatViewModel : ViewModel() {
                     conv.setHolo(persona, HoloState.IDLE)
                     when (result) {
                         is VoiceIn.Result.Heard -> {
-                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
+                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
                             // the live transcript was shown while speaking; send straight away
                             val reply = conv.ask(persona, result.text, speak = false, byUser = true)
                             if (reply.isBlank()) break
                             val vs = app.settings.current().voice
+                            // a message was read out: always wait for the answer
+                            val follow = com.masterchief.v2.messages.MessageGate.followUp(reply, vs.followUpSeconds)
                             conv.setHolo(persona, HoloState.SPEAKING)
                             tappedToInterrupt = false
                             speakingNow = true
@@ -171,7 +173,7 @@ class ChatViewModel : ViewModel() {
                                 val (heard, interrupted) = try {
                                     com.masterchief.v2.voice.LiveEar.speakThenListen(
                                         app, app.voice, persona, reply, vs,
-                                        waitMs = if (vs.followUpSeconds <= 0) 0L else vs.followUpSeconds * 1000L,
+                                        waitMs = if (follow <= 0) 0L else follow * 1000L,
                                         onListening = {
                                             speakingNow = false
                                             _listening.value = persona
@@ -196,7 +198,7 @@ class ChatViewModel : ViewModel() {
                                         _listening.value = null
                                         _partial.value = ""
                                         conv.setHolo(persona, HoloState.IDLE)
-                                        if (vs.followUpSeconds > 0) app.sounds.play(Sfx.SESSION_END, 0.5f)
+                                        if (follow > 0) app.sounds.play(Sfx.SESSION_END, 0.5f)
                                         break
                                     }
                                 }
@@ -213,8 +215,8 @@ class ChatViewModel : ViewModel() {
                                 followUntil = System.currentTimeMillis() + 10_000L
                                 continue
                             }
-                            if (vs.followUpSeconds <= 0) break
-                            followUntil = System.currentTimeMillis() + vs.followUpSeconds * 1000L
+                            if (follow <= 0) break
+                            followUntil = System.currentTimeMillis() + follow * 1000L
                         }
                         VoiceIn.Result.Nothing -> {
                             if (turn > 0 && System.currentTimeMillis() < followUntil) continue

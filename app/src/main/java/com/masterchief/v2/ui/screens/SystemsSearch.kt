@@ -86,7 +86,7 @@ object SystemsIndex {
         SysEntry("Phone permissions (notifications, SMS, calendar, contacts, call log, files, usage, screen)", SysPanel.PHONE,
             "access grant permission notification text messages calendar contacts calls files photos location usage screen control accessibility dnd battery background"),
         SysEntry("Screen control (Master Chief operates apps)", SysPanel.PHONE, "accessibility tap type operate"),
-        SysEntry("Sending in apps — ask before sending", SysPanel.PHONE, "send message whatsapp sensitive approve sent without asking confirm before"),
+        SysEntry("Sending messages — you hear each one and approve it", SysPanel.PHONE, "send message whatsapp sensitive approve sent without asking confirm before"),
         SysEntry("Test sending in Muse", SysPanel.PHONE, "send test"),
         SysEntry("Last sends", SysPanel.PHONE, "history sent messages"),
         // Documents

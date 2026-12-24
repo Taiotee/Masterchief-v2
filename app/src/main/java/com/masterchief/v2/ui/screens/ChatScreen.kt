@@ -183,9 +183,9 @@ fun ChatScreen(
 private fun Intro(isCortana: Boolean, accent: Color) {
     Text(
         if (isCortana)
-            "// CHANNEL OPEN — type, or tap MIC and speak. Ask about your day, messages, emails or files. Anything sent for you waits for your Send."
+            "// CHANNEL OPEN — type, or tap MIC and speak. Ask about your day, messages, emails or files. Every message is read to you and waits for your yes."
         else
-            "// OPERATOR CHANNEL — Brief Master Chief with an objective. He can open apps, type and send messages himself (checking they arrived), and draft emails. Sensitive messages, payments and deletions wait for your OK.",
+            "// OPERATOR CHANNEL — Brief Master Chief with an objective. He can open apps, write messages and emails, and check they arrived. Every message is read to you first; messages, payments and deletions wait for your OK.",
         style = MaterialTheme.typography.labelMedium, color = accent.copy(alpha = 0.7f),
         modifier = Modifier.padding(vertical = 6.dp)
     )

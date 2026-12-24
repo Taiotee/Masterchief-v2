@@ -45,8 +45,8 @@ object ScreenTools {
         ),
         ToolSpec(
             "type_text",
-            "Type text into a field (by number, or the focused field). submit=true runs a search, or — in a message box — sends the " +
-                "message exactly like send_in_app (finds and taps Send, then verifies). Returns the new screen.",
+            "Type text into a field (by number, or the focused field). submit=true runs a search, or — in a message box — hands the " +
+                "message over for the user's approval exactly like send_in_app. Returns the new screen.",
             schema(
                 Triple("text", "string", "What to type (replaces the field's content)"),
                 Triple("element", "integer", "Field number from the latest screen (optional)"),
@@ -55,15 +55,15 @@ object ScreenTools {
         ),
         ToolSpec(
             "send_in_app",
-            "SEND a message in the app on screen (chat, DM, comment box…). Types `text` into the box if it isn't there yet, then " +
-                "finds the Send button itself (accessibility label, its name in the app, or the icon beside the text box — never mic/emoji/attach), " +
-                "taps it, and verifies delivery (box cleared or message now in the conversation). Returns SENT ✓ with the proof, or tells you " +
-                "if it genuinely couldn't find Send. Set sensitive=true for messages the user should check first.",
+            "SEND a message in the app on screen (chat, DM, comment box…). Types `text` into the box if it isn't there yet and holds it: Spartan " +
+                "reads it to the user word for word, takes their spoken approval, then finds and taps Send itself and checks it arrived. " +
+                "End your turn right after calling it. Read the latest messages in the chat first and write with them in mind.",
             schema(
                 Triple("text", "string", "The message (optional if already typed in the box)"),
+                Triple("to", "string", "Who it's for: the person or group"),
+                Triple("then", "string", "What is still left of the user's request after this message is sent (it's carried on by itself), or leave out"),
                 Triple("element", "integer", "The message box number from read_screen (optional)"),
-                Triple("send_button", "integer", "The Send button number from read_screen, if you already see it (optional)"),
-                Triple("sensitive", "boolean", "true for money, passwords/codes, ID/health/legal details, emotionally charged or important messages (apologies, complaints, resignations, breakups), messages to a boss, a group or someone new"),
+                Triple("sensitive", "boolean", "true for ID/health/legal details, emotionally charged or important messages, or messages to a boss, a group or someone new"),
                 Triple("sensitive_reason", "string", "Why it's sensitive, in a few words"),
             ), "screen"
         ),
@@ -104,6 +104,10 @@ object ScreenTools {
         RegexOption.IGNORE_CASE
     )
 
+    /** A box to look something up in, not to write to someone. */
+    private fun searchBox(field: String) = Regex("search|find|url|address|where|to\\b|from\\b", RegexOption.IGNORE_CASE).containsMatchIn(field) &&
+        !Regex("message|reply|comment|chat|write|say something|caption|post", RegexOption.IGNORE_CASE).containsMatchIn(field)
+
     private fun int(a: JsonObject, k: String) = (a[k] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
     private fun str(a: JsonObject, k: String) = (a[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     private fun bool(a: JsonObject, k: String) = (a[k] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull == "true") } ?: false
@@ -119,6 +123,8 @@ object ScreenTools {
         // Approvals live on Spartan's own screens and in its chat: those are the user's to press and type, never the AI's.
         if (name in setOf("tap", "type_text", "send_in_app") && s.currentPackage() == context.packageName)
             return "This is Spartan OS's own screen, and only the user may press or type here. Use your other tools instead, or open the app you need first."
+        // a message from this request is waiting for the user's yes: the screen stays as it is
+        if (Mission.held) return com.masterchief.v2.messages.MessageGate.HELD
         return when (name) {
             "read_screen" -> { Mission.step("Reading the screen"); s.describe() }
 
@@ -135,10 +141,10 @@ object ScreenTools {
                 val n = int(args, "element") ?: str(args, "text")?.let { s.findByText(it) }
                     ?: return "No element matches. Call read_screen and use an element number."
                 val label = s.labelOf(n) ?: return "Element $n isn't on the screen any more. Call read_screen."
-                // Send in a chat with a message waiting in the box: tap it and verify, like send_in_app.
-                if (SendFlow.sendWords.containsMatchIn(label) && !s.isSensitivePackage() && !s.messageFieldText().isNullOrBlank()) {
-                    return SendFlow.send(context, null, preferred = n)
-                }
+                // Send in a chat with a message waiting in the box (labelled or just an icon): the user hears it first, like send_in_app.
+                if (!s.isSensitivePackage() && !s.messageFieldText().isNullOrBlank() &&
+                    (SendFlow.sendWords.containsMatchIn(label) || (!searchBox(s.messageFieldLabel()) && s.isSendButton(n)))
+                ) return SendFlow.prepare(context, null)
                 // In clock, calendar, reminder, to-do and notes apps, "Confirm" / "Save" / "Book" just saves your own entry:
                 // only deleting, sending, sharing or paying there still needs approval.
                 val calmApp = calmApps.containsMatchIn(s.currentPackage())
@@ -164,17 +170,17 @@ object ScreenTools {
                 if (n != null) s.describe()
                 val field = s.fieldLabel(n)
                 Mission.lastTyped = text
-                if (submit && !Regex("search|find|url|address|where|to\\b|from\\b", RegexOption.IGNORE_CASE).containsMatchIn(field)) {
-                    // A chat, comment or post box: send it properly (tap Send, verify; sensitive ones ask first).
-                    return SendFlow.send(context, text, n, flagged = bool(args, "sensitive"), why = str(args, "sensitive_reason"))
+                if (submit && !searchBox(field)) {
+                    // A chat, comment or post box: the user hears it and approves it, then it's sent and checked.
+                    return SendFlow.prepare(context, text, n, flagged = bool(args, "sensitive"), why = str(args, "sensitive_reason"))
                 }
                 Mission.step("Typing “${text.take(40)}”")
                 after(s, s.type(n, text, submit))
             }
 
-            "send_in_app" -> SendFlow.send(
-                context, str(args, "text"), int(args, "element"), int(args, "send_button"),
-                bool(args, "sensitive"), str(args, "sensitive_reason"),
+            "send_in_app" -> SendFlow.prepare(
+                context, str(args, "text"), int(args, "element"),
+                bool(args, "sensitive"), str(args, "sensitive_reason"), str(args, "to"), str(args, "then"),
             )
 
             "scroll" -> {

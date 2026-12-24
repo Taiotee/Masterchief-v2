@@ -3,14 +3,16 @@ package com.masterchief.v2.screen
 import android.content.Context
 import android.graphics.Rect
 import com.masterchief.v2.SpartanApp
+import com.masterchief.v2.messages.MessageGate
+import com.masterchief.v2.messages.MessageRules
 import com.masterchief.v2.sound.Sfx
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Sending a message in another app, start to finish: make sure the message is in the box, ask the
- * user first only when it's sensitive, find the Send button (label, name, or its place beside the box),
+ * Sending a message in another app, start to finish: make sure the message is in the box, have the
+ * user hear and approve it (always), find the Send button (label, name, or its place beside the box),
  * tap it, and prove it went: the box cleared or the message appeared in the conversation.
  * The user is asked to tap Send only when the button genuinely can't be found after looking again.
  */
@@ -35,10 +37,7 @@ object SendFlow {
 
     fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
-    // ---------------- settings & history ----------------
-
-    fun alwaysAsk(c: Context) = c.getSharedPreferences(PREFS, 0).getBoolean("always_ask", false)
-    fun setAlwaysAsk(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, 0).edit().putBoolean("always_ask", on).apply()
+    // ---------------- history ----------------
 
     data class Record(val time: Long, val app: String, val text: String, val ok: Boolean, val detail: String)
 
@@ -56,31 +55,6 @@ object SendFlow {
         c.getSharedPreferences(PREFS, 0).edit().putString("history", a.toString()).apply()
     }
 
-    // ---------------- sensitive messages ----------------
-
-    private val money = Regex(
-        "(₦|\\$|£|€|\\bngn\\b|\\busd\\b|\\bgbp\\b|\\beur\\b)\\s?\\d|\\d[\\d,.]*\\s?(k|m)?\\s?(naira|ngn|usd|dollars?|pounds?|euros?|bucks|btc|eth|sol|usdt|usdc)\\b|" +
-            "\\b(bank|account number|acct|transfer|send me money|wire|payment|invoice|refund|loan|crypto|wallet address)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val longNumber = Regex("\\b\\d{8,}\\b|(\\d[ -]?){13,19}")
-    private val secrets = Regex(
-        "\\b(password|passcode|pin|otp|one[- ]time|verification code|security code|cvv|bvn|nin|ssn|social security|passport|" +
-            "seed phrase|recovery phrase|private key|login details)\\b",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** Why this message should be checked by the user first, or null if it can just be sent. */
-    fun sensitiveReason(c: Context, text: String, flagged: Boolean, why: String?, s: ScreenControl): String? = when {
-        alwaysAsk(c) -> "you asked me to check every message with you"
-        flagged -> why?.takeIf { it.isNotBlank() } ?: "it's a sensitive message"
-        s.isSensitivePackage() -> "this is a money app"
-        secrets.containsMatchIn(text) -> "it mentions passwords, codes or ID details"
-        longNumber.containsMatchIn(text) -> "it contains an account or card number"
-        money.containsMatchIn(text) -> "it's about money"
-        else -> null
-    }
-
     // ---------------- the flow ----------------
 
     const val NO_ACCESS =
@@ -89,46 +63,97 @@ object SendFlow {
     const val STOPPED = "MISSION STOPPED BY THE USER. Do not continue; tell the user you stopped and what was done so far."
 
     /**
-     * Sends the message in the app on screen. [text] is typed first if it isn't in the box yet;
-     * [preferred] is an element the AI already identified as Send.
+     * Gets a message ready in the app on screen: types it into the box if it isn't there, then holds it for the user's
+     * approval ([MessageGate]). It is only sent by [deliver], once the user has heard it and agreed.
+     * [to] is who it's for; [then] what's left to do afterwards.
      */
-    suspend fun send(
+    suspend fun prepare(
         context: Context,
         text: String?,
         element: Int? = null,
-        preferred: Int? = null,
         flagged: Boolean = false,
         why: String? = null,
+        to: String? = null,
+        then: String? = null,
     ): String {
         val s = ScreenControl.instance ?: return NO_ACCESS
         if (Mission.stopped) return STOPPED
         s.describe()
         val app = s.currentAppLabel()
+        val pkg = s.currentPackage()
 
-        // 1. The message must be in the box.
         val inBox = s.messageFieldText().orEmpty()
-        val msg = (text?.trim()?.takeIf { it.isNotEmpty() } ?: inBox.ifBlank { Mission.lastTyped }).trim()
+        var msg = (text?.trim()?.takeIf { it.isNotEmpty() } ?: inBox.ifBlank { Mission.lastTyped }).trim()
         if (msg.isBlank()) return "Nothing to send: the message box is empty. Type the message first (type_text), then call send_in_app."
-        if (norm(inBox) != norm(msg)) {
+        if (!MessageRules.same(inBox, msg)) {
             Mission.step("Typing “${msg.take(40)}”")
             val r = s.type(element, msg, false)
             if (!r.startsWith("Typed")) return r
             s.settle(1200)
             s.describe()
+            // some apps change what's typed: what is really in the box is what the user must hear
+            s.messageFieldText()?.takeIf { it.isNotBlank() && !MessageRules.same(it, msg) }?.let { msg = it }
         }
         Mission.lastTyped = msg
+        val final = msg
 
-        // 2. Sensitive messages go past the user first; everything else is sent straight away.
-        sensitiveReason(context, msg, flagged, why, s)?.let { reason ->
-            val ok = Mission.approve(context, "Send this? ($reason)", msg)
-            if (Mission.stopped) return STOPPED
-            if (!ok) {
-                record(context, Record(System.currentTimeMillis(), app, msg, false, "You declined ($reason)"))
-                return "USER DID NOT APPROVE sending this (flagged: $reason). It is still in the box, NOT sent. Ask what they'd like to change."
+        // the name on the screen is who will really get it, whatever the AI meant
+        val title = s.chatTitle()
+        val who = (title ?: to?.trim()?.takeIf { it.isNotEmpty() } ?: "the open chat") + " on $app"
+        val reason = MessageRules.sensitive(msg) ?: if (s.isSensitivePackage()) "this is a money app" else if (flagged) (why?.takeIf { it.isNotBlank() } ?: "it's a sensitive message") else null
+        Mission.held = true
+        return MessageGate.hold(
+            context, app.uppercase(), "Message → $who", "Message", who, final, key = "app:$pkg:${title.orEmpty()}", why = reason, inApp = app, then = then,
+        ) { deliver(context, pkg, app, title, final) }
+    }
+
+    /** The user approved it: goes back to that same chat if they've left it, checks it is the same one, and sends. */
+    private suspend fun deliver(context: Context, pkg: String, app: String, title: String?, msg: String): String {
+        val s = ScreenControl.instance ?: return "Couldn't send: screen control is off."
+        val control = com.masterchief.v2.ai.JobControl()
+        Mission.begin(control)
+        val out = try {
+            if (s.currentPackage() != pkg) {
+                Mission.step("Going back to $app")
+                runCatching { context.startActivity(context.packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                for (i in 0 until 20) { if (s.currentPackage() == pkg) break; delay(300) }
+                s.settle(2000)
             }
             s.describe()
+            val here = s.messageFieldText()
+            when {
+                Mission.stopped -> "Not sent: you stopped it."
+                s.currentPackage() != pkg -> "Couldn't get back to $app, so I haven't sent it."
+                title != null && !s.titleShown(title) -> "Not sent: $app isn't showing the chat with $title any more. Open it and ask me again."
+                here == null -> "Not sent: I can't find the message box in $app any more. Open the chat and ask me again."
+                !MessageRules.same(here, msg) && !(here.isBlank() && title != null && refill(s, msg)) -> "Not sent: the message in the box has changed. Ask me again and I'll read you the new one."
+                else -> {
+                    val r = tapSend(context, s, app, msg)
+                    val to = title?.let { " to $it" }.orEmpty()
+                    when {
+                        r.startsWith("SENT") -> "Sent your message$to on $app."
+                        r.startsWith("COULD NOT FIND") -> "Couldn't find the Send button in $app. The message is typed in the box: please tap Send yourself."
+                        r == STOPPED -> "Not sent: you stopped it."
+                        else -> "Couldn't confirm it went$to on $app. Please check the chat before trying again."
+                    }
+                }
+            }
+        } finally {
+            Mission.finished(control)
         }
+        Mission.end(if (out.startsWith("Sent")) out else "⚠ $out")
+        return out
+    }
 
+    /** The box was emptied while the user was deciding: puts the approved words back, and only those. */
+    private suspend fun refill(s: ScreenControl, msg: String): Boolean {
+        if (!s.fillMessageBox(msg)) return false
+        s.settle(800)
+        s.describe()
+        return MessageRules.same(s.messageFieldText().orEmpty(), msg)
+    }
+
+    private suspend fun tapSend(context: Context, s: ScreenControl, app: String, msg: String): String {
         // 3. Find Send, tap it, and check it went.
         val snippet = msg.take(40)
         val before = s.countOnScreen(snippet)
@@ -139,8 +164,7 @@ object SendFlow {
             if (round == 1) Mission.step("Locating the Send button")
             else { Mission.step("Checking the screen again for Send"); s.settle(1500); s.describe() }
 
-            val pick = (if (round == 1 && preferred != null) s.target(preferred) else null)
-                ?: s.sendCandidates().firstOrNull { c -> tried.none { it == c.bounds } }
+            val pick = s.sendCandidates().firstOrNull { c -> tried.none { it == c.bounds } }
             if (pick != null) {
                 tried += pick.bounds
                 tapped = pick.label
@@ -223,6 +247,5 @@ object SendFlow {
     /** The prompt behind "Test sending in Muse": the whole flow, end to end, by Master Chief. */
     fun testPrompt(appName: String = "Muse") =
         "SEND TEST: open the $appName app, get to a chat where you can type a message (start a new chat if needed), " +
-            "type exactly “Spartan OS send test — you can ignore this.” and send it with send_in_app. Tap Send yourself — " +
-            "don't ask me to. Then report which button you used and how you confirmed it was delivered."
+            "type exactly “Spartan OS send test — you can ignore this.” and send it with send_in_app."
 }

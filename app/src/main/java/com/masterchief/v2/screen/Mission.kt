@@ -38,7 +38,7 @@ object Mission {
     private val did = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     /** Called at the start of every request. */
-    fun begin(control: JobControl) { stopped = false; lastTyped = ""; steps = 0; lastStep = ""; did.clear(); running += control }
+    fun begin(control: JobControl) { stopped = false; lastTyped = ""; steps = 0; held = false; closeOffer(); lastStep = ""; did.clear(); running += control }
 
     /** The request is over, whichever way it ended. */
     fun finished(control: JobControl) { running -= control }
@@ -91,7 +91,11 @@ object Mission {
         SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.APPROVE)
         val yes = withTimeoutOrNull(180_000) { d.await() } ?: false
         pending = null
-        if (!yes) return false
+        return yes && fingerprint(context, title)
+    }
+
+    /** Asks for the fingerprint when that's on (Systems → Security). */
+    private suspend fun fingerprint(context: Context, title: String): Boolean {
         val needBio = SpartanApp.instance.settings.current().security.approveWithBiometric
         if (!needBio) return true
         val b = CompletableDeferred<Boolean>()
@@ -105,6 +109,34 @@ object Mission {
         bio = null
         delay(700) // let the app underneath come back to the front
         return ok
+    }
+
+    // ---------------- a message waiting for the user, over the app it's typed in ----------------
+
+    @Volatile private var offering = false
+
+    /** This request typed a message that now waits for approval: nothing more happens on screen until then. */
+    @Volatile var held = false
+
+    /** The request has ended with a message waiting: shows it over the app. Saying yes or no does the same as the buttons. */
+    fun offer(context: Context, title: String, body: String, onYes: () -> Unit, onNo: () -> Unit) {
+        active = false
+        val overlay = ScreenControl.overlay ?: return
+        hideJob?.cancel()
+        offering = true
+        overlay.showApproval(
+            title, body,
+            onApprove = { scope.launch { if (offering && fingerprint(context, title)) { closeOffer(); onYes() } } },
+            onCancel = { closeOffer(); onNo() },
+        )
+        hideJob = scope.launch { delay(180_000); closeOffer() }
+    }
+
+    /** The question was answered (by voice, or on the panel). */
+    fun closeOffer() {
+        if (!offering) return
+        offering = false
+        ScreenControl.overlay?.hide()
     }
 
     fun biometricResult(ok: Boolean) { bio?.complete(ok) }

@@ -69,6 +69,17 @@ object PhoneTools {
             ), "messages"
         ),
         ToolSpec(
+            "send_text",
+            "Send an ordinary text message (SMS) in the background, without opening an app. Spartan reads it to the user word for word and sends " +
+                "it only after their spoken approval. The first call may return the recent texts with that person so you can write with them in mind; then call it again.",
+            schema(
+                Triple("to", "string", "The contact's name, or a phone number"),
+                Triple("text", "string", "The final message, ready to send"),
+                Triple("exact", "boolean", "true only when the user dictated the exact words"),
+                required = listOf("to", "text"),
+            ), "messages"
+        ),
+        ToolSpec(
             "get_calendar",
             "Calendar events on the phone.",
             schema(
@@ -160,7 +171,7 @@ object PhoneTools {
         ),
         ToolSpec(
             "send_email",
-            "Draft a NEW email from the user's address. It is shown to the user and only sent when they tap Send. " +
+            "Send a NEW email from the user's address. Spartan reads it to the user and sends it only after their spoken approval. " +
                 "Look up addresses with search_contacts if needed. Write in the user's voice, ready to send.",
             schema(
                 Triple("from", "string", "Which of the user's accounts to send from, e.g. Yahoo or Gmail (default: primary)"),
@@ -172,7 +183,7 @@ object PhoneTools {
         ),
         ToolSpec(
             "reply_email",
-            "Draft a reply to an email (by ID), threaded with a Re: subject, sent from the account it arrived in. Shown to the user and only sent when they tap Send.",
+            "Draft a reply to an email (by ID), threaded with a Re: subject, sent from the account it arrived in. Read the email first. Spartan reads your reply to the user and sends it only after their spoken approval.",
             schema(
                 Triple("id", "string", "The email ID to reply to, exactly as shown, e.g. 1-48213"),
                 Triple("body", "string", "The full reply text"),
@@ -183,8 +194,8 @@ object PhoneTools {
         // ---- messaging apps through their notifications ----
         ToolSpec(
             "reply_to_notification",
-            "Draft a reply to a chat notification (WhatsApp, Messages, Telegram, Instagram…) that shows {ref … · can reply} " +
-                "in get_notifications. Shown to the user and only sent when they tap Send.",
+            "Reply to a chat notification (WhatsApp, Messages, Telegram, Instagram…) that shows {ref … · can reply} " +
+                "in get_notifications. Spartan reads it to the user and sends it only after their spoken approval.",
             schema(
                 Triple("ref", "string", "The ref from get_notifications"),
                 Triple("text", "string", "The reply text"),
@@ -442,9 +453,6 @@ object PhoneTools {
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
     )
 
-    private const val PENDING =
-        "DRAFT READY — shown to the user on an approval card. It is NOT sent yet: tell the user to check it and tap Send (or Cancel). Do not say it was sent."
-
     private const val NO_MAIL =
         "NO EMAIL ACCOUNT: tell the user to connect their mailbox in Spartan OS → Systems → Automations → Email (Gmail needs an app password)."
 
@@ -494,18 +502,19 @@ object PhoneTools {
                 val to = str("to") ?: return "Missing recipient."
                 val subject = str("subject") ?: ""
                 val body = str("body") ?: return "Missing body."
-                Approvals.request(context, "EMAIL", "${from.label} → $to · $subject", body) { Mail.send(from, to, subject, body, null) }
-                PENDING
+                com.masterchief.v2.messages.MessageGate.hold(
+                    context, "EMAIL", "${from.label} → $to · $subject", if (subject.isBlank()) "Email" else "Email about “$subject”", to, body, key = "email:$to",
+                ) { Mail.send(from, to, subject, body, null) }
             }
             "reply_email" -> {
                 val (acc, uid) = parseId(accounts, str("id")) ?: return "Unknown email id. Use the id exactly as shown by get_emails."
                 val body = str("body") ?: return "Missing body."
                 val about = Mail.describe(acc, uid) ?: return "No email with that id."
                 val all = bool("reply_all")
-                Approvals.request(context, "EMAIL", "${acc.label} · " + (if (all) "Reply all · " else "Reply · ") + about, body) {
-                    Mail.send(acc, null, null, body, uid, all)
-                }
-                PENDING
+                com.masterchief.v2.messages.MessageGate.hold(
+                    context, "EMAIL", "${acc.label} · " + (if (all) "Reply all · " else "Reply · ") + about, if (all) "Email reply to everyone" else "Email reply", about, body,
+                    key = "email:${str("id")}",
+                ) { Mail.send(acc, null, null, body, uid, all) }
             }
             else -> "Unknown tool $name"
         }
@@ -525,6 +534,7 @@ object PhoneTools {
                 "get_notifications" -> PhoneData.notifications(context, int("limit", 25), str("app"), (args["since_hours"] as? JsonPrimitive)?.intOrNull)
                 "get_text_messages" -> PhoneData.messages(context, int("limit", 20), str("query"), str("from"), bool("include_sent"))
                 "get_calendar" -> PhoneData.calendar(context, int("days_back", 0), int("days_ahead", 7))
+                "send_text" -> com.masterchief.v2.messages.Texts.draft(context, str("to") ?: return@executor "Missing recipient.", str("text") ?: return@executor "Missing text.", bool("exact"))
                 "search_contacts" -> PhoneData.contacts(context, str("name") ?: "")
                 "get_call_log" -> PhoneData.calls(context, int("limit", 20), bool("missed_only"))
                 "find_duplicates" -> Duplicates.find(context, str("folder"), int("min_kb", 1).coerceAtLeast(0) * 1024L)
@@ -629,10 +639,9 @@ object PhoneTools {
                     val text = str("text") ?: return@executor "Missing text."
                     val what = QuickReply.describe(ref)
                         ?: return@executor "Can't reply to that one: its notification is gone or has no reply box. Suggest the user replies in the app."
-                    Approvals.request(context, QuickReply.app(ref)?.uppercase() ?: "REPLY", "Reply · $what", text) {
-                        QuickReply.send(context, ref, text)
-                    }
-                    PENDING
+                    com.masterchief.v2.messages.MessageGate.hold(
+                        context, QuickReply.app(ref)?.uppercase() ?: "REPLY", "Reply · $what", "Reply", what.substringAfter(" · ") + " on " + (QuickReply.app(ref) ?: "chat"), text, key = "note:$ref",
+                    ) { QuickReply.send(context, ref, text) }
                 }
                 "remember" -> withContext(Dispatchers.IO) {
                     val fact = str("fact") ?: return@withContext "Nothing to remember."

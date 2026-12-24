@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 enum class Capability(val label: String, val description: String, val permissions: List<String>) {
     NOTIFICATIONS("Notifications", "Read and summarise incoming notifications (WhatsApp, email, bank alerts…)", emptyList()),
     SMS("Text messages", "Read SMS, e.g. bank debit/credit alerts and messages from people", listOf(Manifest.permission.READ_SMS)),
+    SEND_SMS("Send texts", "Send an SMS for you in the background, only after you've heard it and said yes", listOf(Manifest.permission.SEND_SMS)),
     CALENDAR("Calendar", "See your schedule and upcoming events", listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)),
     CONTACTS("Contacts", "Know who people are by name", listOf(Manifest.permission.READ_CONTACTS)),
     CALL_LOG("Call log", "Recent and missed calls", listOf(Manifest.permission.READ_CALL_LOG)),

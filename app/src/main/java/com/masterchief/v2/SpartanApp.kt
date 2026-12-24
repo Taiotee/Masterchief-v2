@@ -54,10 +54,7 @@ class SpartanApp : Application() {
             tools = { PhoneTools.specs to withDoneTone(PhoneTools.executor(this)) },
         )
         com.masterchief.v2.actions.Approvals.onFinished = { a ->
-            conversation.note(
-                com.masterchief.v2.conversation.Persona.CORTANA,
-                (if (a.state == com.masterchief.v2.actions.Approvals.State.DONE) "✓ " else "⚠ ") + (a.result ?: "")
-            )
+            conversation.sentFromCard(a.id, a.state == com.masterchief.v2.actions.Approvals.State.DONE, a.result ?: "")
         }
     }
 
@@ -70,7 +67,7 @@ class SpartanApp : Application() {
 
     private fun withDoneTone(base: com.masterchief.v2.ai.ToolExecutor): com.masterchief.v2.ai.ToolExecutor = { name, args ->
         val r = base(name, args)
-        val failed = Regex("^(NO ACCESS|NO EMAIL|STOPPED|USER DID NOT|Couldn't|Could not|No |None |Unknown|File not found|That time|Give the time|Failed|⚠)", RegexOption.IGNORE_CASE)
+        val failed = Regex("^(NO ACCESS|WAITING FOR|A message is waiting|NOT DRAFTED|NO EMAIL|STOPPED|USER DID NOT|Couldn't|Could not|No |None |Unknown|File not found|That time|Give the time|Failed|⚠)", RegexOption.IGNORE_CASE)
             .containsMatchIn(r.trimStart())
         when {
             name == "delete_duplicates" && r.startsWith("Removed") -> Unit   // the clean-up plays its own sweep

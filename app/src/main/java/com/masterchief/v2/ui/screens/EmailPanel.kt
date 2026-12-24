@@ -60,7 +60,7 @@ fun EmailPanel(settings: SpartanSettings) {
         if (accounts.isNotEmpty()) {
             Text(
                 "Cortana reads and searches every linked inbox. Replies go out from the account the email arrived in; " +
-                    "new emails from your primary unless you say otherwise (“send it from Gmail”). Nothing is sent until you tap Send.",
+                    "new emails from your primary unless you say otherwise (“send it from Gmail”). Nothing is sent until you have heard it and said yes, or tapped Send.",
                 style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
             )
             Spacer(Modifier.height(10.dp))

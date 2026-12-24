@@ -484,7 +484,7 @@ object LiveTalk {
         /** Has her tell the user how an order went, once she and the user have finished what they're saying. */
         suspend fun tell(order: String, report: String): Unit = telling.withLock {
             val text = "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
-                (if (com.masterchief.v2.skills.SkillApproval.isReadBack(report)) "Read all of it to the user now, WORD FOR WORD, leaving nothing out: they must hear every step before approving."
+                (if (com.masterchief.v2.skills.SkillApproval.isReadBack(report) || com.masterchief.v2.messages.MessageGate.isReadOut(report)) "Read all of it to the user now, WORD FOR WORD, leaving nothing out, and end with its question if it has one: they must hear all of it before approving."
                 else "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it.")
             for (asTurn in listOf(false, true)) {
                 withTimeoutOrNull(12_000) {
@@ -497,6 +497,7 @@ object LiveTalk {
                 relaying = false
                 note(if (asTurn) "She didn't read the report out; it's in the chat" else "No reaction to the report — sending it another way")
                 ui.status(report)
+                if (asTurn) com.masterchief.v2.messages.MessageGate.notHeard()
             }
             withTimeoutOrNull(30_000) { while (out.playing || relaying) delay(100) }
             Unit
@@ -560,7 +561,9 @@ object LiveTalk {
                 // the transcript of an order can turn up late, after it was passed on: not a second order
                 if (orders.isNotEmpty() && !answering && System.currentTimeMillis() - lastOrderAt < 15_000 && Orders.same(u, lastOrder) &&
                     !com.masterchief.v2.skills.SkillRules.soundsLikeApproval(u)) return
-                if (finished && !bye && Orders.missed(u, r, answering)) {
+                // "yes", "no" or "read it again" to a message that was read out is Spartan's to deal with, never Gemini's
+                val aboutMessage = (answering || Orders.isStop(u)) && com.masterchief.v2.messages.MessageGate.answeredBy(u)
+                if (aboutMessage || (finished && !bye && Orders.missed(u, r, answering))) {
                     note("Gemini didn't pass that on (it said “${r.take(80)}”), so Spartan did")
                     give(u, "")
                     return
@@ -721,6 +724,7 @@ object LiveTalk {
         hushed = false
         tellers.forEach { it.cancel() }
         // The call is over but a job isn't: it carries on, and its report is read out with the normal voice.
+        if (endRequested && unfinished.isNotEmpty()) com.masterchief.v2.messages.MessageGate.notHeard()
         for ((_, job) in unfinished) {
             if (endRequested) break
             ui.phase(Phase.THINKING)

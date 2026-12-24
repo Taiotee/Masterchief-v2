@@ -14,6 +14,7 @@ import com.masterchief.v2.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,26 +58,43 @@ object Approvals {
     }
 
     fun approve(context: Context, id: Long) {
-        val a = _items.value.firstOrNull { it.id == id && it.state == State.WAITING } ?: return
+        val a = claim(context, id) ?: return
+        scope.launch {
+            perform(a)
+            _items.value.firstOrNull { it.id == id }?.let { onFinished?.invoke(it) }
+        }
+    }
+
+    /** Approved in the user's own words ([com.masterchief.v2.messages.MessageGate]): does it now and returns how it went. */
+    suspend fun approveNow(context: Context, id: Long): Pair<String, Boolean> {
+        val a = claim(context, id) ?: return "That one isn't waiting any more." to false
+        // finished in this object's own scope, so ending the conversation can't cut a send in half
+        return scope.async { perform(a) }.await()
+    }
+
+    private fun claim(context: Context, id: Long): Action? {
+        val a = _items.value.firstOrNull { it.id == id && it.state == State.WAITING } ?: return null
         set(id) { it.copy(state = State.RUNNING) }
         cancelNotice(context, id)
-        scope.launch {
-            val out = runCatching { a.run() }.getOrElse { "Failed: ${it.message}" }
-            val ok = !(out.startsWith("Not sent") || out.startsWith("Failed") || out.startsWith("Couldn't"))
-            set(id) { it.copy(state = if (ok) State.DONE else State.FAILED, result = out) }
-            runCatching {
-                com.masterchief.v2.SpartanApp.instance.sounds.play(
-                    when {
-                        !ok -> com.masterchief.v2.sound.Sfx.ERROR
-                        a.icon == "DELETE" -> com.masterchief.v2.sound.Sfx.CLEAN
-                        else -> com.masterchief.v2.sound.Sfx.SENT
-                    }
-                )
-            }
-            _items.value.firstOrNull { it.id == id }?.let { onFinished?.invoke(it) }
-            delay(6000)
-            if (ok) _items.update { list -> list.filterNot { it.id == id } }
+        return a
+    }
+
+    private suspend fun perform(a: Action): Pair<String, Boolean> {
+        val id = a.id
+        val out = runCatching { a.run() }.getOrElse { "Failed: ${it.message}" }
+        val ok = !(out.startsWith("Not sent") || out.startsWith("Failed") || out.startsWith("Couldn't"))
+        set(id) { it.copy(state = if (ok) State.DONE else State.FAILED, result = out) }
+        runCatching {
+            com.masterchief.v2.SpartanApp.instance.sounds.play(
+                when {
+                    !ok -> com.masterchief.v2.sound.Sfx.ERROR
+                    a.icon == "DELETE" -> com.masterchief.v2.sound.Sfx.CLEAN
+                    else -> com.masterchief.v2.sound.Sfx.SENT
+                }
+            )
         }
+        if (ok) scope.launch { delay(6000); _items.update { list -> list.filterNot { it.id == id } } }
+        return out to ok
     }
 
     fun cancel(context: Context, id: Long) {

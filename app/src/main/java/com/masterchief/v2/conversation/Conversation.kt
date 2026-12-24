@@ -12,6 +12,7 @@ import com.masterchief.v2.ai.ToolExecutor
 import com.masterchief.v2.ai.ToolSpec
 import com.masterchief.v2.memory.Learner
 import com.masterchief.v2.memory.MemoryStore
+import com.masterchief.v2.messages.MessageGate
 import com.masterchief.v2.screen.Mission
 import com.masterchief.v2.sound.Sfx
 import com.masterchief.v2.sound.SoundFx
@@ -123,7 +124,7 @@ class Conversation(
         }
         if (clean.isEmpty() || f.value.busy) return ""
         val own = own(p, clean, byUser)
-        val (reply, ok) = own?.reply?.let { Outcome(it, true) } ?: answer(p, own?.instead ?: clean, null)
+        val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) } ?: answer(p, own?.instead ?: clean, null)
         if (!ok) return reply
         when {
             speak == true || (speak == null && speakReplies()) -> speaker(p, reply)
@@ -195,9 +196,9 @@ class Conversation(
         if (item.calledOff) return ""
         if (!free || !OrderQueue.stillWanted(System.currentTimeMillis() - item.since, troubleAt > item.since)) return giveUp(p, item, offline = !online())
         // no transcript: only Gemini's rewording, which is good enough for an order but not for an approval
-        if (heard.isBlank()) com.masterchief.v2.skills.SkillApproval.unheard(understood)?.let { return it }
+        if (heard.isBlank()) (MessageGate.unheard(understood)?.also { say(p, "", it) } ?: com.masterchief.v2.skills.SkillApproval.unheard(understood))?.let { return it }
         val own = own(p, heard, byUser = heard.isNotBlank())
-        own?.reply?.let { return it }
+        own?.reply?.let { r -> return own?.then?.let { "$r " + carryOn(p, it, "").text } ?: r }
         own?.instead?.let { item.text = it }
         if (!online()) return giveUp(p, item, offline = true)
         val out = answer(p, own?.instead ?: heard.ifBlank { understood }, if (own == null) understood else "")
@@ -253,21 +254,35 @@ class Conversation(
             if (item.calledOff) return@withLock STOPPED to false
             if (withTimeoutOrNull(4 * 60_000L) { flows.getValue(p).first { !it.busy } } == null) "I was busy with something else the whole time." to false
             else if (item.calledOff) STOPPED to false
-            else answer(p, text, null).let { o -> flows.getValue(p).update { it.copy(holo = HoloState.IDLE) }; o.text to o.ok }
+            else answer(p, text, null).let { o -> MessageGate.notHeard(); flows.getValue(p).update { it.copy(holo = HoloState.IDLE) }; o.text to o.ok }
         }
     }
 
     /** What Spartan does with the user's words itself: [reply] answers them; [instead] is what to carry out in their place. */
-    private class Own(val reply: String?, val instead: String? = null)
+    private class Own(val reply: String?, val instead: String? = null, val then: String? = null)
+
+    /** The message in the middle of a request has gone: does the rest of it. */
+    private suspend fun carryOn(p: Persona, then: String, understood: String?): Outcome = answer(p, "Carry on with the rest: $then", understood)
+
+    /** A message was sent from its card or the panel over the app: notes it, and carries on with the rest of that request. */
+    fun sentFromCard(id: Long, ok: Boolean, result: String) {
+        note(Persona.CORTANA, (if (ok) "✓ " else "⚠ ") + result)
+        val then = MessageGate.takeThen(id)
+        if (ok && then != null) order(Persona.CHIEF, "Carry on with the rest: $then", "")
+    }
 
     /** The user's own words answering Spartan itself (approving a skill, dropped orders) are dealt with here, before any AI sees them. */
-    private fun own(p: Persona, text: String, byUser: Boolean): Own? {
+    private suspend fun own(p: Persona, text: String, byUser: Boolean): Own? {
         if (!byUser) return null
         val last = flows.getValue(p).value.messages.lastOrNull { !it.fromUser && it.meta != NOTE && it.meta != ERROR }?.text.orEmpty()
         if (asked.isNotEmpty() && last == asked) when (OrderQueue.answer(text)) {
             true -> { val list = stillMissed(); missed.clear(); asked = ""; MissedNotice.clear(appContext); if (list.isNotEmpty()) return Own(null, OrderQueue.redo(list)) }
             false -> { missed.clear(); asked = ""; MissedNotice.clear(appContext); return "Okay, I've dropped it.".let { say(p, text, it); Own(it) } }
             null -> Unit
+        }
+        MessageGate.handle(appContext, text, last)?.let { a ->
+            say(p, text, a.reply)
+            return Own(a.reply, then = a.then)
         }
         val reply = com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last) ?: return null
         say(p, text, reply, "Spartan OS · skill approval")
@@ -290,6 +305,7 @@ class Conversation(
             .filterNot { spoken && !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
         val used = linkedSetOf<String>()
         Mission.begin(control)
+        MessageGate.begin()
         com.masterchief.v2.docs.ShownPhotos.take()
         com.masterchief.v2.ui.screens.SettingsJump.take()
         com.masterchief.v2.ai.SettingsControl.take()
@@ -316,11 +332,17 @@ class Conversation(
             val photos = com.masterchief.v2.docs.ShownPhotos.take()
             val setting = com.masterchief.v2.ui.screens.SettingsJump.take()
             // a skill was drafted: Spartan reads out what was really saved, and asks for the user's approval
-            val text2 = listOf(reply.text, com.masterchief.v2.skills.SkillApproval.takeReadBack(appContext)).filter { it.isNotBlank() }.joinToString("\n\n")
+            // a message was drafted: Spartan reads out exactly what would be sent, and takes the user's answer itself
+            val readOut = MessageGate.takeReadOut()
+            val text2 = listOf(if (readOut.isEmpty()) reply.text else MessageGate.besides(reply.text), com.masterchief.v2.skills.SkillApproval.takeReadBack(appContext), readOut).filter { it.isNotBlank() }.joinToString("\n\n")
             val answer = ChatMessage(false, text2, tag, photos, setting?.name, com.masterchief.v2.ai.SettingsControl.take())
             f.update { it.copy(messages = it.messages + answer, busy = false, holo = if (spoken) it.holo else HoloState.SPEAKING) }
             persist(p, answer)
-            Mission.end(reply.text)
+            val shown = if (readOut.isEmpty()) null else MessageGate.onScreen()
+            if (shown == null) Mission.end(reply.text)
+            else Mission.offer(appContext, shown.second, shown.third,
+                onYes = { com.masterchief.v2.actions.Approvals.approve(appContext, shown.first) },
+                onNo = { com.masterchief.v2.actions.Approvals.cancel(appContext, shown.first) })
             Learner.learn(appContext, text, reply.text)
             runCatching { com.masterchief.v2.extras.Medals.add(appContext, "first_contact"); com.masterchief.v2.extras.Medals.add(appContext, "hundred") }
             if (!spoken) sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)

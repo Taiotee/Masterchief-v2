@@ -335,7 +335,7 @@ class FloatingBubbleService : Service() {
                         break@session
                     }
                     is VoiceIn.Result.Heard -> {
-                        if (following && com.masterchief.v2.voice.BargeIn.isGoodbye(r.text)) {
+                        if (following && com.masterchief.v2.voice.BargeIn.isGoodbye(r.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(r.text)) {
                             app.conversation.setHolo(p, HoloState.IDLE)
                             app.sounds.play(Sfx.SESSION_END, 0.6f)
                             showCaption(p, "STANDING BY", "Say “$name” when you need me.")
@@ -379,12 +379,14 @@ class FloatingBubbleService : Service() {
                         showCaption(p, "PROCESSING", "“${r.text}”")
                         val reply = app.conversation.ask(p, r.text, speak = false, byUser = true)
                         if (reply.isBlank()) break@session
+                        // a message was read out: always wait for the answer
+                        val follow = com.masterchief.v2.messages.MessageGate.followUp(reply, settings.voice.followUpSeconds)
                         showCaption(p, "TRANSMITTING · TALK TO INTERRUPT", reply)
                         app.conversation.setHolo(p, HoloState.SPEAKING)
                         if (live) {
                             val (heard, interrupted) = com.masterchief.v2.voice.LiveEar.speakThenListen(
                                 this, app.voice, p, reply, settings.voice,
-                                waitMs = if (settings.voice.followUpSeconds <= 0) 0L else settings.voice.followUpSeconds * 1000L,
+                                waitMs = if (follow <= 0) 0L else follow * 1000L,
                                 onListening = {
                                     app.conversation.setHolo(p, HoloState.LISTENING)
                                     showCaption(p, "LISTENING · OR STAY QUIET TO END", "")
@@ -403,7 +405,7 @@ class FloatingBubbleService : Service() {
                                 interrupted -> { followUntil = System.currentTimeMillis() + 10_000L; continue@session }
                                 else -> {
                                     app.conversation.setHolo(p, HoloState.IDLE)
-                                    if (settings.voice.followUpSeconds > 0) {
+                                    if (follow > 0) {
                                         app.sounds.play(Sfx.SESSION_END, 0.5f)
                                         showCaption(p, "STANDING BY", "Say “$name” when you need me.")
                                         hideCaptionLater(1800)
@@ -420,7 +422,6 @@ class FloatingBubbleService : Service() {
                             followUntil = System.currentTimeMillis() + 10_000L
                             continue@session
                         }
-                        val follow = settings.voice.followUpSeconds
                         if (follow <= 0) { hideCaptionLater(4000); break@session }
                         followUntil = System.currentTimeMillis() + follow * 1000L
                     }

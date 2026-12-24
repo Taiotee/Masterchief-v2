@@ -375,6 +375,44 @@ class ScreenControl : AccessibilityService() {
         return editables.maxByOrNull { boundsOf(it).bottom }
     }
 
+    /** Who the open chat is with: the title at the top of the screen, or null when there's nothing clear. */
+    fun chatTitle(): String? {
+        val root = activeRoot() ?: return null
+        val notTitle = Regex("^(?:back|navigate up|menu|more options|search|call|video call|voice call|online|typing…?|last seen.*|compose|new (?:message|chat|conversation|post|email)|messages?|chats?|reply|comments?|send|tap here.*|\\d+)$", RegexOption.IGNORE_CASE)
+        val top = allNodes(root).mapNotNull { n ->
+            val t = clean(n.text)
+            val b = boundsOf(n)
+            if (n.isEditable || t.isEmpty() || t.length > 60 || b.top > screenH * 0.16 || b.height() < 8 || notTitle.matches(t)) null
+            else Triple(t, b, Regex("name|title|header|contact|recipient", RegexOption.IGNORE_CASE).containsMatchIn(n.viewIdResourceName?.substringAfterLast('/').orEmpty()))
+        }
+        return (top.filter { it.third }.maxByOrNull { it.second.height() } ?: top.maxByOrNull { it.second.height() })?.first
+    }
+
+    /** Is [title] still at the top of the screen? */
+    fun titleShown(title: String): Boolean {
+        val root = activeRoot() ?: return false
+        return allNodes(root).any { !it.isEditable && boundsOf(it).top <= screenH * 0.16 && clean(it.text) == title }
+    }
+
+    /** The label/hint/id of the message box, to tell it from a search or address box. */
+    fun messageFieldLabel(): String = messageField()?.let { listOf(ownText(it), it.viewIdResourceName.orEmpty()).joinToString(" ") }.orEmpty()
+
+    /** Is element [n] the button that would send what's typed, even if it has no label? */
+    fun isSendButton(n: Int): Boolean {
+        val b = element(n)?.bounds ?: return false
+        // chats have their box low on the screen; an icon beside a box further up is more likely a search button
+        val low = messageField()?.let { boundsOf(it).centerY() > screenH * 0.4 } ?: false
+        return sendCandidates().filter { low || it.score >= 80 }.any { it.bounds == b || (it.bounds.contains(b.centerX(), b.centerY()) && b.contains(it.bounds.centerX(), it.bounds.centerY())) }
+    }
+
+    /** Puts [text] in the message box again (it was gone when the user approved it). */
+    fun fillMessageBox(text: String): Boolean {
+        val f = messageField() ?: return false
+        rememberField(f)
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return runCatching { f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+    }
+
     /** What's in the message box now: "" when empty or only showing its hint, null when there's no box. */
     fun messageFieldText(): String? {
         val f = messageField() ?: return null

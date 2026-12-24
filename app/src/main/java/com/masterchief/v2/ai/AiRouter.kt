@@ -68,7 +68,7 @@ class AiRouter(private val settings: SettingsRepository) {
                 "send_in_app" -> "message " + norm(a("text").ifBlank { com.masterchief.v2.screen.Mission.lastTyped })
                 "type_text" -> if (a("submit") == "true") "message " + norm(a("text")) else null
                 "send_email", "reply_email" -> "email " + norm(a("to") + a("id") + a("body"))
-                "reply_to_notification", "set_reminder", "set_alarm" -> name + " " + norm(args.values.joinToString(" "))
+                "reply_to_notification", "send_text", "set_reminder", "set_alarm" -> name + " " + norm(args.values.joinToString(" "))
                 else -> null
             }
         }
@@ -80,7 +80,7 @@ class AiRouter(private val settings: SettingsRepository) {
             else {
                 val r = kit.exec(name, args)
                 steps += "$name ${args.toString().take(200)} → ${r.replace('\n', ' ').take(200)}"
-                val ok = if (name == "send_in_app" || name == "type_text") r.startsWith("SENT") || r.startsWith("NOT CONFIRMED") else !r.startsWith("Missing")
+                val ok = if (name in setOf("send_in_app", "type_text", "send_text")) r.startsWith("WAITING") else !r.startsWith("Missing")
                 if (key != null && ok) sent += key
                 r
             }
