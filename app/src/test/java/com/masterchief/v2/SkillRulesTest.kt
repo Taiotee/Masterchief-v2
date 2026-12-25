@@ -70,7 +70,26 @@ class SkillRulesTest {
         assertEquals(SkillRules.Outcome.FAILED, SkillRules.outcome("FAILED: no signal"))
         assertEquals(SkillRules.Outcome.FAILED, SkillRules.outcome("⚠ The model can't use phone tools"))
         assertEquals(SkillRules.Outcome.UNKNOWN, SkillRules.outcome("I had a look at it"))
-        assertTrue(SkillRules.needsScreen(false, listOf("Open Chrome")))
-        assertFalse(SkillRules.needsScreen(false, listOf("Tell me the weather")))
+    }
+
+    @Test fun `only steps that work the screen wait for the unlock`() {
+        fun chief(vararg s: String) = SkillRules.screenStep(true, s.toList())
+        fun cortana(vararg s: String) = SkillRules.screenStep(false, s.toList())
+        // the daily storage analysis, however it was put
+        assertNull(chief("Analyze the phone's storage", "Report the biggest space users"))
+        assertNull(chief("Run a storage analysis", "Remove duplicates", "Send me a short summary"))
+        assertNull(chief("Check how much space WhatsApp videos and other app files take", "Tell me what can be cleaned"))
+        assertNull(chief("Find large files and old downloads", "Then notify me of the results"))
+        assertNull(chief("Group the biggest files by type"))
+        for (s in listOf("Get today's weather forecast", "Search the web for football news", "Check my unread emails", "Read my calendar for tomorrow", "List missed calls and texts",
+            "Check WhatsApp notifications", "Check the Bitcoin price", "Turn on night mode", "Look at my spending this week")) { assertNull(s, chief(s)); assertNull(s, cortana(s)) }
+        assertNull(cortana("Tell me the weather"))
+        // these do need it
+        assertEquals("Open Chrome", cortana("Tell me the weather", "Open Chrome"))
+        assertEquals("Open the storage settings", chief("Analyze storage", "Open the storage settings"))
+        assertEquals("Clear the Instagram cache to free space", chief("Clear the Instagram cache to free space"))
+        assertEquals("Send Ada a message", cortana("Send Ada a message"))
+        assertEquals("Check my bank balance", chief("Check my bank balance"))
+        for (s in listOf("Post the picture", "Order food from the news stand", "Pay the electricity bill", "Play my morning playlist", "Open my email")) assertEquals(s, chief(s))
     }
 }

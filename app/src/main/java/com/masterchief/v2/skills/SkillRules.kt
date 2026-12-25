@@ -107,10 +107,31 @@ internal object SkillRules {
         return null
     }
 
-    private val SCREEN = Regex("\\b(?:open|launch|tap|click|press|type|scroll|swipe|whatsapp|telegram|instagram|chrome|browser|app|send|message|post)\\b", RegexOption.IGNORE_CASE)
+    /** Working another app by hand. */
+    private val HANDS = Regex("\\b(?:open|launch|go to|tap|click|press|type (?:in|out|the|a|my)|scroll|swipe|log ?in|sign in|clear (?:\\S+ ){0,3}cache)\\b", RegexOption.IGNORE_CASE)
+    private val SCREEN = Regex("\\b(?:whatsapp|telegram|instagram|facebook|chrome|browser|app|send|message|post|share|upload|book|order|buy|pay|play)\\b", RegexOption.IGNORE_CASE)
+    /** What Spartan looks up or sets by itself, without another app on the screen. */
+    private val BACKGROUND = Regex("\\b(?:weather|forecast|news|headlines|briefing|calendar|appointments?|reminders?|missed calls?|text messages|texts|sms|emails?|inbox|battery|" +
+        "phone health|screen time|step count|spending|budget|transactions|subscriptions|crypto|bitcoin|solana|portfolio|do not disturb|brightness|(?:night|drive|normal) mode|" +
+        "internet (?:speed|connection)|search the (?:web|internet)|web search)\\b", RegexOption.IGNORE_CASE)
+    /** Telling the user something: Spartan does that itself, in a notification and the chat. */
+    private val TELLS_ME = Regex("^(?:(?:and|then|finally|after that|afterwards),? )*(?:report|summari[sz]e|tell me|notify me|let me know|give me|show me|send me|message me|remind me)\\b", RegexOption.IGNORE_CASE)
+    /** Looking through the phone's files and space, which needs no app: "check the size of WhatsApp videos". */
+    private val STORAGE = Regex("\\b(?:storage|(?:free |disk )?space|duplicates?|junk|(?:large|largest|big|biggest|old|unused|temporary) (?:\\S+ )?(?:files?|videos?|photos?|downloads?|folders?|media)|thumbnails?|apks?)\\b", RegexOption.IGNORE_CASE)
 
-    /** Does it have to operate the screen (so the phone must be unlocked)? */
-    fun needsScreen(chief: Boolean, steps: List<String>) = chief || steps.any { SCREEN.containsMatchIn(it) }
+    /** The first step that has to work the screen (so the phone must be unlocked), or null when none does. */
+    fun screenStep(chief: Boolean, steps: List<String>): String? = steps.firstOrNull { raw ->
+        val s = raw.trim()
+        when {
+            HANDS.containsMatchIn(s) -> true
+            // notifications are read as they arrive, whichever app they come from
+            TELLS_ME.containsMatchIn(s) || STORAGE.containsMatchIn(s) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(s) -> false
+            SCREEN.containsMatchIn(s) -> true
+            BACKGROUND.containsMatchIn(s) -> false
+            // Master Chief's jobs are mostly done in other apps: one that isn't clearly otherwise waits for the unlock
+            else -> chief
+        }
+    }
 
     enum class Outcome { DONE, WAITING, FAILED, UNKNOWN }
 

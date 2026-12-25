@@ -55,12 +55,13 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
 
         // Working in other apps needs an unlocked phone: ask, wait, then carry on.
         val chief = s.persona == "CHIEF"
-        if (locked(c) && SkillRules.needsScreen(chief, s.steps)) {
+        val hands = SkillRules.screenStep(chief, s.steps)
+        if (locked(c) && hands != null) {
             show(c, s, "🔒 Unlock to run “${s.name}”", "It's due now and needs the screen. Unlock in the next few minutes and I'll carry on.", again = false)
             Routines.say("It's time for ${s.name}. Unlock your phone and I'll carry on.")
             withTimeoutOrNull(maxOf(30_000L, slot + LATE_MS - System.currentTimeMillis())) { while (locked(c)) delay(2_000) }
             if (locked(c)) {
-                finish(c, s, "not run", "It was due at $at and needs the screen, but the phone stayed locked. Tap Run now if you still want it.", slot)
+                finish(c, s, "not run", "It was due at $at, but the phone stayed locked, and this step needs the screen: “${hands.take(120)}”. Say “run ${s.name}”, or tap Run now on the notification, if you still want it.", slot)
                 return Result.success()
             }
             delay(1_500)
@@ -71,6 +72,7 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         Skills.update(c, id) { it.copy(lastSlot = slot, running = slot, lastRun = System.currentTimeMillis()) }
         val prompt = "Scheduled job “${s.name}” (due at $at). I approved these steps; carry them out now, in order, with your tools:\n" +
             s.steps.mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n") +
+            (if (locked(c)) "\n\nThe phone is locked, so work in the background: don't use the screen tools. If a step can't be done that way, say which." else "") +
             "\n\nThen report in one to three short sentences. Start with exactly one word: DONE only if every step really happened, WAITING if something is " +
             "waiting for my approval, or FAILED followed by what didn't happen and why."
         val (report, ok) = withTimeoutOrNull(JOB_MS) {
