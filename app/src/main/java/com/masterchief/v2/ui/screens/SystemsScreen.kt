@@ -141,7 +141,8 @@ fun SystemsScreen(
     }
     @Composable
     fun Anchor(p: SysPanel, content: @Composable () -> Unit) {
-        Box(
+        // a Column, not a Box: some of these are more than one panel, and a Box would draw them on top of each other
+        Column(
             Modifier.fillMaxWidth()
                 .onGloballyPositioned { anchors[p] = it.positionInParent().y.toInt() }
                 .then(if (flash == p) Modifier.border(2.dp, Spartan.Holo) else Modifier)
