@@ -157,15 +157,22 @@ internal object Offline {
         Reflex.parse(text, LocalDateTime.now()) { Apps.all(c).map { it.label } }.let { it is Reflex.Do || it is Reflex.Ask }
 
     /**
-     * Listens to the recording again, expecting only command words, app names and the user's own learned phrases.
-     * Much surer than free listening for short commands; "" when it wasn't clearly one of them.
+     * What was said, as far as it can be made out without the internet. [rough] is what free listening wrote down.
+     * The recording is listened to again expecting only [Spoken] commands (or an answer, when one is awaited).
+     * Null when it wasn't clearly one of them.
      */
-    suspend fun hearCommand(c: Context, pcm: ShortArray, rate: Int): String = withContext(Dispatchers.Default) {
-        val model = runCatching { WakeWord.loadModel(c) }.getOrNull() ?: return@withContext ""
-        val words = (Reflex.VOCABULARY + (Apps.all(c).map { it.label } + Learned.all(c).value.map { it.phrase })
-            .flatMap { it.lowercase().split(Regex("[^a-z']+")) }).filter { it.isNotBlank() }.distinct()
-        runCatching {
-            Recognizer(model, rate.toFloat(), JSONArray(words + "[unk]").toString()).use { rec ->
+    suspend fun hear(c: Context, pcm: ShortArray, rate: Int, rough: String): String? = withContext(Dispatchers.Default) {
+        if (understands(c, rough)) return@withContext rough
+        if (waiting() != null) listenFor(c, pcm, rate, Spoken.ANSWERS)?.takeIf { Reflex.yesNo(it) != null }?.let { return@withContext it }
+        val phrases = Spoken.phrases(Apps.all(c).map { it.label }, Learned.all(c).value.map { it.phrase })
+        listenFor(c, pcm, rate, phrases.keys + Spoken.OTHERS)?.let { Spoken.command(it, phrases) }?.let { return@withContext it }
+        Spoken.mend(rough).takeIf { it != rough && isCommand(c, it) }
+    }
+
+    private fun listenFor(c: Context, pcm: ShortArray, rate: Int, expect: Collection<String>): String? {
+        val model = runCatching { WakeWord.loadModel(c) }.getOrNull() ?: return null
+        return runCatching {
+            Recognizer(model, rate.toFloat(), JSONArray(expect).toString()).use { rec ->
                 val sb = StringBuilder()
                 val step = rate / 5
                 var i = 0
@@ -175,8 +182,8 @@ internal object Offline {
                     i += step
                 }
                 sb.append(JSONObject(rec.finalResult).optString("text"))
-                sb.toString().trim()
+                sb.toString().replace(Regex("\\s+"), " ").trim()
             }
-        }.getOrDefault("").takeIf { "[unk]" !in it && isCommand(c, it) }.orEmpty()
+        }.getOrNull()
     }
 }

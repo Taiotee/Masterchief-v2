@@ -280,7 +280,7 @@ internal object Reflex {
         return when {
             m == null -> Hint("I need a clear time, for example “set an alarm for 6:30 am”.")
             // the Clock app only takes a time of day, so it would ring at the next one
-            m.repeat != "none" || m.at >= now.plusDays(1) -> Hint("Without the internet I can only set an alarm for the next 24 hours. For later, ask me for a reminder.")
+            m.repeat != "none" || m.at > now.plusDays(1) -> Hint("Without the internet I can only set an alarm for the next 24 hours. For later, ask me for a reminder.")
             else -> Ask("set_alarm", mapOf("time" to m.at.format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))), "Alarm ${m.spoken}. Shall I set it?")
         }
     }
@@ -343,15 +343,5 @@ internal object Reflex {
             }
             else -> r.substringBefore("\n\n").replace(ids, "").replace("NO ACCESS: ", "")
         }
-    }
-
-    /** Words the offline ear should expect. */
-    val VOCABULARY: List<String> by lazy {
-        (("hey please can you could now the my a an to at for in on off up is it what what's how much do i have any me of and " +
-            "open launch start go back home screen set turn switch put enable disable stop cancel delete remove reminder reminders remind alarm wake timer " +
-            "brightness full maximum minimum lowest half automatic hundred percent do not disturb mode night bedtime drive driving normal " +
-            "time date day battery level left storage space free read show check list new latest last unread notifications messages texts text missed calls who called " +
-            "calendar schedule today tonight tomorrow every monday tuesday wednesday thursday friday saturday sunday morning afternoon evening noon midnight " +
-            "minute minutes hour hours quarter past o'clock yes no okay sure save cortana chief").split(' ') + SMALL.drop(1) + TENS).distinct()
     }
 }

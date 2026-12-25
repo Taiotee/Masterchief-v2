@@ -128,7 +128,7 @@ class Conversation(
             return STOPPED
         }
         if (clean.isEmpty() || f.value.busy) return ""
-        val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Own(NO_INTERNET).also { say(p, clean, NO_INTERNET) } else null
+        val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) noInternet(clean).let { say(p, clean, it); Own(it) } else null
         val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) }
             ?: answer(p, own?.instead ?: clean, null, teach = byUser && own == null)
         if (!ok) return reply
@@ -403,7 +403,9 @@ class Conversation(
         /** Tag on answers Spartan gives itself, without the AI. */
         const val SPARTAN = "Spartan OS"
         const val STOPPED = "Stopped."
-        private const val NO_INTERNET = "There's no internet, so I can't do that one now. Ask “what can you do offline?” to hear what still works."
+        /** Repeats what was heard, so a wrongly heard command can be told from one that needs the internet. */
+        private fun noInternet(said: String) = "There's no internet, and I can't do “${said.take(80)}” without it. If that isn't what you said, please say it again. " +
+            "Ask “what can you do offline?” to hear what still works."
         /** A spoken order must get its first answer from the AI within this. */
         private const val FIRST_ANSWER_MS = 60_000L
         /** Tag on answers the live voice gave itself. */

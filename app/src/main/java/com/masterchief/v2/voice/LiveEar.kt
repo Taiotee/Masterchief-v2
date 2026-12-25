@@ -314,7 +314,8 @@ object LiveEar {
                 }
             }
             if (quiet || onset < 0) return@withContext null
-            val rough = (finals.toString() + " " + partial + " " +
+            // the final result repeats what was only partial until now, so [partial] mustn't be added as well
+            val rough = (finals.toString() + " " +
                 runCatching { JSONObject(rec.finalResult).optString("text") }.getOrDefault("")).replace(Regex("\\s+"), " ").trim()
             val from = onset * FRAME
             val to = minOf(audio.size, (lastVoiced + 8) * FRAME).coerceAtLeast(from)
@@ -391,10 +392,7 @@ object LiveEar {
 
     /** No internet: the offline ear, listening for commands; then the phone's recogniser, if it has an offline language. */
     private suspend fun withoutInternet(context: Context, pcm: ShortArray, rough: String): String {
-        val offline = com.masterchief.v2.local.Offline
-        if (offline.understands(context, rough)) { _last.value = "Offline: $rough"; return rough }
-        val cmd = offline.hearCommand(context, pcm, RATE)
-        if (cmd.isNotBlank()) { _last.value = "Offline command: $cmd"; return cmd }
+        com.masterchief.v2.local.Offline.hear(context, pcm, RATE, rough)?.let { _last.value = "Offline command: $it"; return it }
         if (Build.VERSION.SDK_INT >= 33) {
             val r = withTimeoutOrNull(pcm.size * 1000L / RATE + 2500) { VoiceIn.fromAudio(context, pcm, RATE, offline = true) }
             if (r is VoiceIn.Result.Heard) { _last.value = "Phone, offline: ${r.text}"; return r.text }
