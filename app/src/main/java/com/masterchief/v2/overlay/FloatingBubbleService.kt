@@ -291,7 +291,7 @@ class FloatingBubbleService : Service() {
                     hideCaptionLater(1800)
                     return
                 }
-            } else if (settings.voice.liveVoice && !settings.voice.liveFallback) {
+            } else if (settings.voice.liveVoice && !settings.voice.liveFallback && !com.masterchief.v2.local.Offline.noInternet(this)) {
                 app.sounds.play(Sfx.ERROR)
                 showCaption(p, "GEMINI LIVE CAN'T START", "${com.masterchief.v2.voice.LiveTalk.whyNot(this)}. Or choose the standard engine in Systems → Voice & sound → Voice.")
                 hideCaptionLater(6000)
@@ -303,7 +303,7 @@ class FloatingBubbleService : Service() {
                 app.conversation.setHolo(p, HoloState.LISTENING)
                 val heardAlready = next
                 next = null
-                if (heardAlready == null) showCaption(p, if (following) "LISTENING · OR STAY QUIET TO END" else "LISTENING", "")
+                if (heardAlready == null) showCaption(p, if (following) "LISTENING · OR STAY QUIET TO END" else if (com.masterchief.v2.local.Offline.noInternet(this)) "NO INTERNET · SAY A COMMAND" else "LISTENING", "")
                 val r = heardAlready ?: if (live) {
                     com.masterchief.v2.voice.LiveEar.listen(
                         this,
@@ -335,7 +335,7 @@ class FloatingBubbleService : Service() {
                         break@session
                     }
                     is VoiceIn.Result.Heard -> {
-                        if (following && com.masterchief.v2.voice.BargeIn.isGoodbye(r.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(r.text)) {
+                        if (following && com.masterchief.v2.voice.BargeIn.isGoodbye(r.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(r.text) && !com.masterchief.v2.local.Offline.answeredBy(r.text)) {
                             app.conversation.setHolo(p, HoloState.IDLE)
                             app.sounds.play(Sfx.SESSION_END, 0.6f)
                             showCaption(p, "STANDING BY", "Say “$name” when you need me.")
@@ -380,7 +380,7 @@ class FloatingBubbleService : Service() {
                         val reply = app.conversation.ask(p, r.text, speak = false, byUser = true)
                         if (reply.isBlank()) break@session
                         // a message was read out: always wait for the answer
-                        val follow = com.masterchief.v2.messages.MessageGate.followUp(reply, settings.voice.followUpSeconds)
+                        val follow = com.masterchief.v2.local.Offline.followUp(reply, com.masterchief.v2.messages.MessageGate.followUp(reply, settings.voice.followUpSeconds))
                         showCaption(p, "TRANSMITTING · TALK TO INTERRUPT", reply)
                         app.conversation.setHolo(p, HoloState.SPEAKING)
                         if (live) {

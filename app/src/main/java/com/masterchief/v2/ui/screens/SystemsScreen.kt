@@ -193,6 +193,7 @@ fun SystemsScreen(
 
             }
             SysPanel.CONNECTIONS -> ConnectionsPanel()
+            SysPanel.LOCAL -> OfflinePanel()
             SysPanel.MEMORY -> MemoryPanel()
             SysPanel.PHONE -> PhoneAccessPanel()
             SysPanel.DOCS -> DocumentsPanel()

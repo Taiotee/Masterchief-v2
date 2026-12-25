@@ -84,7 +84,7 @@ class VoiceOut(private val context: Context) {
         val clean = cleanForSpeech(text)
         if (clean.isBlank()) return@withLock
         val key = runCatching { com.masterchief.v2.SpartanApp.instance.settings.current().geminiKey }.getOrDefault("")
-        var natural = settings.engine == "natural" && NeuralVoice.available(key)
+        var natural = settings.engine == "natural" && NeuralVoice.available(key) && !com.masterchief.v2.local.Offline.noInternet(context)
         val pieces = if (natural) pieces(clean, 170, 420) else pieces(clean, 0, 240)
         if (pieces.isEmpty()) return@withLock
         var phoneReady = false

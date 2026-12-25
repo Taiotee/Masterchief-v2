@@ -134,6 +134,7 @@ object LiveTalk {
 
     suspend fun usable(context: Context, settings: VoiceSettings): Boolean {
         if (!settings.liveVoice) return false
+        if (com.masterchief.v2.local.Offline.noInternet(context)) return false     // Spartan's own offline commands take over
         if (!com.masterchief.v2.ai.ApiSwitch.on(com.masterchief.v2.ai.ApiSwitch.Api.GEMINI)) return false
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         if (settings.liveFallback && System.currentTimeMillis() < context.getSharedPreferences(PREFS, 0).getLong("cool", 0)) return false

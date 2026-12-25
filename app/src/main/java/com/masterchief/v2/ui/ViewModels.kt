@@ -124,11 +124,12 @@ class ChatViewModel : ViewModel() {
                     val say = com.masterchief.v2.voice.LiveTalk.handover()
                     _notice.value = "$say (${com.masterchief.v2.voice.LiveTalk.lastError.take(160)})"
                     app.voice.speak(persona, say, vs0)
-                } else if (vs0.liveVoice && !vs0.liveFallback) {
+                } else if (vs0.liveVoice && !vs0.liveFallback && !com.masterchief.v2.local.Offline.noInternet(app)) {
                     _notice.value = "Gemini Live can't start: ${com.masterchief.v2.voice.LiveTalk.whyNot(app)}. Or choose the standard engine in Systems → Voice & sound → Voice."
                     app.sounds.play(Sfx.ERROR)
                     return@pausedWhile
                 }
+                if (com.masterchief.v2.local.Offline.noInternet(app)) _notice.value = "No internet, so only simple commands work. Ask “what can you do offline?”"
                 var turn = 0
                 var followUntil = 0L
                 // Natural conversation: one open mic, so nothing said while/after she speaks is lost.
@@ -159,13 +160,13 @@ class ChatViewModel : ViewModel() {
                     conv.setHolo(persona, HoloState.IDLE)
                     when (result) {
                         is VoiceIn.Result.Heard -> {
-                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
+                            if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(result.text) && !com.masterchief.v2.local.Offline.answeredBy(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
                             // the live transcript was shown while speaking; send straight away
                             val reply = conv.ask(persona, result.text, speak = false, byUser = true)
                             if (reply.isBlank()) break
                             val vs = app.settings.current().voice
                             // a message was read out: always wait for the answer
-                            val follow = com.masterchief.v2.messages.MessageGate.followUp(reply, vs.followUpSeconds)
+                            val follow = com.masterchief.v2.local.Offline.followUp(reply, com.masterchief.v2.messages.MessageGate.followUp(reply, vs.followUpSeconds))
                             conv.setHolo(persona, HoloState.SPEAKING)
                             tappedToInterrupt = false
                             speakingNow = true

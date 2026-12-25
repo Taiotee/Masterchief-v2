@@ -71,7 +71,7 @@ object LiveEar {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         if (runCatching { WakeWord.loadModel(context) }.getOrNull() == null) return false
         val gemini = runCatching { com.masterchief.v2.SpartanApp.instance.settings.current().geminiKey.isNotBlank() }.getOrDefault(false)
-        return gemini || (Build.VERSION.SDK_INT >= 33 && pipeState(context) >= 0)
+        return gemini || com.masterchief.v2.local.Offline.noInternet(context) || (Build.VERSION.SDK_INT >= 33 && pipeState(context) >= 0)
     }
 
     // ---------------------------------------------------------------- the two moves of a conversation
@@ -368,6 +368,7 @@ object LiveEar {
     suspend fun transcribe(context: Context, cap: Captured, lastReply: String): String = coroutineScope {
         val pcm = level(cap.audio)
         if (pcm.size < RATE / 4) return@coroutineScope cap.rough
+        if (com.masterchief.v2.local.Offline.noInternet(context)) return@coroutineScope withoutInternet(context, pcm, cap.rough)
         val google = Build.VERSION.SDK_INT >= 33 && pipeState(context) >= 0
         val geminiJob = async(start = if (google && pipeState(context) == 1) CoroutineStart.LAZY else CoroutineStart.DEFAULT) {
             withTimeoutOrNull(9000) { com.masterchief.v2.extras.Audio.hear(context, wav(pcm)) }
@@ -386,6 +387,20 @@ object LiveEar {
         if (g != null) { _last.value = "Gemini: " + g.ifBlank { "(nothing)" }; return@coroutineScope g }
         _last.value = "Offline: " + cap.rough
         cap.rough
+    }
+
+    /** No internet: the offline ear, listening for commands; then the phone's recogniser, if it has an offline language. */
+    private suspend fun withoutInternet(context: Context, pcm: ShortArray, rough: String): String {
+        val offline = com.masterchief.v2.local.Offline
+        if (offline.understands(context, rough)) { _last.value = "Offline: $rough"; return rough }
+        val cmd = offline.hearCommand(context, pcm, RATE)
+        if (cmd.isNotBlank()) { _last.value = "Offline command: $cmd"; return cmd }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val r = withTimeoutOrNull(pcm.size * 1000L / RATE + 2500) { VoiceIn.fromAudio(context, pcm, RATE, offline = true) }
+            if (r is VoiceIn.Result.Heard) { _last.value = "Phone, offline: ${r.text}"; return r.text }
+        }
+        _last.value = "Offline: $rough"
+        return rough
     }
 
     /** Brings very quiet speech up to a normal level (gently, at most ×4, never clipping). */

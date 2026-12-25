@@ -47,12 +47,12 @@ object VoiceIn {
      * is lost). Recognisers that don't support this hear nothing and report Nothing.
      */
     @androidx.annotation.RequiresApi(33)
-    suspend fun fromAudio(context: Context, pcm: ShortArray, rate: Int): Result = withContext<Result>(Dispatchers.Main) {
+    suspend fun fromAudio(context: Context, pcm: ShortArray, rate: Int, offline: Boolean = false): Result = withContext<Result>(Dispatchers.Main) {
         if (!available(context)) return@withContext Result.Failed("no recogniser")
         suspendCancellableCoroutine<Result> { cont ->
             val pipe = android.os.ParcelFileDescriptor.createPipe()
-            val recognizer = (if (isDefaultAssistant(context)) recognizerComponent(context) else null)
-                ?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
+            val recognizer = (if (offline && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else null)
+                ?: (if (isDefaultAssistant(context)) recognizerComponent(context) else null)?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
                 ?: SpeechRecognizer.createSpeechRecognizer(context)
             fun finish(r: Result) {
                 if (cont.isActive) cont.resume(r)
@@ -76,6 +76,7 @@ object VoiceIn {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
@@ -142,6 +143,7 @@ object VoiceIn {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, com.masterchief.v2.local.Offline.noInternet(context))
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             recognizer.startListening(intent)

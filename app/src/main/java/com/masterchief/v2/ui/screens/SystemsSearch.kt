@@ -30,7 +30,7 @@ import com.masterchief.v2.ui.theme.Spartan
 
 /** Sections of the Systems screen that search can jump to. */
 enum class SysPanel(val title: String) {
-    PROVIDERS("AI Providers"), CONNECTIONS("Connections"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
+    PROVIDERS("AI Providers"), CONNECTIONS("Connections"), LOCAL("On this phone"), CORE("AI Core"), MEMORY("Memory"), PHONE("Phone Access"), DOCS("Documents & Photos"), CLEAN("Smart Clean"),
     AUTO("Automations"), RESTART("After a restart"), FINANCE("Finance"), EXTRAS("Extras"), UPDATES("Updates & Skills"), EMAIL("Email"),
     SECURITY("Identity & Security"), VOICE("Voice"), PORTRAITS("Portrait Studio"), BACKDROPS("Backdrops"), INTERFACE("Floating icons & start-up"), ABOUT("About"),
     SOUND("Sound effects & music"), BACKGROUND("Run in background"), NOTIFY("Notifications");
@@ -47,7 +47,7 @@ enum class SysPanel(val title: String) {
  */
 enum class SysGroup(val title: String, val subtitle: String, val panels: List<SysPanel>, val more: Boolean = false) {
     AI("AI & memory", "Providers and keys, model per role, connections, memory",
-        listOf(SysPanel.CORE, SysPanel.PROVIDERS, SysPanel.CONNECTIONS, SysPanel.MEMORY)),
+        listOf(SysPanel.CORE, SysPanel.PROVIDERS, SysPanel.CONNECTIONS, SysPanel.LOCAL, SysPanel.MEMORY)),
     VOICE("Voice & sound", "Voices, wake word, listening, sound effects, boot music",
         listOf(SysPanel.VOICE, SysPanel.SOUND)),
     AUTO("Automations", "Briefing, routines, reminders, nudges, notifications, email alerts, clean-up",
@@ -77,6 +77,7 @@ object SystemsIndex {
         SysEntry("Backdrops — a picture behind each screen", SysPanel.BACKDROPS, "background wallpaper backdrop image picture theme look generate gallery darken"),
         SysEntry("Web search & online answers (on/off)", SysPanel.CONNECTIONS, "internet online web search google browse chatgpt research news"),
         SysEntry("Internet check — is it my connection or Spartan?", SysPanel.CONNECTIONS, "internet speed test network signal slow weak bad connection offline lag delay wifi 5g 4g data broken"),
+        SysEntry("Offline commands — what works without internet", SysPanel.LOCAL, "offline local ai no internet instant commands reflex learned learning phrases remember forget private on device"),
         SysEntry("Connections — switch each API on or off", SysPanel.CONNECTIONS, "api apis switch toggle disable enable off on openrouter gemini email prices news weather solana github network privacy block"),
         SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm slow wrong answers dumb errors failing rate limit free smarter faster"),
         // Memory

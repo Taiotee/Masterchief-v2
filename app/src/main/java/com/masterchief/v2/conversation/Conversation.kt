@@ -10,6 +10,9 @@ import com.masterchief.v2.ai.Role
 import com.masterchief.v2.ai.StoppedByUser
 import com.masterchief.v2.ai.ToolExecutor
 import com.masterchief.v2.ai.ToolSpec
+import com.masterchief.v2.local.LearnRules
+import com.masterchief.v2.local.Learned
+import com.masterchief.v2.local.Offline
 import com.masterchief.v2.memory.Learner
 import com.masterchief.v2.memory.MemoryStore
 import com.masterchief.v2.messages.MessageGate
@@ -125,8 +128,9 @@ class Conversation(
             return STOPPED
         }
         if (clean.isEmpty() || f.value.busy) return ""
-        val own = own(p, clean, byUser)
-        val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) } ?: answer(p, own?.instead ?: clean, null)
+        val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Own(NO_INTERNET).also { say(p, clean, NO_INTERNET) } else null
+        val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) }
+            ?: answer(p, own?.instead ?: clean, null, teach = byUser && own == null)
         if (!ok) return reply
         when {
             speak == true || (speak == null && speakReplies()) -> speaker(p, reply)
@@ -203,7 +207,7 @@ class Conversation(
         own?.reply?.let { r -> return own?.then?.let { "$r " + carryOn(p, it, "").text } ?: r }
         own?.instead?.let { item.text = it }
         if (!online()) return giveUp(p, item, offline = true)
-        val out = answer(p, own?.instead ?: heard.ifBlank { understood }, if (own == null) understood else "")
+        val out = answer(p, own?.instead ?: heard.ifBlank { understood }, if (own == null) understood else "", teach = own == null && heard.isNotBlank())
         // the connection let it down before it did anything: nothing is half done, so it can simply be offered again
         if (out.neverStarted && !item.calledOff) return giveUp(p, item, offline = !online(), shown = true)
         return out.text
@@ -288,16 +292,25 @@ class Conversation(
         }
         // answered here, because the AI can't be reached when it matters
         if (NetRules.asks(text)) return NetHealth.report(NetHealth.test()).let { say(p, text, it); Own(it) }
-        val reply = com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last) ?: return null
-        say(p, text, reply, "Spartan OS · skill approval")
-        return Own(reply)
+        com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last)?.let { reply ->
+            say(p, text, reply, "Spartan OS · skill approval")
+            return Own(reply)
+        }
+        // clear commands Spartan can carry out alone, and the only ones that work without the internet
+        return Offline.handle(appContext, text, last, noAi(p))?.let { say(p, text, it); Own(it) }
     }
+
+    /** The AI can't be reached: there's no internet, and it isn't one on the home network. */
+    private suspend fun noAi(p: Persona) = Offline.noInternet(appContext) && router.needsInternet(if (p == Persona.CORTANA) Role.CORTANA else Role.CHIEF)
 
     /** How a request ended. [neverStarted]: the connection failed before anything was done. */
     private data class Outcome(val text: String, val ok: Boolean, val neverStarted: Boolean = false)
 
-    /** Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked. */
-    private suspend fun answer(p: Persona, text: String, understood: String?): Outcome {
+    /**
+     * Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked.
+     * [teach]: these are the user's own words, so Spartan may remember a simple action that worked.
+     */
+    private suspend fun answer(p: Persona, text: String, understood: String?, teach: Boolean = false): Outcome {
         val spoken = understood != null
         val control = JobControl(if (spoken) FIRST_ANSWER_MS else null)
         val f = flows.getValue(p)
@@ -308,6 +321,7 @@ class Conversation(
             // the live voice's own "I can't do that" or "done" must not talk the operator out of doing it
             .filterNot { spoken && !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
         val used = linkedSetOf<String>()
+        val calls = java.util.concurrent.CopyOnWriteArrayList<LearnRules.Call>()
         Mission.begin(control)
         MessageGate.begin()
         com.masterchief.v2.docs.ShownPhotos.take()
@@ -315,7 +329,8 @@ class Conversation(
         com.masterchief.v2.ai.SettingsControl.take()
         val kit = tools?.invoke()?.let { (specs, exec) ->
             val run: ToolExecutor = { name, args ->
-                if (Mission.stopped) com.masterchief.v2.screen.SendFlow.STOPPED else exec(name, args)
+                if (Mission.stopped) com.masterchief.v2.screen.SendFlow.STOPPED
+                else exec(name, args).also { r -> if (teach) calls += LearnRules.Call(name, args.mapValues { (it.value as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }, r.take(300)) }
             }
             AiRouter.ToolKit(specs, run) { name ->
                 used += PhoneTools.labelFor(name)
@@ -348,6 +363,7 @@ class Conversation(
                 onYes = { com.masterchief.v2.actions.Approvals.approve(appContext, shown.first) },
                 onNo = { com.masterchief.v2.actions.Approvals.cancel(appContext, shown.first) })
             Learner.learn(appContext, text, reply.text)
+            if (teach && !Mission.stopped && Offline.on(appContext)) runCatching { Learned.teach(appContext, text, calls) }
             runCatching { com.masterchief.v2.extras.Medals.add(appContext, "first_contact"); com.masterchief.v2.extras.Medals.add(appContext, "hundred") }
             if (!spoken) sounds.play(if (p == Persona.CORTANA) Sfx.REPLY else Sfx.CHIEF)
             Outcome(text2, true)
@@ -387,6 +403,7 @@ class Conversation(
         /** Tag on answers Spartan gives itself, without the AI. */
         const val SPARTAN = "Spartan OS"
         const val STOPPED = "Stopped."
+        private const val NO_INTERNET = "There's no internet, so I can't do that one now. Ask “what can you do offline?” to hear what still works."
         /** A spoken order must get its first answer from the AI within this. */
         private const val FIRST_ANSWER_MS = 60_000L
         /** Tag on answers the live voice gave itself. */
