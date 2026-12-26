@@ -147,7 +147,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val toast by systems.toast.collectAsState()
                 val portraitStatus by systems.portraitStatus.collectAsState()
                 // A settings button in a chat reply: switch to Systems (the screen itself scrolls to the panel).
-                androidx.compose.runtime.SideEffect { tabNow = if (locked.value || !booted.value) "" else tab.value.name }
                 val settingsJump by com.masterchief.v2.ui.screens.SettingsJump.request.collectAsState()
                 androidx.compose.runtime.LaunchedEffect(settingsJump) {
                     if (settingsJump != null) { booted.value = true; go(Tab.SYSTEMS) }
@@ -299,6 +298,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        live = java.lang.ref.WeakReference(this)
         asksWho = locked.value; inFront = true
         // The wake word was getting silence from a background restart: now that the app is on screen, re-arm it.
         if (com.masterchief.v2.voice.WakeWord.silenced.value) com.masterchief.v2.overlay.FloatingBubbleService.rearm(this)
@@ -419,8 +419,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     companion object {
         const val EXTRA_OPEN = "spartan_open"
         /** Spartan's own screen is what the user is looking at, and whether it's waiting for their fingerprint. */
-        @Volatile var tabNow = ""
-            private set
+        @Volatile private var live: java.lang.ref.WeakReference<MainActivity>? = null
+        /** The tab being shown at this moment, read from the screen itself; "" when none can be seen. */
+        val tabNow: String get() = live?.get()?.let { if (!inFront || it.locked.value || !it.booted.value) "" else it.tab.value.name }.orEmpty()
         @Volatile var inFront = false
             private set
         @Volatile var asksWho = false

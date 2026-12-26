@@ -21,7 +21,7 @@ import java.util.Locale
  */
 internal object FollowUps {
     private const val PREFS = "follow_ups"
-    private const val KEY = "follow:"
+    const val KEY = "follow:"
     private fun p(c: Context) = c.getSharedPreferences(PREFS, 0)
 
     /** Uses the same switches as remembering and speaking up. */
@@ -65,6 +65,9 @@ internal object FollowUps {
         save(c, list.map { if (it.id == id) it.copy(state = State.CLOSED) else it })
         return hit
     }
+
+    /** The notes about Spartan's own day come from the chats, so they go with them. */
+    fun forgetSelf(c: Context) = p(c).edit().remove("self").apply()
 
     @Synchronized fun forgetAll(c: Context) = p(c).edit().clear().apply()
 

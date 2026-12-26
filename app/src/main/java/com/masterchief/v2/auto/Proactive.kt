@@ -254,8 +254,10 @@ object Proactive {
             val now = System.currentTimeMillis()
             val hist = history(c)
             val (perDay, gap) = budget(c)
-            val today = hist.filter { now - it.time < 24 * 3_600_000L && it.feedback != "asked" }
-            val lastAt = hist.maxOfOrNull { it.time } ?: 0L
+            // follow-ups have their own limit, so they never hold back a missed call or a bill
+            val spoken = hist.filterNot { it.key.startsWith(com.masterchief.v2.memory.FollowUps.KEY) }
+            val today = spoken.filter { now - it.time < 24 * 3_600_000L && it.feedback != "asked" }
+            val lastAt = spoken.maxOfOrNull { it.time } ?: 0L
             val quiet = quietNow(c)
             if (!force && today.size >= perDay) return emptyList()
 

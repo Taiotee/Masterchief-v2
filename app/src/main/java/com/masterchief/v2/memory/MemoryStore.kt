@@ -180,6 +180,7 @@ object MemoryStore {
     fun eraseChats(context: Context) {
         val d = db(context).writableDatabase
         d.execSQL("DELETE FROM chat"); d.execSQL("DELETE FROM chatfts")
+        FollowUps.forgetSelf(context)
         changed()
     }
 
