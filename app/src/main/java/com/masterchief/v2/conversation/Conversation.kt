@@ -13,6 +13,8 @@ import com.masterchief.v2.ai.ToolSpec
 import com.masterchief.v2.local.LearnRules
 import com.masterchief.v2.local.Learned
 import com.masterchief.v2.local.Offline
+import com.masterchief.v2.local.Talk
+import com.masterchief.v2.local.TalkRules
 import com.masterchief.v2.memory.Learner
 import com.masterchief.v2.memory.MemoryStore
 import com.masterchief.v2.messages.MessageGate
@@ -139,7 +141,7 @@ class Conversation(
             return STOPPED
         }
         if (clean.isEmpty() || f.value.busy) return ""
-        val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Offline.refuse(clean).let { say(p, clean, it); Own(it) } else null
+        val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Own(talk(p, clean) ?: Offline.refuse(clean).also { say(p, clean, it) }) else null
         val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) }
             ?: answer(p, own?.instead ?: clean, null, teach = byUser && own == null)
         if (!ok) return reply
@@ -172,6 +174,34 @@ class Conversation(
     @Volatile private var troubleAt = 0L
 
     private fun working() = queue.isNotEmpty() || Mission.active || flows.values.any { it.value.busy }
+
+    /** No internet, and not a command: a conversation with the AI on this phone. Null when it isn't there or the words are no more than a noise. */
+    private suspend fun talk(p: Persona, said: String): String? {
+        if (!Offline.on(appContext) || !Talk.ready(appContext) || !Talk.supported() || !TalkRules.worth(said)) return null
+        val f = flows.getValue(p)
+        val before = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE && System.currentTimeMillis() - it.time < 30 * 60_000L }.map { it.fromUser to it.text }
+        val question = ChatMessage(true, said)
+        f.update { it.copy(messages = it.messages + question, busy = true, holo = HoloState.THINKING) }
+        persist(p, question)
+        val control = JobControl()
+        Mission.begin(control)
+        val answer = try {
+            val r = kotlinx.coroutines.withContext(control) { JobControl.guard(step = false, host = "") { Talk.ask(appContext, p == Persona.CHIEF, before, said) } }
+            ChatMessage(false, r?.text ?: "I can't do that without the internet.", if (r?.ok == true) OFFLINE else SPARTAN)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            f.update { it.copy(busy = false, holo = HoloState.IDLE) }
+            throw e
+        } catch (e: StoppedByUser) {
+            ChatMessage(false, STOPPED, SPARTAN)
+        } catch (e: Exception) {
+            ChatMessage(false, "My offline AI ran into a problem: ${e.message ?: "unknown"}.", SPARTAN)
+        } finally {
+            Mission.finished(control)
+        }
+        f.update { it.copy(messages = it.messages + answer, busy = false, holo = HoloState.IDLE) }
+        persist(p, answer)
+        return answer.text
+    }
 
     /** Adds a finished exchange that Spartan dealt with itself. */
     private fun say(p: Persona, said: String, reply: String, tag: String = SPARTAN) {
@@ -420,6 +450,8 @@ class Conversation(
         const val NOTE = "status"
         /** Tag on answers Spartan gives itself, without the AI. */
         const val SPARTAN = "Spartan OS"
+        /** Tag on answers from the AI on this phone. */
+        const val OFFLINE = "Offline AI on this phone · can be wrong"
         const val STOPPED = "Stopped."
         /** A spoken order must get its first answer from the AI within this. */
         private const val FIRST_ANSWER_MS = 60_000L

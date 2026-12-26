@@ -23,7 +23,11 @@ android {
         versionName = "0.2.${System.getenv("SPARTAN_BUILD_NUMBER") ?: "0"}"
         // Only real phone CPUs: keeps the offline speech engine small.
         ndk { abiFilters += listOf("arm64-v8a") }   // the OPPO A74 5G is 64-bit; 32-bit libraries only add size
+        externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static"); targets += "spartantalk" } }
     }
+
+    // the engine for talking without the internet
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     signingConfigs {
         create("spartan") {

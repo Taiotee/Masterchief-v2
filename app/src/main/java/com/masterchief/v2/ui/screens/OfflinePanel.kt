@@ -27,6 +27,7 @@ import com.masterchief.v2.local.Brain
 import com.masterchief.v2.local.LearnRules
 import com.masterchief.v2.local.Learned
 import com.masterchief.v2.local.Offline
+import com.masterchief.v2.local.Talk
 import com.masterchief.v2.local.Reflex
 import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.components.HudPanel
@@ -59,6 +60,8 @@ internal fun OfflinePanel() {
     }
     Spacer(Modifier.height(10.dp))
     BrainPanel(c)
+    Spacer(Modifier.height(10.dp))
+    TalkPanel(c)
     Spacer(Modifier.height(10.dp))
     HudPanel(title = "Learned from you", accent = Spartan.HoloViolet, trailing = "${learned.size}") {
         Text(
@@ -131,5 +134,68 @@ private fun BrainPanel(c: Context) {
                 }
             }
         }
+    }
+}
+
+/** The AI you can talk to without the internet: a big download, so it says so, can be paused, and carries on where it stopped. */
+@Composable
+private fun TalkPanel(c: Context) {
+    val state by remember { Talk.state(c) }.collectAsState()
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var sure by remember { mutableStateOf(false) }
+    HudPanel(title = "Offline conversation", accent = Spartan.Holo, trailing = if (state == ModelState.Ready) "ON THIS PHONE" else "") {
+        Text(
+            "Talk to Cortana or Chief with no internet: general questions, everyday advice, explanations, short texts, a chat. What you say stays on this phone. " +
+                "It's much smaller than your online AI, so it is slower and gets facts wrong more often. It can't use the phone, send anything, or know news, prices or scores. " +
+                "It only answers when there's no internet.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(8.dp))
+        val s = state
+        when {
+            !Talk.supported() -> Text("This phone's processor can't run it.", style = MaterialTheme.typography.bodySmall, color = Spartan.Danger)
+            s is ModelState.Downloading -> {
+                Text("Downloading… ${(s.progress * Talk.MB).toInt()} of ${Talk.MB} MB. Keep Spartan open.", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+                Spacer(Modifier.height(6.dp))
+                HoloButton("Pause", Modifier.fillMaxWidth()) { Talk.pause() }
+            }
+            s == ModelState.Ready -> {
+                Text("ASK IT SOMETHING (works with the internet on, too)", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                HudPanel(Modifier.fillMaxWidth().padding(vertical = 6.dp), accent = Spartan.Holo, contentPadding = 12.dp, cut = 8.dp) {
+                    BasicTextField(
+                        value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Spartan.Text), cursorBrush = SolidColor(Spartan.Holo),
+                        decorationBox = { inner -> if (text.isEmpty()) Text("Explain what inflation is", style = MaterialTheme.typography.bodyLarge, color = Spartan.TextDim); inner() }
+                    )
+                }
+                if (result.isNotEmpty()) Text(result, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Spartan.Text)
+                Row {
+                    HoloButton(if (busy) "Thinking…" else "Ask", Modifier.weight(1f), filled = true, enabled = text.isNotBlank() && !busy) {
+                        busy = true
+                        result = if (Talk.tuned(c)) "" else "First time: I'm finding the fastest setting for this phone. This can take a minute or two."
+                        scope.launch {
+                            try { result = Talk.ask(c, false, emptyList(), text, tuneFirst = true)?.let { it.text + if (it.speed.isEmpty()) "" else "\n(${it.speed})" } ?: "It can't run on this phone." } finally { busy = false }
+                        }
+                    }
+                    Spacer(Modifier.padding(4.dp))
+                    HoloButton("Remove", Modifier.weight(1f), accent = Spartan.Danger, enabled = !busy) { scope.launch { Talk.remove(c); result = "" } }
+                }
+            }
+            else -> {
+                val had = remember(s) { Talk.fetchedMb(c) }
+                if (s is ModelState.Failed) Text(s.reason, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Danger)
+                if (sure) Text("You're on mobile data. This will use up to ${Talk.MB - had} MB of it. Wi-Fi is better.", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Danger)
+                HoloButton(
+                    when { sure -> "Use mobile data anyway"; had > 0 -> "Continue ($had of ${Talk.MB} MB done)"; else -> "Download (${Talk.MB} MB, once)" },
+                    Modifier.fillMaxWidth(), filled = true, accent = if (sure) Spartan.Danger else Spartan.Holo
+                ) { if (!sure && Talk.onMobileData(c)) sure = true else { sure = false; Talk.start(c) } }
+                if (had > 0) { Spacer(Modifier.height(6.dp)); HoloButton("Delete what's downloaded", Modifier.fillMaxWidth(), accent = Spartan.Danger) { scope.launch { Talk.remove(c) } } }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Uses LFM2.5 1.2B by Liquid AI (LFM Open License v1.0) and llama.cpp (MIT).", style = MaterialTheme.typography.labelSmall, color = Spartan.TextDim)
     }
 }
