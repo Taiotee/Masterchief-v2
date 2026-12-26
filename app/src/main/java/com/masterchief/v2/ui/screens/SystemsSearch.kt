@@ -107,6 +107,7 @@ object SystemsIndex {
         SysEntry("Wake-up time & bedtime", SysPanel.AUTO, "alarm sleep routine morning night"),
         SysEntry("City for weather", SysPanel.AUTO, "location forecast"),
         SysEntry("Proactive nudges (Cortana speaks up)", SysPanel.AUTO, "suggestions hints proactive too many interruptions annoying nags pops up keeps talking disturbing"),
+        SysEntry("Only vibrate in my pocket", SysPanel.AUTO, "pocket bag quiet speak out loud private vibrate earbuds discreet"),
         SysEntry("Keeping an eye on — follow-ups she noted by herself", SysPanel.AUTO, "follow up follow-up unfinished business introspection look back proactive remembers reflect"),
         SysEntry("Notification manager — clears old & unimportant ones by itself", SysPanel.NOTIFY, "notification notifications clear clean tidy piled up pile too many excessive shade digest mute noisy buzzing spam junk"),
         SysEntry("Notification VIPs — always let through", SysPanel.NOTIFY, "vip important people contacts always allow priority never clear favourite starred"),

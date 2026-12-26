@@ -104,6 +104,8 @@ object SettingsControl {
             { com.masterchief.v2.auto.Proactive.enabled(it) }, { c, b -> com.masterchief.v2.auto.Proactive.setEnabled(c, b); null }),
         bool("speak_urgent_nudges", "Say urgent nudges out loud", SysPanel.AUTO,
             { com.masterchief.v2.auto.Proactive.speakUrgent(it) }, { c, b -> com.masterchief.v2.auto.Proactive.setSpeakUrgent(c, b); null }),
+        bool("pocket_vibrate", "Only vibrate in my pocket (don't speak up there)", SysPanel.AUTO,
+            { com.masterchief.v2.auto.Pocket.on(it) }, { c, b -> com.masterchief.v2.auto.Pocket.setOn(c, b); null }),
         bool("morning_briefing", "Daily morning briefing", SysPanel.AUTO,
             { AutoPrefs.briefingOn(it) }, { c, b -> AutoPrefs.setBriefingOn(c, b); null }),
         bool("briefing_aloud", "Read the briefing aloud", SysPanel.AUTO,

@@ -76,6 +76,20 @@ fun AutomationsPanel() {
                 com.masterchief.v2.auto.Proactive.setSpeakUrgent(context, it); changed()
             }
         }
+        // ---------------- in a pocket
+        key(change) {
+            AutoToggle("Only vibrate in my pocket", "In a pocket or bag, reminders, nudges, the briefing and callers' names aren't said out loud: the phone vibrates twice. " +
+                "With earbuds in she speaks in your ear. When you ask her something she answers as usual, and Drive mode still reads messages aloud.",
+                com.masterchief.v2.auto.Pocket.on(context)) { com.masterchief.v2.auto.Pocket.setOn(context, it); changed() }
+        }
+        var pocketTest by remember { mutableStateOf("") }
+        var testing by remember { mutableStateOf(false) }
+        HoloButton(if (testing) "Lock it and put it in your pocket…" else "Test it (10 seconds)", Modifier.fillMaxWidth(), accent = accent, enabled = !testing) {
+            testing = true; pocketTest = ""
+            scope.launch { try { pocketTest = com.masterchief.v2.auto.Pocket.test(context.applicationContext) } finally { testing = false } }
+        }
+        if (pocketTest.isNotEmpty()) Text(pocketTest, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+        Spacer(Modifier.height(8.dp))
         val level = remember(change) { com.masterchief.v2.auto.Proactive.level(context) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("urgent" to "Urgent only", "balanced" to "Balanced", "chatty" to "More").forEach { (k, label) ->

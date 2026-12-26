@@ -59,6 +59,8 @@ object CallAnnouncer {
         val video = item.text.contains("video", true)
         scope.launch {
             delay(1800)
+            // the phone is ringing already: in a pocket the name stays private
+            if (!com.masterchief.v2.auto.Pocket.maySpeak(SpartanApp.instance, quiet = true)) return@launch
             runCatching { SpartanApp.instance.voice.speak(Persona.CORTANA, "${if (video) "Video call" else "Call"} from $who.", SpartanApp.instance.settings.current().voice) }
         }
     }

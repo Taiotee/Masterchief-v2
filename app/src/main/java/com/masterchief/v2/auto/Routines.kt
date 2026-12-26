@@ -96,9 +96,10 @@ object Routines {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    /** Speaks a line in Cortana's voice from the background. */
+    /** Speaks a line nobody asked for, in Cortana's voice. In a pocket or bag it's a vibration instead ([Pocket]). */
     suspend fun say(text: String) {
         val app = SpartanApp.instance
+        if (!Pocket.maySpeak(app)) return
         runCatching { WakeWord.pausedWhile { app.voice.speak(Persona.CORTANA, text, app.settings.current().voice) } }
     }
 }
