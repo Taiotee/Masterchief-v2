@@ -115,6 +115,7 @@ class Conversation(
             if (reply.isNotBlank()) add(ChatMessage(false, reply, tag))
         }
         if (add.isEmpty()) return
+        if (p == Persona.CORTANA && user.isNotBlank()) com.masterchief.v2.memory.Care.heard(appContext, recent(p, 1).lastOrNull())
         flows.getValue(p).update { it.copy(messages = it.messages + add) }
         add.forEach { persist(p, it) }
         if (user.isNotBlank() && reply.isNotBlank()) scope.launch { runCatching { Learner.learn(appContext, user, reply) } }
@@ -141,6 +142,7 @@ class Conversation(
             return STOPPED
         }
         if (clean.isEmpty() || f.value.busy) return ""
+        if (byUser && p == Persona.CORTANA) com.masterchief.v2.memory.Care.heard(appContext, recent(p, 1).lastOrNull())
         val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Own(talk(p, clean) ?: Offline.refuse(clean).also { say(p, clean, it) }) else null
         val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) }
             ?: answer(p, own?.instead ?: clean, null, teach = byUser && own == null)
@@ -381,7 +383,8 @@ class Conversation(
         }
         return try {
             val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, text) }.getOrDefault("") } +
-                runCatching { com.masterchief.v2.skills.Skills.context(appContext) }.getOrDefault("")
+                runCatching { com.masterchief.v2.skills.Skills.context(appContext) }.getOrDefault("") +
+                (if (p == Persona.CORTANA && !alone) runCatching { com.masterchief.v2.memory.Care.context(appContext) }.getOrDefault("") else "")
             // what was just said to the other one; a scheduled job does only its own steps
             val shared = if (alone) "" else shared(p)
             needsNet = router.needsInternet(if (p == Persona.CORTANA && !spoken) Role.CORTANA else Role.CHIEF)

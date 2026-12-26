@@ -1,6 +1,9 @@
 package com.masterchief.v2.ui.screens
 
+import android.Manifest
 import android.app.TimePickerDialog
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +114,10 @@ fun AutomationsPanel() {
             com.masterchief.v2.auto.Proactive.checkNow(context.applicationContext)
             android.widget.Toast.makeText(context, "Cortana is looking over your phone…", android.widget.Toast.LENGTH_SHORT).show()
         }
+
+        // ---------------- on her own
+        Spacer(Modifier.height(12.dp))
+        CarePanel(accent, tick)
 
         // ---------------- follow-ups
         Spacer(Modifier.height(12.dp))
@@ -251,4 +258,65 @@ internal fun AutoToggle(title: String, sub: String, value: Boolean, onChange: (B
         )
     }
     Spacer(Modifier.height(4.dp))
+}
+
+/** Cortana bringing things up like a friend: her switches, what came of her last thought, what she's coming back to, and what she leaves alone. */
+@Composable
+private fun CarePanel(accent: androidx.compose.ui.graphics.Color, tick: Int) {
+    val context = LocalContext.current
+    val c = context.applicationContext
+    val care = com.masterchief.v2.memory.Care
+    val where = com.masterchief.v2.phone.Where
+    val scope = rememberCoroutineScope()
+    var change by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var came by remember { mutableStateOf("") }
+    val always = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { change++ }
+    val locate = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (where.allowed(c)) always.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION); change++ }
+
+    Text("CORTANA, ON HER OWN", style = MaterialTheme.typography.titleSmall, color = accent)
+    Text(
+        "Now and then she thinks about you as a whole and picks one thing worth saying: urgent, important or simply interesting. She looks things up first, writes to you in her chat, " +
+            "and mostly decides to say nothing. At most one a day (two with “More”, none with “Urgent only”), and fewer if you don't answer. She learns from what you answer. " +
+            "She can tell you how she knows, and drops a subject when you say so. " +
+            "For this, your chats with Spartan, memory, calendar, and who or what notified you go to your online AI. Health, money and what people wrote to you are left out.",
+        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+    )
+    key(change, tick) {
+        AutoToggle("Bring things up", "Needs “Proactive nudges” to be on too.", care.on(c)) { care.setOn(c, it); change++ }
+        AutoToggle("Look at my email for this", "Only sender and subject of emails that look like bookings, deliveries or plans.", care.email(c)) { care.setEmail(c, it); change++ }
+        AutoToggle("Use my rough area", "The part of town you're in, to look up places and weather near you. Never your address.", care.area(c)) {
+            care.setArea(c, it); change++
+            if (it && !where.allowed(c)) locate.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+        }
+        if (care.area(c) && !where.always(c)) HoloButton("Location: choose “Allow all the time”", Modifier.fillMaxWidth(), accent = Spartan.Danger) {
+            if (where.allowed(c)) always.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            else locate.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+        }
+    }
+    val (at, what) = remember(change, tick, busy) { care.last(c) }
+    if (at > 0) Text("Last thought, " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at)) + ": " + what, style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+    Spacer(Modifier.height(6.dp))
+    HoloButton(if (busy) "She's thinking…" else "Think now", Modifier.fillMaxWidth(), accent = accent, enabled = !busy) {
+        busy = true; came = ""
+        scope.launch { try { came = care.now(c) } finally { busy = false; change++ } }
+    }
+    if (came.isNotEmpty()) Text(came, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+
+    val later = remember(change, tick) { care.later(c) }
+    if (later.isNotEmpty()) Text("COMING BACK TO", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = accent)
+    later.take(8).forEach { l ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("• ${l.about}, ${l.at.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM HH:mm"))} (from ${l.how})", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+            Text("DROP", Modifier.clickable { care.drop(c, l.id); change++ }.padding(10.dp), style = MaterialTheme.typography.labelMedium, color = Spartan.Danger)
+        }
+    }
+    val stopped = remember(change, tick) { care.stopped(c) }
+    if (stopped.isNotEmpty()) Text("LEAVING ALONE", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = accent)
+    stopped.takeLast(12).forEach { s ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("• $s", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+            Text("ALLOW", Modifier.clickable { care.allow(c, s); change++ }.padding(10.dp), style = MaterialTheme.typography.labelMedium, color = Spartan.Holo)
+        }
+    }
 }

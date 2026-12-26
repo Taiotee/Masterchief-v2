@@ -430,6 +430,12 @@ object PhoneTools {
             schema(Triple("action", "string", "list or drop"), Triple("id", "integer", "Which one to drop (from the list)")), "attention"
         ),
         ToolSpec(
+            "proactive_topic",
+            "What Cortana brings up by herself, as a friend would (not alerts or reminders). \"Don't bring that up again\" → stop, with the subject in a few words. \"You can mention it again\" → allow. " +
+                "\"How do you know that?\", \"what are you planning to ask me about?\" → list (it gives the true source of each).",
+            schema(Triple("action", "string", "stop, allow or list"), Triple("topic", "string", "The subject, for stop and allow"), required = listOf("action")), "attention"
+        ),
+        ToolSpec(
             "set_voice_match",
             "Turn voice matching (wake word answers only the user's enrolled voice) on or off.",
             schema(Triple("on", "boolean", "true = only the user's voice, false = anyone"), required = listOf("on")), "listening"
@@ -627,6 +633,13 @@ object PhoneTools {
                 "follow_ups" -> withContext(Dispatchers.IO) {
                     if (str("action")?.lowercase()?.startsWith("d") == true) com.masterchief.v2.memory.FollowUps.close(context, int("id", 0).toLong())?.let { "Dropped: ${it.what}" } ?: "No follow-up with that number."
                     else com.masterchief.v2.memory.FollowUps.report(context)
+                }
+                "proactive_topic" -> withContext(Dispatchers.IO) {
+                    when (str("action")?.lowercase()) {
+                        "stop" -> com.masterchief.v2.memory.Care.stop(context, str("topic").orEmpty())
+                        "allow" -> com.masterchief.v2.memory.Care.allow(context, str("topic").orEmpty())
+                        else -> com.masterchief.v2.memory.Care.report(context)
+                    }
                 }
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }

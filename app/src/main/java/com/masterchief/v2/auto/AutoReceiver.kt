@@ -48,6 +48,8 @@ class AutoReceiver : BroadcastReceiver() {
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
                 runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "✓ $msg") }
             }
+            ACTION_CARE_REPLY -> scope.launch { com.masterchief.v2.memory.Care.replied(ctx, intent.getLongExtra("id", 0), intent) }      // may take longer than a receiver is given
+            ACTION_CARE_STOP -> com.masterchief.v2.memory.Care.unwanted(ctx, intent.getLongExtra("id", 0))
             ACTION_NUDGE -> {
                 Proactive.feedback(ctx, intent.getStringExtra("key").orEmpty(), intent.getStringExtra("value").orEmpty())
                 com.masterchief.v2.memory.FollowUps.answered(ctx, intent.getStringExtra("key").orEmpty())
@@ -115,6 +117,8 @@ class AutoReceiver : BroadcastReceiver() {
         /** The user's answer (from the notification) to "Do you still want them?". */
         const val ACTION_MISSED = "com.masterchief.v2.MISSED"
         const val ACTION_NIGHT = "com.masterchief.v2.NIGHT"
+        const val ACTION_CARE_REPLY = "com.masterchief.v2.CARE_REPLY"
+        const val ACTION_CARE_STOP = "com.masterchief.v2.CARE_STOP"
         const val ACTION_NUDGE = "com.masterchief.v2.NUDGE"
         const val ACTION_NOISY = "com.masterchief.v2.NOISY"
         const val ACTION_WAKE = "com.masterchief.v2.WAKE"

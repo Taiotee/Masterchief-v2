@@ -97,6 +97,7 @@ object MemoryStore {
         val d = db(context).writableDatabase
         d.execSQL("DELETE FROM memory"); d.execSQL("DELETE FROM memfts")
         FollowUps.forgetAll(context)
+        Care.forgetAll(context)
         changed()
     }
 
@@ -174,6 +175,13 @@ object MemoryStore {
         }
     }.getOrDefault(emptyList())
 
+    /** Only the user's own words since [since], newest last: when, whether it was a web search, and what. */
+    fun userSaid(context: Context, since: Long, limit: Int): List<Triple<Long, Boolean, String>> = runCatching {
+        db(context).readableDatabase.rawQuery(
+            "SELECT time, persona, text FROM chat WHERE time >= ? AND user = 1 AND text NOT LIKE 'Scheduled job %' ORDER BY id DESC LIMIT $limit", arrayOf(since.toString())
+        ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getLong(0), c.getString(1) == "WEB", c.getString(2).orEmpty().removePrefix("(searched on the Web page) "))) }.reversed() }
+    }.getOrDefault(emptyList())
+
     fun chatCount(context: Context): Int =
         db(context).readableDatabase.rawQuery("SELECT COUNT(*) FROM chat", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
@@ -181,6 +189,7 @@ object MemoryStore {
         val d = db(context).writableDatabase
         d.execSQL("DELETE FROM chat"); d.execSQL("DELETE FROM chatfts")
         FollowUps.forgetSelf(context)
+        Care.forgetChats(context)
         changed()
     }
 

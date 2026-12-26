@@ -167,7 +167,7 @@ object Proactive {
         "com.microsoft.teams", "com.Slack",
     )
 
-    private fun isPersonApp(pkg: String) = pkg in PERSON_APPS || pkg.contains("mms") || pkg.contains("messag")
+    internal fun isPersonApp(pkg: String) = pkg in PERSON_APPS || pkg.contains("mms") || pkg.contains("messag")
 
     private fun ago(ms: Long): String = when {
         ms < 3_600_000L -> "${ms / 60_000}m ago"
@@ -264,6 +264,7 @@ object Proactive {
             val facts = signals(c)
             val recent = hist.filter { now - it.time < 72 * 3_600_000L }
                 .joinToString("\n") { "• ${ago(now - it.time)} [${it.key}] ${it.title}" + if (it.feedback.isNotBlank()) " (user: ${it.feedback})" else "" }
+                .plus(com.masterchief.v2.memory.Care.said(c).filter { now - it.time < 72 * 3_600_000L }.joinToString("") { "\n• ${ago(now - it.time)} you wrote to them about: ${it.about}" })
             val dislikes = hist.filter { it.feedback == "not useful" }.groupingBy { it.category }.eachCount().filterValues { it >= 2 }.keys
             val likes = hist.filter { it.feedback == "useful" || it.feedback == "asked" }.groupingBy { it.category }.eachCount().keys
             val mode = when (level(c)) {
@@ -415,6 +416,7 @@ class ProactiveWorker(context: Context, params: WorkerParameters) : CoroutineWor
         runCatching { com.masterchief.v2.memory.FollowUps.lookBack(applicationContext) }
         runCatching { com.masterchief.v2.memory.FollowUps.tell(applicationContext) }
         val n = runCatching { Proactive.check(applicationContext, inputData.getString("why") ?: "hourly look-over", force) }.getOrDefault(emptyList())
+        if (!force && n.isEmpty()) runCatching { com.masterchief.v2.memory.Care.tick(applicationContext) }      // nothing pressing: is there anything worth a word?
         if (force && n.isEmpty()) {
             com.masterchief.v2.docs.Duplicates.notifyCleaned(applicationContext, "Cortana", "All clear — nothing needs your attention right now.")
         }
