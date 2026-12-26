@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -267,7 +269,7 @@ fun UpdatesPanel() {
         }
 
         // ---------------- skills
-        Section("SKILLS", accent)
+        Column(Modifier.onGloballyPositioned { SettingsJump.skillsY = it.positionInRoot().y }) { Section("SKILLS", accent) }
         val skills by Skills.list.collectAsState()
         LaunchedEffect(Unit) { Skills.all(context) }
         if (skills.isEmpty()) Text("Teach Cortana a routine: “when I say wind down, dim the screen, turn on Do Not Disturb and set an alarm for 6:30”. " +

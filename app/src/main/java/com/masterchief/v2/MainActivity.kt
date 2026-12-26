@@ -88,9 +88,14 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     private fun verify() {
         com.masterchief.v2.security.Biometrics.authenticate(
             this, "Spartan OS", "Verify your identity",
-            onOk = { locked.value = false; lockMessage.value = null },
+            onOk = { locked.value = false; asksWho = false; lockMessage.value = null },
             onFail = { lockMessage.value = it },
         )
+    }
+
+    override fun onPause() {
+        super.onPause()
+        inFront = false
     }
 
     override fun onStop() {
@@ -142,6 +147,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val toast by systems.toast.collectAsState()
                 val portraitStatus by systems.portraitStatus.collectAsState()
                 // A settings button in a chat reply: switch to Systems (the screen itself scrolls to the panel).
+                androidx.compose.runtime.SideEffect { tabNow = if (locked.value || !booted.value) "" else tab.value.name }
                 val settingsJump by com.masterchief.v2.ui.screens.SettingsJump.request.collectAsState()
                 androidx.compose.runtime.LaunchedEffect(settingsJump) {
                     if (settingsJump != null) { booted.value = true; go(Tab.SYSTEMS) }
@@ -293,6 +299,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        asksWho = locked.value; inFront = true
         // The wake word was getting silence from a background restart: now that the app is on screen, re-arm it.
         if (com.masterchief.v2.voice.WakeWord.silenced.value) com.masterchief.v2.overlay.FloatingBubbleService.rearm(this)
         // Keep the background tidy-up and duplicate clean-up alive even if the phone stopped them.
@@ -318,6 +325,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         when (intent?.getStringExtra(EXTRA_OPEN)) {
             OPEN_CORTANA -> { tab.value = Tab.CORTANA; booted.value = true }
             OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
+            else -> Tab.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_OPEN) }?.let { tab.value = it; booted.value = true }
         }
         if (intent?.action == Intent.ACTION_SEND) handleShare(intent)
         if (intent?.getBooleanExtra(EXTRA_REARM, false) == true) {
@@ -410,6 +418,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     companion object {
         const val EXTRA_OPEN = "spartan_open"
+        /** Spartan's own screen is what the user is looking at, and whether it's waiting for their fingerprint. */
+        @Volatile var tabNow = ""
+            private set
+        @Volatile var inFront = false
+            private set
+        @Volatile var asksWho = false
+            private set
         const val OPEN_CORTANA = "cortana"
         const val OPEN_CHIEF = "chief"
         const val EXTRA_ASK = "spartan_ask"

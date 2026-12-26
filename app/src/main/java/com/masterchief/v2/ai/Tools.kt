@@ -438,6 +438,12 @@ object PhoneTools {
             ), "settings"
         ),
         ToolSpec(
+            "open_page",
+            "Take the user to one of Spartan OS's own pages, now (\"open Systems and go to Skills\", \"show me your voice settings\"), in one call. Then change_setting changes " +
+                "everyday settings, and tap works the switches in Voice & sound and Look & feel. Approvals, security, keys, permissions and deleting are the user's to press.",
+            schema(Triple("page", "string", "SKILLS, COMMAND, CORTANA, CHIEF, WEB, SYSTEMS, or a Systems panel: " + com.masterchief.v2.ui.screens.SysPanel.entries.joinToString { it.name }), required = listOf("page")), "settings"
+        ),
+        ToolSpec(
             "change_setting",
             "Change one of Spartan OS's own settings for the user (\"stop reading replies out loud\", \"turn off the boot animation\", " +
                 "\"no more nudges\"). Only these can be changed; the reply gets an Undo button:\n" + SettingsControl.catalogue() +
@@ -700,6 +706,10 @@ object PhoneTools {
                     else "Closest matches:\n" + hits.joinToString("\n") { "- ${it.label} → ${it.panel.name} (${it.panel.path})" } + "\n") +
                         "\nEvery setting by panel:\n" + idx.guide() +
                         "\n\nThen call open_setting with the panel id. If no setting fits, say so honestly instead of guessing."
+                }
+                "open_page" -> {
+                    com.masterchief.v2.screen.Mission.step("Opening Spartan's ${str("page") ?: "page"}")
+                    com.masterchief.v2.phone.OwnPages.open(context, str("page") ?: return@executor "Missing page.").let { (ok, r) -> if (ok) r else "NOT OPENED: $r" }
                 }
                 "open_setting" -> {
                     val panel = com.masterchief.v2.ui.screens.SystemsIndex.panel(str("panel"))

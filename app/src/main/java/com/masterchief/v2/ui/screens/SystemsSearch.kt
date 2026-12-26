@@ -235,7 +235,15 @@ object SettingsJump {
 
     val request = kotlinx.coroutines.flow.MutableStateFlow<SysPanel?>(null)
 
-    fun open(p: SysPanel) { request.value = p }
+    /** What Systems is showing: a group's name, or [com.masterchief.v2.local.Pages.MAIN] / PICKER. */
+    @Volatile var showing = ""
+
+    /** The Skills list is part-way down its panel: scroll to it rather than to the panel's top. */
+    @Volatile var toSkills = false
+    /** Where the Skills heading is on the screen now. */
+    @Volatile var skillsY = 0f
+
+    fun open(p: SysPanel, skills: Boolean = false) { toSkills = skills; request.value = p }
 
     fun done() { request.value = null }
 }

@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -93,6 +94,7 @@ fun SystemsScreen(
     }
 
     val role = picking
+    androidx.compose.runtime.SideEffect { SettingsJump.showing = if (role != null) com.masterchief.v2.local.Pages.PICKER else group?.name ?: com.masterchief.v2.local.Pages.MAIN }
     if (role != null) {
         BackHandler { picking = null }
         ModelPicker(
@@ -108,6 +110,7 @@ fun SystemsScreen(
 
 
     if (group != null) BackHandler { group = null }
+    val updatesY = remember { floatArrayOf(0f) }
 
     // ---------------- search: jump to any setting, or hand the question to Cortana
     var query by rememberSaveable { mutableStateOf("") }
@@ -125,8 +128,10 @@ fun SystemsScreen(
     androidx.compose.runtime.LaunchedEffect(pendingJump, group, pendingJump?.let { anchors[it] }) {
         val p = pendingJump ?: return@LaunchedEffect
         if (group != p.group) return@LaunchedEffect
-        val y = anchors[p] ?: return@LaunchedEffect
+        var y = anchors[p] ?: return@LaunchedEffect
         kotlinx.coroutines.delay(120)
+        if (p == SysPanel.UPDATES && SettingsJump.toSkills) y += (SettingsJump.skillsY - updatesY[0]).toInt().coerceAtLeast(0)
+        SettingsJump.toSkills = false
         scroll.animateScrollTo((y - 24).coerceAtLeast(0))
         flash = p
         pendingJump = null
@@ -144,7 +149,7 @@ fun SystemsScreen(
         // a Column, not a Box: some of these are more than one panel, and a Box would draw them on top of each other
         Column(
             Modifier.fillMaxWidth()
-                .onGloballyPositioned { anchors[p] = it.positionInParent().y.toInt() }
+                .onGloballyPositioned { anchors[p] = it.positionInParent().y.toInt(); if (p == SysPanel.UPDATES) updatesY[0] = it.positionInRoot().y }
                 .then(if (flash == p) Modifier.border(2.dp, Spartan.Holo) else Modifier)
         ) { content() }
     }

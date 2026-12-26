@@ -235,6 +235,7 @@ internal object Reflex {
             TIMER.matches(s) -> timer(TIMER.matchEntire(s)!!)
             REMIND.matches(s) -> reminder(REMIND.matchEntire(s)!!.groupValues[1], now)
             ALARM.matches(s) -> alarm(ALARM.matchEntire(s)!!.groupValues[1], now)
+            Pages.parse(s) != null -> Do("open_page", mapOf("page" to Pages.parse(s)!!))
             OPEN.matches(s) -> open(OPEN.matchEntire(s)!!.groupValues[1], s, apps())
             else -> null
         }

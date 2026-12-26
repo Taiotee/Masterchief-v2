@@ -117,12 +117,15 @@ object ScreenTools {
         return "$result\n\n${s.describe()}"
     }
 
+    private const val OWN = "NOT DONE: this is on Spartan OS's own screen, and only the user may press or type it (approvals, security, keys, permissions and " +
+        "deleting are theirs). open_page takes them to any of Spartan's pages and change_setting changes everyday settings. If neither does it, open the page and tell the user what to press there."
+
     suspend fun run(context: Context, name: String, args: JsonObject): String {
         val s = ScreenControl.instance ?: return NO_ACCESS
         if (Mission.stopped) return STOPPED
         // Approvals live on Spartan's own screens and in its chat: those are the user's to press and type, never the AI's.
-        if (name in setOf("tap", "type_text", "send_in_app") && s.currentPackage() == context.packageName)
-            return "This is Spartan OS's own screen, and only the user may press or type here. Use your other tools instead, or open the app you need first."
+        val ownScreen = s.currentPackage() == context.packageName
+        if (ownScreen && name in setOf("type_text", "send_in_app")) return OWN
         // a message from this request is waiting for the user's yes: the screen stays as it is
         if (Mission.held) return com.masterchief.v2.messages.MessageGate.HELD
         return when (name) {
@@ -141,6 +144,11 @@ object ScreenTools {
                 val n = int(args, "element") ?: str(args, "text")?.let { s.findByText(it) }
                     ?: return "No element matches. Call read_screen and use an element number."
                 val label = s.labelOf(n) ?: return "Element $n isn't on the screen any more. Call read_screen."
+                if (ownScreen || s.currentPackage() == context.packageName) {
+                    if (!com.masterchief.v2.local.Pages.mayPress(com.masterchief.v2.MainActivity.tabNow, com.masterchief.v2.ui.screens.SettingsJump.showing, label)) return OWN
+                    Mission.step("Tapping “${label.take(40)}”")
+                    return after(s, if (s.tap(n, false)) "Tapped “$label”." else "Tap failed.")
+                }
                 // Send in a chat with a message waiting in the box (labelled or just an icon): the user hears it first, like send_in_app.
                 if (!s.isSensitivePackage() && !s.messageFieldText().isNullOrBlank() &&
                     (SendFlow.sendWords.containsMatchIn(label) || (!searchBox(s.messageFieldLabel()) && s.isSendButton(n)))

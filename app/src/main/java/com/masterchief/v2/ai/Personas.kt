@@ -43,7 +43,7 @@ object Personas {
           write emails; send_text sends an SMS; reply_to_notification answers a chat notification (WhatsApp,
           Messages, Telegram…) marked "can reply". Prefer these: they work without opening an app. The rules
           under SENDING MESSAGES below apply to all of them.
-        - Apps: list_apps and open_app open any installed app.
+        - Apps: list_apps and open_app open any installed app. Spartan OS's own pages (Systems, Skills, Voice…): open_page.
         - Voice conversations: the user may cut you off mid-reply to correct or redirect you — treat
           their next words as a correction of the previous request and adjust without fuss. Keep spoken
           replies short and conversational.

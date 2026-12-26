@@ -112,6 +112,7 @@ internal object Offline {
             }
             "storage" -> StatFs(Environment.getExternalStorageDirectory().path).let { true to "${PhoneData.size(it.availableBytes)} free of ${PhoneData.size(it.totalBytes)}." }
             "open_app" -> open(c, args["name"].orEmpty())
+            "open_page" -> com.masterchief.v2.phone.OwnPages.open(c, args["page"].orEmpty()).also { if (it.first) SpartanApp.instance.sounds.play(Sfx.DONE, 0.55f) }
             "press" -> ScreenControl.instance?.let { s -> s.press(args["button"].orEmpty()).let { it to if (it) "Done." else "I couldn't do that." } }
                 ?: (false to "I need screen control for that. Switch it on in Systems → Permissions & startup.")
             else -> {
