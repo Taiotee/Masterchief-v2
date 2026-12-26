@@ -1,6 +1,8 @@
 package com.masterchief.v2.ui.screens
 
 import android.app.TimePickerDialog
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,6 +96,29 @@ fun AutomationsPanel() {
         HoloButton("Check now", Modifier.fillMaxWidth(), accent = accent) {
             com.masterchief.v2.auto.Proactive.checkNow(context.applicationContext)
             android.widget.Toast.makeText(context, "Cortana is looking over your phone…", android.widget.Toast.LENGTH_SHORT).show()
+        }
+
+        // ---------------- follow-ups
+        Spacer(Modifier.height(12.dp))
+        Text("KEEPING AN EYE ON", style = MaterialTheme.typography.titleSmall, color = accent)
+        Text(
+            "Unfinished business she noted by herself from what you did together, brought up once, in time. Each evening she looks back over the day. " +
+                "Works while “Proactive nudges” and “Learn from conversations” (AI & memory → Memory) are on. The list stays on this phone.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        val follow = remember(tick, change) { com.masterchief.v2.memory.FollowUps.open(context) }
+        follow.take(12).forEach { f ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("• " + com.masterchief.v2.memory.FollowUps.line(f), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+                Text("DROP", Modifier.clickable { com.masterchief.v2.memory.FollowUps.close(context, f.id); changed() }.padding(10.dp), style = MaterialTheme.typography.labelMedium, color = Spartan.Danger)
+            }
+        }
+        if (follow.isEmpty()) Text("Nothing right now.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        remember(tick, change) { com.masterchief.v2.memory.FollowUps.self(context).takeLast(3) }.let { l ->
+            if (l.isNotEmpty()) {
+                Text("WHERE I FELL SHORT", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = accent)
+                l.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim) }
+            }
         }
 
         // ---------------- briefing

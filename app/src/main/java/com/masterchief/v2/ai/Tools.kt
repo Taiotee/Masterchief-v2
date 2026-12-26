@@ -416,6 +416,12 @@ object PhoneTools {
             schema(), "attention"
         ),
         ToolSpec(
+            "follow_ups",
+            "Unfinished business Spartan noted by itself and will bring up once, in time (\"what are you keeping an eye on?\", \"stop following that up\", " +
+                "\"where did you go wrong today?\"). It fills itself; for a time the user names, set a reminder instead.",
+            schema(Triple("action", "string", "list or drop"), Triple("id", "integer", "Which one to drop (from the list)")), "attention"
+        ),
+        ToolSpec(
             "set_voice_match",
             "Turn voice matching (wake word answers only the user's enrolled voice) on or off.",
             schema(Triple("on", "boolean", "true = only the user's voice, false = anyone"), required = listOf("on")), "listening"
@@ -610,6 +616,10 @@ object PhoneTools {
                 "notification_digest" -> com.masterchief.v2.auto.NotificationTidy.digest(context, int("hours", 24)).ifBlank { "Nothing was quieted or cleared in that time." }
                 "needs_attention" -> com.masterchief.v2.auto.Proactive.signals(context) +
                     "\n(Pick out only what genuinely matters, most important first, and offer to handle it.)"
+                "follow_ups" -> withContext(Dispatchers.IO) {
+                    if (str("action")?.lowercase()?.startsWith("d") == true) com.masterchief.v2.memory.FollowUps.close(context, int("id", 0).toLong())?.let { "Dropped: ${it.what}" } ?: "No follow-up with that number."
+                    else com.masterchief.v2.memory.FollowUps.report(context)
+                }
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }

@@ -47,10 +47,15 @@ object Learner {
             Already known (id, category, fact):
             $known
 
+            Today is ${java.time.LocalDate.now()}. Open follow-ups:
+            ${FollowUps.brief(context)}
+            ${FollowUps.ASK}
+
             Reply with JSON only:
             {"add":[{"category":"PROFILE|PERSON|PREFERENCE|ROUTINE|DATE|WORK|MONEY|HEALTH|OTHER","subject":"short subject","fact":"..."}],
              "update":[{"id":12,"fact":"corrected fact"}],
-             "delete":[ids that are now wrong]}
+             "delete":[ids that are now wrong],
+             "later":[{"what":"...","why":"...","deadline":"YYYY-MM-DD or empty","days":0}], "closed":[follow-up ids]}
             Use empty lists when there is nothing to remember (that's the usual case).
         """.trimIndent()
         val out = SpartanApp.instance.router.chat(
@@ -59,6 +64,7 @@ object Learner {
         ).text
         val json = out.substring(out.indexOf('{').takeIf { it >= 0 } ?: return, (out.lastIndexOf('}') + 1).takeIf { it > 0 } ?: return)
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+        if (FollowUps.on(context)) FollowUps.take(context, o)
         o.optJSONArray("add")?.let { a ->
             for (i in 0 until minOf(a.length(), 6)) {
                 val m = a.optJSONObject(i) ?: continue

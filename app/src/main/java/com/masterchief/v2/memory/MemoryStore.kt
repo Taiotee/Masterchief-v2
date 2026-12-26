@@ -96,6 +96,7 @@ object MemoryStore {
     fun eraseAll(context: Context) {
         val d = db(context).writableDatabase
         d.execSQL("DELETE FROM memory"); d.execSQL("DELETE FROM memfts")
+        FollowUps.forgetAll(context)
         changed()
     }
 
@@ -160,6 +161,15 @@ object MemoryStore {
         ).use { c ->
             buildList {
                 while (c.moveToNext()) add(ChatMessage(c.getInt(0) == 1, c.getString(1).orEmpty(), c.getString(2), c.getString(3).orEmpty().split('\n').filter { it.isNotBlank() }))
+            }.reversed()
+        }
+    }.getOrDefault(emptyList())
+
+    /** What was said since [since], both ways, oldest first. */
+    fun chatSince(context: Context, since: Long, limit: Int): List<String> = runCatching {
+        db(context).readableDatabase.rawQuery("SELECT time, persona, user, text FROM chat WHERE time >= ? ORDER BY id DESC LIMIT $limit", arrayOf(since.toString())).use { c ->
+            buildList {
+                while (c.moveToNext()) add((if (c.getInt(2) == 1) "User" else c.getString(1).lowercase().replaceFirstChar { it.uppercase() }) + ": " + c.getString(3).orEmpty().replace('\n', ' ').take(300))
             }.reversed()
         }
     }.getOrDefault(emptyList())

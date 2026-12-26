@@ -101,6 +101,9 @@ object Proactive {
         return if (start > end) now >= start || now < end else now in start until end
     }
 
+    /** Not the moment for anything that can wait. */
+    fun holdNow(c: Context) = quietNow(c) || AutoPrefs.driving(c)
+
     private fun budget(c: Context): Pair<Int, Long> = when (level(c)) {
         "urgent" -> 4 to 30 * 60_000L
         "chatty" -> 10 to 20 * 60_000L
@@ -326,6 +329,12 @@ object Proactive {
 
     // ---------------------------------------------------------------- delivery
 
+    /** Something Spartan decided on by itself, without this look-over (a follow-up that is due). */
+    suspend fun say(c: Context, n: Nudge) {
+        saveHistory(c, history(c) + Past(System.currentTimeMillis(), n.key, n.title, n.category, ""))
+        deliver(c, n, quietNow(c))
+    }
+
     private suspend fun deliver(c: Context, n: Nudge, quiet: Boolean) {
         runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "💡 ${n.title} — ${n.text}") }
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
@@ -401,6 +410,8 @@ object Proactive {
 class ProactiveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val force = inputData.getBoolean("force", false)
+        runCatching { com.masterchief.v2.memory.FollowUps.lookBack(applicationContext) }
+        runCatching { com.masterchief.v2.memory.FollowUps.tell(applicationContext) }
         val n = runCatching { Proactive.check(applicationContext, inputData.getString("why") ?: "hourly look-over", force) }.getOrDefault(emptyList())
         if (force && n.isEmpty()) {
             com.masterchief.v2.docs.Duplicates.notifyCleaned(applicationContext, "Cortana", "All clear — nothing needs your attention right now.")

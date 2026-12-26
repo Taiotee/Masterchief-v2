@@ -50,6 +50,7 @@ class AutoReceiver : BroadcastReceiver() {
             }
             ACTION_NUDGE -> {
                 Proactive.feedback(ctx, intent.getStringExtra("key").orEmpty(), intent.getStringExtra("value").orEmpty())
+                com.masterchief.v2.memory.FollowUps.answered(ctx, intent.getStringExtra("key").orEmpty())
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
             }
             ACTION_NOISY -> {
