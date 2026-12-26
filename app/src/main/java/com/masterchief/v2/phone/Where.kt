@@ -20,6 +20,8 @@ import kotlin.coroutines.resume
 internal object Where {
     private fun has(c: Context, p: String) = ContextCompat.checkSelfPermission(c, p) == PackageManager.PERMISSION_GRANTED
     fun allowed(c: Context) = has(c, Manifest.permission.ACCESS_COARSE_LOCATION) || has(c, Manifest.permission.ACCESS_FINE_LOCATION)
+    /** The phone's own Location switch. */
+    fun switchedOn(c: Context) = LocationManagerCompat.isLocationEnabled(c.getSystemService(LocationManager::class.java))
     /** Android's "precise location": without it a place can be a mile or two off. */
     fun precise(c: Context) = has(c, Manifest.permission.ACCESS_FINE_LOCATION)
     /** "Allow all the time": without it Android gives nothing while Spartan isn't on the screen. */

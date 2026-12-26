@@ -6,6 +6,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
@@ -39,6 +43,12 @@ class RideService : Service() {
     /** The stop that has been looked at, and whether it was the one. */
     private var looked = 0L
     private var parked: RideRules.Spot? = null
+    /** When each step was taken. The sensor needs the "physical activity" permission, which parking asks for anyway. */
+    private val steps = ArrayDeque<Long>()
+    private val onStep = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) { steps.addLast(System.currentTimeMillis()); if (steps.size > 500) steps.removeFirst() }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
 
     private val onLocation = object : LocationCallback() {
         override fun onLocationResult(r: LocationResult) {
@@ -68,6 +78,8 @@ class RideService : Service() {
         }.isSuccess
         if (!on) { stopSelf(); return START_NOT_STICKY }
         live = this
+        // without the sensor it goes by Android's word that they've got out, or by time
+        runCatching { getSystemService(SensorManager::class.java).let { m -> m.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.let { m.registerListener(onStep, it, SensorManager.SENSOR_DELAY_NORMAL) } } }
         // by the clock, not by fixes: under ground there are none
         scope.launch { while (true) { delay(10_000); step() } }
         return START_NOT_STICKY
@@ -86,7 +98,7 @@ class RideService : Service() {
         }
         val over = ended || still > 10 * ParkRules.MIN || (!RideRules.rode(points) && now - began > 15 * ParkRules.MIN) || now - began > 6 * 60 * ParkRules.MIN
         if (over && (parked != null || !RideRules.rode(points))) { stopSelf(); return }
-        if (!over && (parked != null || still < RideRules.STOPPED)) return
+        if (!over && (parked != null || !RideRules.settled(still, RideRules.drove(points).let { d -> steps.count { it > d } }))) return
         val stop = RideRules.stop(points) ?: return
         if (!over && stop.t == looked) return
         busy = true
@@ -100,6 +112,7 @@ class RideService : Service() {
 
     override fun onDestroy() {
         if (live === this) live = null
+        runCatching { getSystemService(SensorManager::class.java).unregisterListener(onStep) }
         runCatching { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(onLocation) }
         points.clear()
         scope.cancel()

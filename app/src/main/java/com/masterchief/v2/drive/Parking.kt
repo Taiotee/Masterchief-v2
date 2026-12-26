@@ -148,10 +148,24 @@ internal object Parking {
     /** From Android's travel detection: a ride of any kind begins or ends. In the user's own car its Bluetooth tells more exactly. */
     fun moved(c: Context, stopped: Boolean) {
         if (!on(c)) return
-        if (!stopped) { depart(c, sure = false); RideService.start(c); return }
+        if (!stopped) { if (!Where.switchedOn(c)) { blind(c); return }; depart(c, sure = false); RideService.start(c); return }
         if (RideService.end()) return
         // the ride wasn't followed: go by where they are now
         if (car(c) == null) { p(c).edit().remove("ride").apply(); work(c, "park_ride", "ride", false, net = true) }
+    }
+
+    /** A ride begins with Location switched off: say why it will be quiet, silently and once a day, since they may be driving. */
+    private fun blind(c: Context) {
+        val now = System.currentTimeMillis()
+        if (now - p(c).getLong("blind", 0) < 20 * 60 * ParkRules.MIN) return
+        if (!has(c, Manifest.permission.POST_NOTIFICATIONS) && Build.VERSION.SDK_INT >= 33) return
+        p(c).edit().putLong("blind", now).apply()
+        came(c, "Location was off, so I couldn't follow it")
+        val ch = com.masterchief.v2.sound.Tones.channel(c, "spartan_ride", "During a ride", NotificationManager.IMPORTANCE_LOW, com.masterchief.v2.sound.Sfx.NUDGE)
+        val open = PendingIntent.getActivity(c, 7972, Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = "Location is off, so I can't watch your parking. Once you've stopped, tap here to switch it on."
+        c.getSystemService(NotificationManager::class.java).notify(7972, NotificationCompat.Builder(c, ch).setSmallIcon(R.drawable.ic_launcher_foreground).setContentTitle("🅿 Location is off").setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).setSilent(true).setTimeoutAfter(3 * 60 * ParkRules.MIN).build())
     }
 
     /** What is kept of a ride until the map has been asked: where it stopped, its halts, and a few spots on the way. */

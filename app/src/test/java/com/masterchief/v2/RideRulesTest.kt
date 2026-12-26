@@ -27,6 +27,13 @@ class RideRulesTest {
         val gone = ride(12.0 to 60); assertEquals("signal lost under ground", gone.last().lat, RideRules.stop(gone)!!.lat, 1e-9)
     }
 
+    @Test fun parkedOrPausing() {
+        assertTrue("got out and walked", RideRules.settled(25_000, 20)); assertTrue("sat there three minutes", RideRules.settled(180_000, 0))
+        assertTrue("waiting for someone", !RideRules.settled(120_000, 0)); assertTrue("reached for the phone", !RideRules.settled(60_000, 5))
+        assertTrue("shaken about while driving", !RideRules.settled(3_000, 60))
+        val r = ride(12.0 to 10, 0.0 to 5); assertEquals(9 * 8000L, RideRules.drove(r)); assertEquals(0L, RideRules.drove(ride(1.4 to 50)))
+    }
+
     @Test fun haltsOnTheWay() {
         val r = ride(12.0 to 3, 0.0 to 3, 12.0 to 20, 0.0 to 3, 12.0 to 20, 0.0 to 1, 12.0 to 20, 0.0 to 4, 12.0 to 20, 0.1 to 20)
         assertEquals("not the start, a blink or the end", 2, RideRules.halts(r).size)

@@ -18,8 +18,11 @@ internal object RideRules {
     private const val DRIVING = 2.8
     /** Fast enough (22 km/h) to be sure it was a vehicle at all. */
     private const val RIDE = 6.0
-    /** Long enough that it isn't a junction, short enough to be told before walking off. */
-    const val STOPPED = 75_000L
+    /** Still sitting in it: could be waiting for someone, a drive-through or a space, so this long first. */
+    const val SEATED = 180_000L
+    /** Out of the car: enough steps that it isn't the phone being picked up or a bumpy road. */
+    private const val STEPS = 15
+    private const val MOMENT = 20_000L
     /** The beginning of a ride is often home: that part is never sent anywhere. */
     const val PRIVATE = 400
     /** A ride that began this near the car may well have been in it: noticing a ride takes a minute or two. */
@@ -64,6 +67,11 @@ internal object RideRules {
         return Spot(s.t, s.lat, s.lon)
     }
     fun still(ps: List<P>, now: Long): Long = if (!rode(ps)) 0 else now - ps[lastDriven(ps)].t
+
+    /** When it last drove, to count the steps since. */
+    fun drove(ps: List<P>): Long = if (!rode(ps)) 0 else ps[lastDriven(ps)].t
+    /** Parked rather than pausing: they've got out and walked, or have been sitting there for a while. */
+    fun settled(still: Long, steps: Int) = still >= SEATED || still >= MOMENT && steps >= STEPS
 
     private fun far(ps: List<P>, p: P) = meters(ps[0].lat, ps[0].lon, p.lat, p.lon) > PRIVATE
 

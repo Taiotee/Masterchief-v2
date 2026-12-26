@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.masterchief.v2.drive.Parking
+import com.masterchief.v2.phone.Where
 import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.theme.Spartan
 import kotlinx.coroutines.launch
@@ -79,6 +80,9 @@ internal fun ParkingPanel(accent: Color, tick: Int) {
                 Modifier.fillMaxWidth(), accent = Spartan.Danger
             ) { allow(m) }
         }
+    }
+    if (remember(change, tick) { Parking.on(c) && !Where.switchedOn(c) }) HoloButton("Your phone's Location is off: switch it on", Modifier.fillMaxWidth(), accent = Spartan.Danger) {
+        runCatching { c.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     val ride = remember(change, tick) { Parking.lastRide(c) }
     if (ride != null) Text("Last ride, " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ride.first)) + ": " + ride.second, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
