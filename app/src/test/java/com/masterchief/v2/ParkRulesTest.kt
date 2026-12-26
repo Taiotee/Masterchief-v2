@@ -22,6 +22,8 @@ class ParkRulesTest {
 
     @Test fun whichOne() {
         assertEquals("Mall", ParkRules.pick(listOf(place("High Street", street = true, m = 5), place("Mall", m = 20)))!!.name)
+        assertNull("in a private one beside a public one", ParkRules.pick(listOf(place(access = "private", m = 0), place(m = 30))))
+        assertTrue(place(m = 0).inside); assertFalse(place(m = 20).inside); assertFalse("a street", place(street = true, m = 0).inside)
         assertNull("private or too far", ParkRules.pick(listOf(place(access = "private"), place(m = 200), place(street = true, m = 40))))
     }
 

@@ -22,6 +22,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- switching conversations to a Bluetooth mic -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
@@ -134,6 +135,8 @@
             android:exported="false" />
 
         <receiver android:name=".drive.ParkReceiver" android:exported="false" />
+        <!-- runs only during a ride, to notice where the car is parked -->
+        <service android:name=".drive.RideService" android:exported="false" android:foregroundServiceType="location" />
         <!-- open because the Bluetooth service sends these; Android lets nothing else send them -->
         <receiver android:name=".drive.CarReceiver" android:exported="true">
             <intent-filter>

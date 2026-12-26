@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,12 +27,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.masterchief.v2.drive.Parking
-import com.masterchief.v2.phone.Where
 import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.theme.Spartan
 import kotlinx.coroutines.launch
 
-/** Parking: the switch, what it still needs, which Bluetooth is the car, and buttons to try it by hand. */
+/** Parking: one switch. Everything after that happens by itself. */
 @Composable
 internal fun ParkingPanel(accent: Color, tick: Int) {
     val c = LocalContext.current.applicationContext
@@ -40,26 +40,36 @@ internal fun ParkingPanel(accent: Color, tick: Int) {
     var choosing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var came by remember { mutableStateOf("") }
-    val always = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Parking.arm(c); change++ }
-    val locate = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { Parking.arm(c); change++ }
+    var asked by remember { mutableStateOf<String?>(null) }
+    var next by remember { mutableIntStateOf(0) }
+    // one permission after the other, until all are given or one is refused
+    val one = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { next++; change++ }
+    val locate = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { next++; change++ }
     val bluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { choosing = it; change++ }
-    fun allow(what: String?) = when (what) {
-        "location" -> locate.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-        "background" -> always.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        "activity" -> always.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-        else -> Unit
+    fun allow(what: String?) {
+        asked = what
+        when (what) {
+            "location" -> locate.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            "background" -> one.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            "activity" -> one.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+        }
     }
-    fun run(block: suspend () -> String) { busy = true; came = ""; scope.launch { try { came = block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { came = "It didn't work: ${e.message}" } finally { busy = false; change++ } } }
+    LaunchedEffect(next) {
+        if (next == 0) return@LaunchedEffect
+        val m = Parking.missing(c)
+        if (m == null) Parking.arm(c) else if (m != asked) allow(m)
+    }
 
     Text("PARKING", style = MaterialTheme.typography.titleSmall, color = accent)
     Text(
-        "Notices when you've parked, looks up the rules, tells you if it's paid or limited and who says so, and warns you in time to walk back. " +
-            "The sign always wins: tell her “free for 2 hours” or “paid until 4”, or photograph it. She never pays for you. " +
-            "For this, the spot goes to the public parking map, and the car park's name and town to a web search and your online AI.",
+        "She follows each ride, tells a car from a bus or train, and when the car stops in a car park she tells you by herself: paid, limited or free, and who says so. " +
+            "Then she warns you in time to walk back. The sign always wins, and she never pays for you. " +
+            "For this, where you stopped goes to the public parking map, with where the car halted on the way (never the start of the ride) to rule out a bus, " +
+            "and the car park's name and town go to a web search and your online AI.",
         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
     )
     key(change, tick) {
-        AutoToggle("Notice when I've parked", "Looks at where you are when you stop, and when your time is running out. Not in between.", Parking.on(c)) {
+        AutoToggle("Notice when I've parked", "Uses your location during rides only. Android asks for up to three permissions, once.", Parking.on(c)) {
             Parking.setOn(c, it); change++
             if (it) allow(Parking.missing(c))
         }
@@ -70,31 +80,30 @@ internal fun ParkingPanel(accent: Color, tick: Int) {
             ) { allow(m) }
         }
     }
-    val car = remember(change, tick) { Parking.car(c) }
+    val ride = remember(change, tick) { Parking.lastRide(c) }
+    if (ride != null) Text("Last ride, " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ride.first)) + ": " + ride.second, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
     Spacer(Modifier.height(6.dp))
-    Text(
-        if (car != null) "Your car: ${car.second}. When its Bluetooth goes off, you've parked."
-        else "Without your car's Bluetooth she goes by movement, which can't tell your car from a bus and may take a few minutes.",
-        style = MaterialTheme.typography.bodySmall, color = Spartan.Text
-    )
-    HoloButton(if (choosing) "Close the list" else if (car == null) "Choose my car's Bluetooth" else "Change my car", Modifier.fillMaxWidth(), accent = accent) {
-        if (choosing) choosing = false else if (Build.VERSION.SDK_INT >= 31 && !Parking.canSeeBluetooth(c)) bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) else choosing = true
+    HoloButton(if (busy) "Looking…" else "Where's my car?", Modifier.fillMaxWidth(), accent = accent, enabled = !busy) {
+        busy = true; came = ""
+        scope.launch { try { came = Parking.where(c) } finally { busy = false; change++ } }
     }
+    if (came.isNotEmpty()) Text(came, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+
+    val car = remember(change, tick) { Parking.car(c) }
+    Text(
+        if (choosing) "Close the list" else if (car == null) "Optional: does your car connect to this phone by Bluetooth? Tap to choose it" else "Optional: your car's Bluetooth is ${car.second}. Tap to change",
+        Modifier.fillMaxWidth().clickable {
+            if (choosing) choosing = false else if (Build.VERSION.SDK_INT >= 31 && !Parking.canSeeBluetooth(c)) bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) else choosing = true
+        }.padding(vertical = 10.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Holo
+    )
     if (choosing) {
         val paired = remember(change, tick) { Parking.paired(c) }
-        if (paired.isEmpty()) Text("No paired devices. Is Bluetooth on, and has the phone been paired with your car?", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        if (paired.isEmpty()) Text("No paired devices. She doesn't need one.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
         paired.forEach { (address, name) ->
             Text(name, Modifier.fillMaxWidth().clickable { Parking.setCar(c, address, name); choosing = false; change++ }.padding(10.dp), style = MaterialTheme.typography.bodyMedium, color = Spartan.Holo)
         }
-        if (car != null) Text("No car: go by movement", Modifier.fillMaxWidth().clickable { Parking.setCar(c, null, ""); choosing = false; change++ }.padding(10.dp), style = MaterialTheme.typography.bodyMedium, color = Spartan.Danger)
+        if (car != null) Text("None", Modifier.fillMaxWidth().clickable { Parking.setCar(c, null, ""); choosing = false; change++ }.padding(10.dp), style = MaterialTheme.typography.bodyMedium, color = Spartan.Danger)
     }
-    Spacer(Modifier.height(6.dp))
-    HoloButton(if (busy) "Looking…" else "I've parked here: check the rules", Modifier.fillMaxWidth(), accent = accent, enabled = !busy) {
-        if (!Where.precise(c)) allow("location") else run { Parking.here(c) }
-    }
-    Spacer(Modifier.height(4.dp))
-    HoloButton("Where's my car?", Modifier.fillMaxWidth(), accent = accent, enabled = !busy) { run { Parking.where(c) } }
-    if (came.isNotEmpty()) Text(came, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
     val quiet = remember(change, tick) { Parking.quietCount(c) }
     if (quiet > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Quiet at $quiet ${if (quiet == 1) "place" else "places"}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)

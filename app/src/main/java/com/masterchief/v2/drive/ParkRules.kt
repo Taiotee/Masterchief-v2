@@ -12,7 +12,10 @@ internal object ParkRules {
     /** [freeMin]: free time, or the longest stay. [price]: in the source's words. [from]: who says so. */
     data class Rules(val kind: Kind, val freeMin: Int? = null, val price: String = "", val from: String = "", val note: String = "")
     /** A car park or parking street from the map. [meters] from the phone. */
-    data class Place(val name: String, val street: Boolean, val fee: String?, val maxstay: String?, val access: String?, val operator: String?, val website: String?, val meters: Int, val charge: String? = null)
+    data class Place(val name: String, val street: Boolean, val fee: String?, val maxstay: String?, val access: String?, val operator: String?, val website: String?, val meters: Int, val charge: String? = null, val covered: Boolean = false) {
+        /** In it, or at the mouth of an underground or multi-storey one, where the signal is lost. */
+        val inside get() = !street && (meters == 0 || covered && meters <= 50)
+    }
 
     const val MIN = 60_000L
     /** Cameras count from the entrance, and noticing takes a moment: the time is counted from this much earlier. */
@@ -34,7 +37,9 @@ internal object ParkRules {
     }
 
     /** The one the user is most likely in: a car park they're in or next to, before a street. Private ones aren't theirs to be told about. */
-    fun pick(all: List<Place>): Place? = all.filter { it.access !in setOf("private", "no", "permit", "employees", "residents") && it.meters <= if (it.street) 25 else 70 }
+    private val PRIVATE = setOf("private", "no", "permit", "employees", "residents")
+    fun pick(all: List<Place>): Place? = if (all.any { it.inside && it.access in PRIVATE } && all.none { it.inside && it.access !in PRIVATE }) null
+        else all.filter { it.access !in PRIVATE && it.meters <= if (it.street) 25 else 70 }
         .minByOrNull { it.meters + (if (it.street) 40 else 0) - (if (it.name.isNotBlank()) 15 else 0) }
 
     fun fromMap(p: Place): Rules {
@@ -95,11 +100,16 @@ internal object ParkRules {
             Kind.FREE -> "It looks free at $at, according to ${r.from}. Have a quick look at the sign to be sure."
             Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at, according to ${r.from}. I'm timing it${if (until != null) " until about $until" else ""}, and I'll warn you in time to walk back. Check the sign to be sure."
             Kind.PAID -> "This is paid parking: $at, according to ${r.from}${if (r.price.isNotBlank()) " (${r.price})" else ""}${if (r.note.isNotBlank()) ", ${r.note}" else ""}. Once you've paid, tell me until when and I'll remind you."
-            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so check the sign. Tell me what it says, like “free for 2 hours”, and I'll time it."
+            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so have a glance at the sign. I'll check in with you in case there's a limit."
         }
     }
 
     // ---------------------------------------------------------------- timing
+
+    /** When the rules are unknown: before the shortest usual limit of an hour and a half is up. */
+    const val ASK = 80 * MIN
+    fun ask(name: String, min: Int, walkMin: Int?) = "You've been parked${if (name.isBlank()) "" else " at $name"} for about ${span(min)}. I couldn't confirm the rules there, and many car parks have a time limit." +
+        if (walkMin != null && walkMin > 1) " You're about $walkMin minutes' walk from the car." else ""
 
     /** Minutes on foot over [meters] as the crow flies: streets bend, and nobody strides the whole way. */
     fun walk(meters: Int) = ceil(meters * 1.35 / 70.0).toInt()
