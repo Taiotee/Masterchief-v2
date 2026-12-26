@@ -1,0 +1,380 @@
+[open]
+open the app
+launch it for me
+start up the app please
+i want to use this app
+bring the app up on my screen
+switch over to that app
+let me into the app
+i'd like to look at my app
+fire up the app
+go into the app
+i want to see my app
+display the app
+put the app up for me
+can you get the app going
+i need the app
+show me the app
+pull up the app
+take me to the app
+bring out the app
+let me check the app
+get me into the app
+[brightness 20]
+the screen is hurting my eyes
+lower the brightness
+make the display darker
+turn the light of the screen down
+it's glaring reduce it
+less bright please
+the display is way too bright
+dim the screen
+the screen is too bright
+my display is far too bright
+it's too bright for my eyes
+bring the brightness down
+darken the screen
+this light is too much turn it down
+make it dimmer
+turn down the screen light
+the phone is blinding me
+[brightness 50]
+set the brightness to the middle
+medium brightness
+half brightness please
+make the screen light average
+brightness at fifty percent
+not too bright and not too dark
+normal brightness
+[brightness 90]
+turn the brightness up
+i can barely see my display in the sun
+the display is too dim
+raise the screen light
+increase the brightness
+more light on the screen
+my screen is dark
+make it brighter
+brighter screen please
+the screen is too dark
+i can't see my display it's too dark
+i can hardly see anything on the screen
+brighten the display
+turn up the screen light
+full brightness
+it's sunny and i can't read the screen
+[do not disturb on]
+silence everything
+no interruptions please
+i'm in a meeting keep it quiet
+put my phone on silent
+hold all my calls and alerts
+i need to focus stop the alerts
+mute my notifications
+make sure nobody bothers me
+block my notifications
+keep the phone quiet
+don't let anyone disturb me
+i don't want to be disturbed
+quiet mode on
+stop the phone from ringing
+shut the notifications up
+no calls for now
+[do not disturb off]
+let my notifications through again
+turn the sound of alerts back on
+my meeting is over you can ring now
+unmute my phone
+people can reach me again
+i'm done focusing
+stop being silent
+stop blocking my calls
+don't block my notifications any more
+take it off silent
+turn off quiet mode
+allow calls again
+let people disturb me again
+start showing alerts again
+the quiet time is over
+let it ring again
+[night mode]
+good night
+i'm heading to bed
+it's bedtime
+time to sleep
+get the phone ready for the night
+i'm off to bed now
+i'm going to bed
+going to sleep now
+i want to sleep
+calling it a night
+[drive mode]
+i'm getting in the car
+about to hit the road
+i'm driving now
+start car mode i'm leaving
+i will be behind the wheel
+i'm starting to drive
+i'm about to drive
+driving to work now
+leaving in the car now
+[normal mode]
+i've parked the car
+i've arrived
+i'm awake now
+go back to normal
+i got out of the car
+the trip is over
+i've stopped driving
+i'm done driving
+finished the drive
+i'm not driving any more
+i have woken up
+end the night setting
+i'm up now
+[battery]
+how much charge is left
+what percentage is my phone on
+do i need to charge my phone
+will my phone last till evening
+is my battery low
+how's the power
+how much battery is left
+how much power have i got
+is the phone about to run out of power
+is my phone dying
+how long before my phone goes off
+is it charging
+[storage]
+how much space do i have
+how full is my phone
+is there room for more photos
+do i have free memory left
+is my storage nearly finished
+am i out of space
+is the phone full
+how many gigabytes are free
+do i have enough space to download a film
+is the memory full
+[time]
+tell me the time
+what's the time
+how late is it
+got the time
+do you have the time
+what hour is it
+can you tell me what time it is
+[date]
+what's today's date
+which day is it
+what day of the week is it
+what's the date today
+which month are we in
+what's today
+what day are we on
+[notifications]
+what are my notifications
+any new messages
+what came in while i was away
+show me the latest alerts
+is there anything i should see
+catch me up on my alerts
+anything new
+did i miss something
+what's new on my phone
+what have i missed
+has anything come in
+check my notifications
+[missed calls]
+who called me
+did anybody phone me
+any calls i missed
+show me missed calls
+whose call didn't i pick up
+did someone call me
+has anyone called
+who has been calling me
+who was trying to call
+anybody ring
+do i have any missed calls
+check my call log
+[calendar]
+what's on my schedule
+any appointments today
+what do i have planned for today
+am i busy today
+what's my next event
+what's my day like
+do i have a meeting today
+any meetings
+what am i up to today
+anything on today
+what's happening on my calendar
+do i need to be anywhere
+[reminders]
+what reminders do i have
+list my reminders
+what am i supposed to remember
+what did i tell you to remind me of
+show the things you'll remind me about
+check my reminders
+do i have any reminders
+what have i asked you to remind me
+[text messages]
+read my sms
+show me my latest texts
+any new text messages
+what do my texts say
+check my text messages
+has anyone texted me
+open my sms inbox and read them to me
+[none]
+i'm thirsty
+i am bored
+tell me a joke
+sing me a song
+what's the capital of spain
+who is the president
+how do i bake bread
+how tall is the eiffel tower
+what's the weather like
+will it rain tomorrow
+send john a message
+text my wife that i'm coming
+tell mum i'm on my way
+ring my sister
+phone the bank
+delete my files
+remove the app
+uninstall it
+turn on the bluetooth
+switch the wifi on
+turn on the torch
+turn up the volume
+play some music
+pause the song
+take a picture
+start recording my voice
+stop the recording
+buy me a ticket
+order some food
+send money to my brother
+pay the bill
+book a flight
+what do you think of football
+do you like me
+you are clever
+thank you
+that's nice
+i love you
+who are you
+forget it
+leave it
+no thanks
+i was at work yesterday
+she drove home last night
+the car battery died
+he bought a new charger
+my friend is sleeping
+we had a meeting last week
+i lost my camera
+the shop is open today
+when does the bank close
+is john at home
+did he call you
+what time does the train leave
+when is easter
+how old are you
+translate this for me
+write me an email
+search for cheap shoes
+what's the bitcoin price
+who won the game
+open the door
+close the window
+turn off the light in the kitchen
+the film was too dark
+time flies
+i have no time for this
+what's the news
+is it safe to drive at night
+how long does a battery last
+why is the sky blue
+is she coming tomorrow
+is my order coming today
+who is coming to the party
+it's time to change
+the times are changing
+times are hard
+bright people work here
+he is a bright boy
+the room was dark
+it's getting dark outside
+my phone is old
+i dropped my phone
+i like my phone
+i need a new phone
+the app is terrible
+what does the app do
+is the app free
+delete the app
+update the app
+why is the app so slow
+i hate this app
+who made the app
+sleep is important
+i didn't sleep well
+the baby is sleeping
+i slept late yesterday
+we drove to the beach
+do you drive
+driving is fun
+i want to buy a car
+remind me about it
+set a timer
+set an alarm
+wake me up
+i'm reading a book
+call me later
+he never calls
+she called me a liar
+what does silence mean
+i lost my charger
+my charger isn't working
+is there space on the bus
+there's no room in the car
+what's a good date for the wedding
+i have a date tonight
+the meeting went well
+meetings are boring
+what is the meaning of life
+how are you today
+can you hear me
+hello
+hey
+how do you work
+tell me about space
+tell me about yourself
+the weather is nice today
+what's two plus two
+i'm sad
+help me with my homework
+lock my phone
+restart the phone
+scan this
+read this out
+what's on this screen
+share my location
+where am i
+find my keys
+show me the way home
+yes
+no
+okay
+maybe later
+hmm
+the the
+a
+to the and
+what
+i said

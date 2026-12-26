@@ -1,6 +1,8 @@
 package com.masterchief.v2.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,11 +14,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.masterchief.v2.local.Brain
 import com.masterchief.v2.local.LearnRules
 import com.masterchief.v2.local.Learned
 import com.masterchief.v2.local.Offline
@@ -24,6 +31,8 @@ import com.masterchief.v2.local.Reflex
 import com.masterchief.v2.ui.components.HoloButton
 import com.masterchief.v2.ui.components.HudPanel
 import com.masterchief.v2.ui.theme.Spartan
+import com.masterchief.v2.voice.WakeWord.ModelState
+import kotlinx.coroutines.launch
 
 /** Systems → AI & memory → On this phone: commands Spartan carries out without the AI, and the words it has learned. */
 @Composable
@@ -48,6 +57,8 @@ internal fun OfflinePanel() {
             style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
         )
     }
+    Spacer(Modifier.height(10.dp))
+    BrainPanel(c)
     Spacer(Modifier.height(10.dp))
     HudPanel(title = "Learned from you", accent = Spartan.HoloViolet, trailing = "${learned.size}") {
         Text(
@@ -76,6 +87,49 @@ internal fun OfflinePanel() {
         else {
             Spacer(Modifier.height(6.dp))
             HoloButton("Forget all", Modifier.fillMaxWidth(), accent = Spartan.Danger) { Learned.forgetAll(c) }
+        }
+    }
+}
+
+/** The small AI that lives on this phone: fetch it, try it, remove it. */
+@Composable
+private fun BrainPanel(c: Context) {
+    val state by remember { Brain.state(c) }.collectAsState()
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    HudPanel(title = "Spartan's own AI", accent = Spartan.Ok, trailing = if (state == ModelState.Ready) "ON THIS PHONE" else "") {
+        Text(
+            "Understands the offline commands however you put them: “my screen is too bright”, “nobody should disturb me”, “did anyone try to call”. " +
+                "It steps in only when there's no internet, and nothing you say to it leaves the phone. It asks before it changes anything. " +
+                "It can't chat, answer questions, or send messages.",
+            style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+        )
+        Spacer(Modifier.height(8.dp))
+        when (val s = state) {
+            is ModelState.Downloading -> Text("Downloading… ${(s.progress * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+            ModelState.Ready -> {
+                Text("TRY IT (nothing is carried out)", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                HudPanel(Modifier.fillMaxWidth().padding(vertical = 6.dp), accent = Spartan.Holo, contentPadding = 12.dp, cut = 8.dp) {
+                    BasicTextField(
+                        value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Spartan.Text), cursorBrush = SolidColor(Spartan.Holo),
+                        decorationBox = { inner -> if (text.isEmpty()) Text("My screen is too bright", style = MaterialTheme.typography.bodyLarge, color = Spartan.TextDim); inner() }
+                    )
+                }
+                if (result.isNotEmpty()) Text(result, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = Spartan.Text)
+                Row {
+                    HoloButton("Try", Modifier.weight(1f), filled = true, enabled = text.isNotBlank()) { scope.launch { result = Brain.wouldDo(c, text) } }
+                    Spacer(Modifier.padding(4.dp))
+                    HoloButton("Remove", Modifier.weight(1f), accent = Spartan.Danger) { Brain.remove(c); result = "" }
+                }
+            }
+            else -> {
+                if (s is ModelState.Failed) Text(s.reason, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Danger)
+                HoloButton(if (s is ModelState.Failed) "Try again" else "Download (${Brain.MB} MB, once)", Modifier.fillMaxWidth(), filled = true) {
+                    Brain.start(c)
+                }
+            }
         }
     }
 }

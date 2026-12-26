@@ -64,7 +64,21 @@ internal object Offline {
     /** Would these words answer the question that was just asked? */
     fun answeredBy(said: String) = waiting() != null && Reflex.yesNo(said) != null
     /** How long to keep listening after [reply]: a question always waits for its answer. */
-    fun followUp(reply: String, seconds: Int) = if (asks(reply)) maxOf(seconds, 10) else seconds
+    fun followUp(reply: String, seconds: Int) = when {
+        asks(reply) -> maxOf(seconds, 10)
+        reply == lastRefusal -> 0      // don't keep listening: every noise would bring the same answer again
+        else -> seconds
+    }
+
+    @Volatile private var lastRefusal = ""
+    @Volatile private var refusedAt = 0L
+    /** Neither a known command nor something the AI on this phone understands. Explained once, then kept short. */
+    fun refuse(said: String): String {
+        val again = System.currentTimeMillis() - refusedAt < 10 * 60_000L
+        refusedAt = System.currentTimeMillis()
+        return (if (again) "I can't do “${said.take(60)}” without the internet." else "There's no internet, and I can't do “${said.take(80)}” without it. If that isn't what you said, call me and say it again. " +
+            "Ask “what can you do offline?” to hear what still works.").also { lastRefusal = it }
+    }
 
     /** Spartan's answer to [said] if it deals with it alone, or null to carry on as usual. [noAi]: the AI can't be reached. */
     suspend fun handle(c: Context, said: String, lastSaid: String, noAi: Boolean): String? = withContext(Dispatchers.Default) { answer(c, said, lastSaid, noAi) }
@@ -97,7 +111,12 @@ internal object Offline {
             is Reflex.Do -> if (!hit.instant && !noAi) null else run(c, hit.tool, hit.args).let { (ok, reply) -> if (ok || noAi) reply else null }
             is Reflex.Ask -> if (!noAi) null else { pending = hit; askedAt = System.currentTimeMillis(); hit.question }
             is Reflex.Hint -> if (noAi) hit.text else null
-            null -> null
+            // other words for it: Spartan's own AI, only when the usual one can't be reached
+            null -> if (!noAi) null else when (val guess = Brain.understand(c, said)) {
+                is Reflex.Do -> run(c, guess.tool, guess.args).second
+                is Reflex.Ask -> { pending = guess; askedAt = System.currentTimeMillis(); guess.question }
+                else -> null
+            }
         }
     }
 
@@ -168,6 +187,8 @@ internal object Offline {
         val phrases = Spoken.phrases(Apps.all(c).map { it.label }, Learned.all(c).value.map { it.phrase })
         listenFor(c, pcm, rate, phrases.keys + Spoken.OTHERS)?.let { Spoken.command(it, phrases) }?.let { return@withContext it }
         Spoken.mend(rough).takeIf { it != rough && isCommand(c, it) }
+            // said in other words
+            ?: rough.takeIf { Brain.understand(c, it) != null }
     }
 
     private fun listenFor(c: Context, pcm: ShortArray, rate: Int, expect: Collection<String>): String? {

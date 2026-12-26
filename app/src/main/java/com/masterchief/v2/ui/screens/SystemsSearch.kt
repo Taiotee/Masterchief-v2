@@ -77,6 +77,7 @@ object SystemsIndex {
         SysEntry("Backdrops — a picture behind each screen", SysPanel.BACKDROPS, "background wallpaper backdrop image picture theme look generate gallery darken"),
         SysEntry("Web search & online answers (on/off)", SysPanel.CONNECTIONS, "internet online web search google browse chatgpt research news"),
         SysEntry("Internet check — is it my connection or Spartan?", SysPanel.CONNECTIONS, "internet speed test network signal slow weak bad connection offline lag delay wifi 5g 4g data broken"),
+        SysEntry("Spartan's own AI — understands you without internet", SysPanel.LOCAL, "local ai offline model brain download on this phone private try it"),
         SysEntry("Offline commands — what works without internet", SysPanel.LOCAL, "offline local ai no internet instant commands reflex learned learning phrases remember forget private on device"),
         SysEntry("Connections — switch each API on or off", SysPanel.CONNECTIONS, "api apis switch toggle disable enable off on openrouter gemini email prices news weather solana github network privacy block"),
         SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm slow wrong answers dumb errors failing rate limit free smarter faster"),
