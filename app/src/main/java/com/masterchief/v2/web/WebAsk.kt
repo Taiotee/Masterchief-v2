@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -24,6 +25,7 @@ data class WebEntry(
     val sources: List<Source> = emptyList(),
     val via: String = "",
     val error: String? = null,
+    val time: Long = System.currentTimeMillis(),
 )
 
 /** The online-answers conversation shared by the Web tab and the Command center (kept between visits). */
@@ -60,11 +62,55 @@ object WebAsk {
             _thread.value = _thread.value.dropLast(1) + done
             _busy.value = false
             save()
+            remember(done)
             files.forEach { runCatching { it.file.delete() } }
         }
     }
 
     fun stop() { job?.cancel() }
+
+    /** Kept with the past conversations, so Cortana and Chief can still find it after the page is cleared ("Erase chat history" removes it). */
+    private fun remember(e: WebEntry) {
+        val answer = e.answer ?: return
+        scope.launch(Dispatchers.IO) {
+            val sources = e.sources.take(4).joinToString("; ") { "${it.title} ${it.url}" }
+            com.masterchief.v2.memory.MemoryStore.saveMessage(ctx(), "WEB", com.masterchief.v2.ai.ChatMessage(true, "(searched on the Web page) ${e.question}"))
+            com.masterchief.v2.memory.MemoryStore.saveMessage(ctx(), "WEB", com.masterchief.v2.ai.ChatMessage(false, answer.take(6_000) + (if (sources.isEmpty()) "" else "\nSources: $sources")))
+        }
+    }
+
+    // ---------------- for Cortana and Chief
+
+    /** The latest searches with the start of their results, for their instructions; "" when there are none today. */
+    fun recent(): String = WebRules.recent(thread.value.map { WebRules.Search(it.question, it.answer, it.time) }, System.currentTimeMillis())
+
+    /** Puts [question] on the Web page and waits for its answer. Stopping the job stops the search too. */
+    suspend fun askFor(question: String): String = withContext(Dispatchers.Main) {
+        load()
+        if (question.isBlank()) return@withContext "Missing question."
+        if (_busy.value) return@withContext "NOT ASKED: the Web page is still working on “${_thread.value.lastOrNull()?.question.orEmpty().take(120)}”. Tell the user, or try again in a moment."
+        ask(question)
+        val mine = job
+        try {
+            if (withTimeoutOrNull(120_000L) { mine?.join(); true } == null)
+                return@withContext "The question is on the Web page, but the answer is taking long. It will appear there."
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            mine?.cancel(); throw e
+        }
+        _thread.value.lastOrNull()?.let { WebRules.entry(it.question, it.files, it.answer, it.sources.map { s -> s.title to s.url }, it.error, 7_000) } ?: "The Web page was cleared before the answer came."
+    }
+
+    /** What is on the Web page now, newest last. */
+    fun read(count: Int): String {
+        val all = thread.value
+        if (all.isEmpty()) return "The Web page is empty: nothing has been asked there."
+        val l = all.takeLast(count)
+        return "On the user's Web page (${all.size} question${if (all.size == 1) "" else "s"}${if (l.size < all.size) ", the last ${l.size} shown" else ""}, newest last):\n\n" +
+            l.mapIndexed { i, e ->
+                if (i == l.lastIndex && _busy.value && e.answer == null) "ASKED: ${e.question}\nStill searching."
+                else WebRules.entry(e.question, e.files, e.answer, e.sources.map { s -> s.title to s.url }, e.error, 9_000 / l.size)
+            }.joinToString("\n\n---\n\n")
+    }
 
     fun clear() { stop(); _thread.value = emptyList(); save() }
 
@@ -100,7 +146,7 @@ object WebAsk {
                     o.getString("q"), (0 until fl.length()).map { fl.getString(it) },
                     o.optString("a").ifBlank { null },
                     (0 until src.length()).map { j -> src.getJSONObject(j).let { Source(it.getString("t"), it.getString("u")) } },
-                    o.optString("v"), o.optString("e").ifBlank { null },
+                    o.optString("v"), o.optString("e").ifBlank { null }, o.optLong("d"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -110,7 +156,7 @@ object WebAsk {
         val a = JSONArray()
         _thread.value.takeLast(40).forEach { e ->
             a.put(JSONObject().apply {
-                put("q", e.question); put("a", e.answer ?: ""); put("v", e.via); put("e", e.error ?: "")
+                put("q", e.question); put("a", e.answer ?: ""); put("v", e.via); put("e", e.error ?: ""); put("d", e.time)
                 put("f", JSONArray(e.files))
                 put("s", JSONArray().apply { e.sources.take(12).forEach { put(JSONObject().put("t", it.title).put("u", it.url)) } })
             })

@@ -95,7 +95,7 @@ class Conversation(
     fun recent(p: Persona, n: Int): List<ChatMessage> =
         flows.getValue(p).value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(n)
 
-    /** What was recently said in the chat with the other one, for [p]'s instructions; "" when sharing is off. */
+    /** What was recently said in the chat with the other one and looked up on the Web page, for [p]'s instructions; "" when sharing is off. */
     fun shared(p: Persona): String {
         if (!sharing(appContext)) return ""
         val other = if (p == Persona.CORTANA) Persona.CHIEF else Persona.CORTANA
@@ -103,7 +103,7 @@ class Conversation(
             // the live voice's own "done" or "I can't" is not what happened
             .filterNot { !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
             .map { SharedChat.Line(it.fromUser, it.text, it.time, when (it.meta) { ERROR -> SharedChat.Kind.FAILED; NOTE -> SharedChat.Kind.STATUS; else -> SharedChat.Kind.TALK }) }
-        return SharedChat.block(lines, if (other == Persona.CORTANA) "Cortana" else "Master Chief", System.currentTimeMillis())
+        return SharedChat.block(lines, if (other == Persona.CORTANA) "Cortana" else "Master Chief", System.currentTimeMillis()) + com.masterchief.v2.web.WebAsk.recent()
     }
 
     /** A finished exchange from live voice mode (it was already answered out loud): adds it to the chat and memory. */

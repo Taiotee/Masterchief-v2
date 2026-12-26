@@ -82,7 +82,7 @@ object SystemsIndex {
         SysEntry("Model for Cortana / Chief / Quick / Backup", SysPanel.CORE, "ai model brain choose change role llm slow wrong answers dumb errors failing rate limit free smarter faster"),
         // Memory
         SysEntry("Learn from conversations", SysPanel.MEMORY, "remember memory facts"),
-        SysEntry("Share chats between Cortana & Chief", SysPanel.MEMORY, "context share each other conversation separate privacy"),
+        SysEntry("Share chats & web searches between Cortana & Chief", SysPanel.MEMORY, "context web page results share each other conversation separate privacy"),
         SysEntry("Erase memories", SysPanel.MEMORY, "forget delete wipe"),
         SysEntry("Erase chat history", SysPanel.MEMORY, "clear conversations delete"),
         // Phone access

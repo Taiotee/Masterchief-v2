@@ -19,7 +19,9 @@ internal object SharedChat {
     private val LONG_NUMBER = Regex("\\d(?:[ -]?\\d){5,}")
     private val JOB = Regex("^Scheduled job “([^”]*)”.*", RegexOption.DOT_MATCHES_ALL)
 
-    private fun ago(ms: Long): String = (ms / 60_000).let { m -> if (m < 1) "just now" else if (m < 60) "$m min ago" else "${m / 60} h ago" }
+    fun secret(t: String) = SECRET.containsMatchIn(t)
+
+    fun ago(ms: Long): String = (ms / 60_000).let { m -> if (m < 1) "just now" else if (m < 60) "$m min ago" else "${m / 60} h ago" }
 
     /** The part to add to the instructions, or "" when there is nothing recent. [other]: who the user was talking to. */
     fun block(lines: List<Line>, other: String, now: Long): String {

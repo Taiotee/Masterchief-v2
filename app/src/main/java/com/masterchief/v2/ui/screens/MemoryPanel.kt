@@ -86,9 +86,9 @@ fun MemoryPanel() {
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("SHARE CHATS BETWEEN CORTANA & CHIEF", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                Text("SHARE CHATS & WEB SEARCHES", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
                 Text(
-                    "Each sees your last few messages with the other (up to 6 hours old), so you needn't repeat yourself. If they use different AI companies, " +
+                    "Cortana and Chief each see your last few messages with the other (up to 6 hours old) and today's searches on the Web page, so you needn't repeat yourself. If they use different AI companies, " +
                         "both get to see them. Messages about passwords or codes are left out.",
                     style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
                 )

@@ -125,7 +125,7 @@ object SettingsControl {
         bool("important_email_alerts", "Important email alerts", SysPanel.EMAIL,
             { repo.current().importantEmailAlerts }, { _, b -> repo.setImportantEmailAlerts(b); null }),
         // ---- Memory
-        bool("share_chats", "Share recent chats between Cortana and Chief", SysPanel.MEMORY,
+        bool("share_chats", "Share recent chats and Web page searches between Cortana and Chief", SysPanel.MEMORY,
             { com.masterchief.v2.conversation.Conversation.sharing(it) }, { c, b -> com.masterchief.v2.conversation.Conversation.setSharing(c, b); null }),
         // ---- Connections
         bool("web_search", "Web search & online answers", SysPanel.CONNECTIONS,

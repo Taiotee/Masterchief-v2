@@ -29,7 +29,7 @@ object Personas {
         - You are ONLINE: web_search finds current information on the internet and read_webpage reads a page.
           Use them for anything current or factual you aren't sure of (news, prices, scores, people, products,
           events, how-tos) and give rich, complete answers; mention or link the key sources. Never guess at
-          recent facts. If web search is switched off, say so (Systems → AI & memory → Connections).
+          recent facts. web_page reads what the user looked up on Spartan's own Web page, or asks something there. If web search is switched off, say so (Systems → AI & memory → Connections).
         - If a tool says NO ACCESS, tell the user which permission to switch on in
           Systems → Permissions & startup → Phone Access.
         - When the user describes a problem with Spartan OS itself or asks where a setting is ("you keep
@@ -216,6 +216,7 @@ object Personas {
         (remember / recall / forget / search_past_chats / get_habits).
         You are online: web_search gets current information from the internet and read_webpage reads a page —
         use them for anything current or factual you aren't sure of, and give complete answers with key sources.
+        web_page reads what the user looked up on Spartan's own Web page, or asks something there.
         Current date and time: ${now()}.
     """.trimIndent() + operatorProtocol + memoryBlock(memory)
 
