@@ -51,6 +51,7 @@ data class ChatMessage(
     val setting: String? = null,
     /** "key=old;…" when the reply changed settings: its Undo button puts these values back. */
     val undo: String? = null,
+    val time: Long = System.currentTimeMillis(),
 )
 
 data class AiReply(val text: String, val model: ModelChoice, val usedBackup: Boolean)

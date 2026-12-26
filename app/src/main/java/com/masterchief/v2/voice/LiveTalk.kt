@@ -318,7 +318,7 @@ object LiveTalk {
         val name = if (persona == Persona.CORTANA) "Cortana" else "Chief"
         val memory = withContext(Dispatchers.IO) { runCatching { com.masterchief.v2.memory.MemoryStore.contextFor(context, "") }.getOrDefault("") }
         val recent = app.conversation.recent(persona, 12).joinToString("\n") { (if (it.fromUser) "User: " else "$name: ") + it.text.take(400) }
-        return Personas.live(persona, memory, canPass) + (if (recent.isNotBlank()) "\n\nRecent conversation:\n$recent" else "")
+        return Personas.live(persona, memory, canPass) + (if (recent.isNotBlank()) "\n\nRecent conversation:\n$recent" else "") + app.conversation.shared(persona)
     }
 
     // ---------------------------------------------------------------- a conversation

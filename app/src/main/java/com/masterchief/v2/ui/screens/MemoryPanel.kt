@@ -45,6 +45,7 @@ fun MemoryPanel() {
     val context = LocalContext.current
     val version by MemoryStore.version.collectAsState()
     var query by remember { mutableStateOf("") }
+    var share by remember { mutableStateOf(com.masterchief.v2.conversation.Conversation.sharing(context)) }
     var learn by remember { mutableStateOf(Learner.enabled(context)) }
     var adding by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Long?>(null) }
@@ -79,6 +80,21 @@ fun MemoryPanel() {
             }
             Switch(
                 checked = learn, onCheckedChange = { learn = it; Learner.setEnabled(context, it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Spartan.Holo.copy(alpha = 0.5f), checkedThumbColor = Spartan.Holo)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("SHARE CHATS BETWEEN CORTANA & CHIEF", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
+                Text(
+                    "Each sees your last few messages with the other (up to 6 hours old), so you needn't repeat yourself. If they use different AI companies, " +
+                        "both get to see them. Messages about passwords or codes are left out.",
+                    style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+                )
+            }
+            Switch(
+                checked = share, onCheckedChange = { share = it; com.masterchief.v2.conversation.Conversation.setSharing(context, it) },
                 colors = SwitchDefaults.colors(checkedTrackColor = Spartan.Holo.copy(alpha = 0.5f), checkedThumbColor = Spartan.Holo)
             )
         }
@@ -137,7 +153,11 @@ fun MemoryPanel() {
                 guarded("Erase everything Cortana remembers") { MemoryStore.eraseAll(context) }
             }
             HoloButton("Erase chat history", Modifier.weight(1f), accent = Spartan.Danger) {
-                guarded("Erase all past conversations") { MemoryStore.eraseChats(context) }
+                guarded("Erase all past conversations") {
+                    MemoryStore.eraseChats(context)
+                    // the open chats too, or they would still go to the AI until the next start
+                    com.masterchief.v2.conversation.Persona.entries.forEach { com.masterchief.v2.SpartanApp.instance.conversation.clear(it) }
+                }
             }
         }
     }

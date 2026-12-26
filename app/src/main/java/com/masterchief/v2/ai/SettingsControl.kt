@@ -124,6 +124,9 @@ object SettingsControl {
             { AutoPrefs.smartReminders(it) }, { c, b -> AutoPrefs.setSmartReminders(c, b); null }),
         bool("important_email_alerts", "Important email alerts", SysPanel.EMAIL,
             { repo.current().importantEmailAlerts }, { _, b -> repo.setImportantEmailAlerts(b); null }),
+        // ---- Memory
+        bool("share_chats", "Share recent chats between Cortana and Chief", SysPanel.MEMORY,
+            { com.masterchief.v2.conversation.Conversation.sharing(it) }, { c, b -> com.masterchief.v2.conversation.Conversation.setSharing(c, b); null }),
         // ---- Connections
         bool("web_search", "Web search & online answers", SysPanel.CONNECTIONS,
             { ApiSwitch.on(ApiSwitch.Api.WEB) }, { _, b -> ApiSwitch.set(ApiSwitch.Api.WEB, b); null }),

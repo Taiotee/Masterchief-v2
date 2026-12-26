@@ -157,10 +157,10 @@ object MemoryStore {
 
     fun recentMessages(context: Context, persona: String, n: Int): List<ChatMessage> = runCatching {
         db(context).readableDatabase.rawQuery(
-            "SELECT user, text, meta, images FROM chat WHERE persona = ? ORDER BY id DESC LIMIT $n", arrayOf(persona)
+            "SELECT user, text, meta, images, time FROM chat WHERE persona = ? ORDER BY id DESC LIMIT $n", arrayOf(persona)
         ).use { c ->
             buildList {
-                while (c.moveToNext()) add(ChatMessage(c.getInt(0) == 1, c.getString(1).orEmpty(), c.getString(2), c.getString(3).orEmpty().split('\n').filter { it.isNotBlank() }))
+                while (c.moveToNext()) add(ChatMessage(c.getInt(0) == 1, c.getString(1).orEmpty(), c.getString(2), c.getString(3).orEmpty().split('\n').filter { it.isNotBlank() }, time = c.getLong(4)))
             }.reversed()
         }
     }.getOrDefault(emptyList())

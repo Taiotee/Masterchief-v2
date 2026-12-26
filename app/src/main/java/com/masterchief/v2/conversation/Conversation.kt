@@ -95,6 +95,17 @@ class Conversation(
     fun recent(p: Persona, n: Int): List<ChatMessage> =
         flows.getValue(p).value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(n)
 
+    /** What was recently said in the chat with the other one, for [p]'s instructions; "" when sharing is off. */
+    fun shared(p: Persona): String {
+        if (!sharing(appContext)) return ""
+        val other = if (p == Persona.CORTANA) Persona.CHIEF else Persona.CORTANA
+        val lines = flows.getValue(other).value.messages.takeLast(40)
+            // the live voice's own "done" or "I can't" is not what happened
+            .filterNot { !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
+            .map { SharedChat.Line(it.fromUser, it.text, it.time, when (it.meta) { ERROR -> SharedChat.Kind.FAILED; NOTE -> SharedChat.Kind.STATUS; else -> SharedChat.Kind.TALK }) }
+        return SharedChat.block(lines, if (other == Persona.CORTANA) "Cortana" else "Master Chief", System.currentTimeMillis())
+    }
+
     /** A finished exchange from live voice mode (it was already answered out loud): adds it to the chat and memory. */
     fun record(p: Persona, user: String, reply: String, tag: String) {
         val add = buildList {
@@ -260,7 +271,7 @@ class Conversation(
             if (item.calledOff) return@withLock STOPPED to false
             if (withTimeoutOrNull(4 * 60_000L) { flows.getValue(p).first { !it.busy } } == null) "I was busy with something else the whole time." to false
             else if (item.calledOff) STOPPED to false
-            else answer(p, text, null).let { o -> MessageGate.notHeard(); flows.getValue(p).update { it.copy(holo = HoloState.IDLE) }; o.text to o.ok }
+            else answer(p, text, null, alone = true).let { o -> MessageGate.notHeard(); flows.getValue(p).update { it.copy(holo = HoloState.IDLE) }; o.text to o.ok }
         }
     }
 
@@ -311,7 +322,7 @@ class Conversation(
      * Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked.
      * [teach]: these are the user's own words, so Spartan may remember a simple action that worked.
      */
-    private suspend fun answer(p: Persona, text: String, understood: String?, teach: Boolean = false): Outcome {
+    private suspend fun answer(p: Persona, text: String, understood: String?, teach: Boolean = false, alone: Boolean = false): Outcome {
         val spoken = understood != null
         val control = JobControl(if (spoken) FIRST_ANSWER_MS else null)
         val f = flows.getValue(p)
@@ -341,11 +352,13 @@ class Conversation(
         return try {
             val memory = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { MemoryStore.contextFor(appContext, text) }.getOrDefault("") } +
                 runCatching { com.masterchief.v2.skills.Skills.context(appContext) }.getOrDefault("")
+            // what was just said to the other one; a scheduled job does only its own steps
+            val shared = if (alone) "" else shared(p)
             needsNet = router.needsInternet(if (p == Persona.CORTANA && !spoken) Role.CORTANA else Role.CHIEF)
             val reply = kotlinx.coroutines.withContext(control) { when {
-                understood != null -> router.chat(Role.CHIEF, Personas.chief(memory) + Personas.spokenOrder(p, understood), history, kit)
-                p == Persona.CORTANA -> router.chat(Role.CORTANA, Personas.cortana(memory), history, kit)
-                else -> router.chat(Role.CHIEF, Personas.chief(memory), history, kit)
+                understood != null -> router.chat(Role.CHIEF, Personas.chief(memory) + shared + Personas.spokenOrder(p, understood), history, kit)
+                p == Persona.CORTANA -> router.chat(Role.CORTANA, Personas.cortana(memory) + shared, history, kit)
+                else -> router.chat(Role.CHIEF, Personas.chief(memory) + shared, history, kit)
             } }
             val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") + (if (spoken) " · voice order" else "") +
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")
@@ -399,6 +412,10 @@ class Conversation(
     }
 
     companion object {
+        /** May Cortana and Chief see the user's recent chat with each other? The switch is in AI & memory → Memory. */
+        fun sharing(c: android.content.Context) = c.getSharedPreferences("memory_prefs", 0).getBoolean("share_chats", true)
+        fun setSharing(c: android.content.Context, on: Boolean) = c.getSharedPreferences("memory_prefs", 0).edit().putBoolean("share_chats", on).apply()
+
         const val ERROR = "error"
         const val NOTE = "status"
         /** Tag on answers Spartan gives itself, without the AI. */
