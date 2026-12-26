@@ -18,52 +18,104 @@ internal object SkillRules {
         data class AlreadyOn(val id: Long) : Decision
         /** Sounded like agreement, but not clear enough. */
         data class Unclear(val id: Long) : Decision
+        /** Several are waiting, and it could be any of them. */
+        data object Which : Decision
     }
 
     private const val LEAD = "^(?:(?:hey|hi|ok|okay|yes|yeah|yep|sure|right|alright|please|and|so|go ahead and|cortana|master chief|chief) )*"
-    private val APPROVE = Regex(LEAD + "(?:i (?:do |now |hereby |fully )?)?(?:approved?|activate|authori[sz]ed?)(?: of)?(?: (.*))?$")
+    private val APPROVE = Regex(LEAD + "(?:i (?:do |now |hereby |fully )?)?(?:approved?|approves|a prove|activate|authori[sz]ed?)(?: of)?(?: (.*))?$")
+    /** "You have my approval": the same thing, put another way. */
+    private val GIVEN = Regex(LEAD + "(?:(?:you have|you ve got|it has|this has|i give(?: you| it)?) my (?:full |clear )?approval|approval (?:given|granted))(?: (?:for|to))?(?= |$)")
+    /** "Turn on the wind down skill": wanted, but not an approval. */
+    private val TURN_ON = Regex(LEAD + "(?:(?:turn|switch) on|enable) (.+) skill$|" + LEAD + "(?:turn|switch) (.+) skill on$")
+    private val CONDITION = Regex("\\b(?:not|don t|never|but|except|if|unless|only|when|after|instead|change|without)\\b")
     private val YES = Regex(LEAD + "(?:yes|yeah|yep|ok|okay|sure|do it|go ahead|confirm|confirmed|i confirm|i agree|agreed|sounds good|that s fine|turn it on|switch it on|save it)(?: please| now)*$")
     private val PRONOUN = setOf("", "it", "this", "that", "skill", "this skill", "that skill", "the skill", "this one", "that one")
 
     fun norm(t: String) = t.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
-    /**
-     * What the user's own words mean for the skills. Only a plain, complete approval counts: an approving word plus
-     * the skill's name, or "it" right after the skill was read out. Anything added ("…but change the time") or a mere
-     * "yes" never switches a skill on.
-     *
-     * [readId]: the skill read out to the user recently. [readLast]: that was the last thing Spartan said.
-     * [lastSaid]: Spartan's last message, so its own voice coming back through the microphone isn't taken for the user.
-     */
-    fun decide(said: String, skills: List<Item>, readId: Long?, readLast: Boolean, lastSaid: String): Decision {
-        val t = norm(said)
-        val read = skills.firstOrNull { it.id == readId && !it.approved }
-        val m = APPROVE.find(t)
-        if (m == null) return if (read != null && readLast && YES.matches(t)) Decision.Unclear(read.id) else Decision.None
-        val target = m.groupValues[1].replace(Regex("(?: (?:please|now|thanks|thank you|for me|cortana|chief))+$"), "").trim()
-            .let { if (it in setOf("please", "now")) "" else it }
-        val bare = target.replace(Regex("^(?:(?:the|my|skill|new|called|named) )+"), "").replace(Regex(" skill$"), "")
-        fun key(s: String) = norm(s).replace(" ", "")
-        val hit = when {
-            target in PRONOUN -> read?.takeIf { readLast } ?: return Decision.None
-            else -> skills.filter { s -> listOf(target, bare).any { it.isNotBlank() && (key(it) == key(s.name) || key(it) == key(s.trigger)) } }
-                .let { l -> l.singleOrNull() ?: l.singleOrNull { key(it.name) == key(bare) } }
-                ?: return if (read != null && readLast && target.split(' ').size <= 4) Decision.Unclear(read.id) else Decision.None
+    private fun plain(said: String) = norm(said).let { t -> GIVEN.find(t)?.let { "approve" + t.substring(it.range.last + 1) } ?: t }
+    private fun key(s: String) = norm(s).replace(" ", "")
+    private fun digits(s: String) = s.filter { it.isDigit() }
+
+    /** 1 = the same letters, 0 = nothing alike. */
+    private fun alike(a: String, b: String): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        var row = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val next = IntArray(b.length + 1); next[0] = i
+            for (j in 1..b.length) next[j] = minOf(next[j - 1] + 1, row[j] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            row = next
         }
-        if (hit.approved) return Decision.AlreadyOn(hit.id)
-        if (said.trim().endsWith("?")) return Decision.Unclear(hit.id)
-        if ((" " + norm(lastSaid) + " ").contains(" $t ")) return Decision.Unclear(hit.id)
-        return if (hit.id == read?.id) Decision.Approve(hit.id) else Decision.ReadFirst(hit.id)
+        return 1 - row[b.length].toDouble() / maxOf(a.length, b.length)
     }
 
-    /** Sounds like someone approving something (used when only the live voice's rewording is available). */
-    fun soundsLikeApproval(t: String) = APPROVE.containsMatchIn(norm(t))
+    /** The one skill meant by [target]: by its name or phrase, else a slightly misheard or shortened name. */
+    private fun named(target: String, skills: List<Item>): Item? {
+        val bare = target.replace(Regex("^(?:(?:the|my|skill|new|called|named) )+"), "").replace(Regex(" skill$"), "")
+        val said = listOf(target, bare).map { key(it) }.filter { it.isNotEmpty() }
+        skills.filter { key(it.name) in said || key(it.trigger) in said }.let { l ->
+            if (l.isNotEmpty()) return l.singleOrNull() ?: l.singleOrNull { key(it.name) == key(bare) }
+        }
+        if (CONDITION.containsMatchIn(bare)) return null
+        val words = bare.split(' ').filter { it.length > 2 }
+        return skills.filter { s ->
+            val name = norm(s.name)
+            digits(name) == digits(bare) && (alike(key(name), key(bare)) >= 0.8 || (words.isNotEmpty() && bare.split(' ').all { it in name.split(' ') }))
+        }.singleOrNull()
+    }
+
+    /**
+     * What the user's own words mean for the skills. Only a plain, complete approval counts: an approving word, alone or
+     * with "it" right after the skill was read out, or with the skill's name. Anything added ("…but change the time") or
+     * a mere "yes" never switches a skill on. When it isn't clear that the user has heard what the skill does, it is read out
+     * (again): that is always safe, and never leaves them with nothing but the button.
+     *
+     * [readId]: the skill read out to the user recently. [readLast]: they have said nothing else since.
+     * [lastSaid]: what Spartan said last, so its own voice coming back through the microphone isn't taken for the user.
+     * [other]: something else is waiting for an approval too, so "approve" alone may be about that.
+     */
+    fun decide(said: String, skills: List<Item>, readId: Long?, readLast: Boolean, lastSaid: String, other: Boolean = false): Decision {
+        val t = plain(said)
+        val waiting = skills.filter { !it.approved }
+        val read = waiting.firstOrNull { it.id == readId }
+        val m = APPROVE.find(t)
+        if (m == null) {
+            TURN_ON.find(t)?.let { on -> named(on.groupValues.drop(1).first { it.isNotEmpty() }, waiting) }
+                ?.let { return if (it.id == read?.id && readLast) Decision.Unclear(it.id) else Decision.ReadFirst(it.id) }
+            return if (read != null && readLast && YES.matches(t)) Decision.Unclear(read.id) else Decision.None
+        }
+        val target = m.groupValues[1].replace(Regex("(?: (?:please|now|thanks|thank you|for me|cortana|chief))+$"), "").trim()
+            .let { if (it in setOf("please", "now", "cortana", "chief", "thanks", "thank you")) "" else it }
+        val hit = if (target in PRONOUN) when {
+            read != null && readLast -> read
+            other && "skill" !in target -> return Decision.None
+            read != null -> read.also { return Decision.ReadFirst(it.id) }
+            "skill" !in target && "activate" in t -> return Decision.None
+            waiting.size == 1 -> waiting[0]
+            waiting.size > 1 -> return Decision.Which
+            else -> return Decision.None
+        } else named(target, skills)
+            ?: return if (read != null && readLast && target.split(' ').size <= 4) Decision.Unclear(read.id) else Decision.None
+        if (hit.approved) return Decision.AlreadyOn(hit.id)
+        if (hit.id != read?.id) return Decision.ReadFirst(hit.id)
+        if (said.trim().endsWith("?")) return Decision.Unclear(hit.id)
+        if ((" " + norm(lastSaid) + " ").contains(" ${norm(said)} ")) return Decision.Unclear(hit.id)
+        return Decision.Approve(hit.id)
+    }
+
+    /** Sounds like someone approving something. */
+    fun soundsLikeApproval(t: String) = APPROVE.containsMatchIn(plain(t))
+
+    /** Asks for the approval. Never with the approving words themselves: hearing its own voice, Spartan ignores what it just said. */
+    const val HOW = "To switch it on, give me your approval."
+    const val ASK = "Nothing is switched on yet. A yes isn't enough for a skill: tell me clearly that it has your approval."
 
     /** Read out by Spartan itself, from the saved skill, so the user approves what will really run. Avoids the approving phrases. */
     fun readBack(name: String, trigger: String, steps: List<String>, whenText: String?): String =
         "New skill: “$name”. " + (if (whenText != null) "It runs by itself $whenText. " else "It runs when you say “$trigger”. ") +
             "It will: " + steps.mapIndexed { i, s -> "${i + 1}, ${s.trim().trimEnd('.')}" }.joinToString("; ") + ". " +
-            "It's off for now. To switch it on, tell me you approve."
+            "It's off for now. " + HOW
 
     // ---------------------------------------------------------------- when it runs
 

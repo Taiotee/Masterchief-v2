@@ -139,7 +139,11 @@ object Skills {
 
     fun run(c: Context, which: String): String {
         val s = find(c, which) ?: return "No skill matches “$which”. Skills: ${all(c).joinToString { it.name }.ifEmpty { "none" }}"
-        if (!s.approved) return "The skill “${s.name}” hasn't been approved yet. Tell the user to say or type: approve ${s.name}. You can't approve it."
+        if (!s.approved) {
+            SkillApproval.drafted(s.id)
+            return "The skill “${s.name}” isn't approved yet, so nothing was run. Spartan now reads it to the user and takes their spoken approval itself, right after " +
+                "your reply. Reply with one short sentence at most, don't ask for approval, and don't send them to a button or to Systems."
+        }
         update(c, s.id) { it.copy(lastRun = System.currentTimeMillis()) }
         return "RUN SKILL “${s.name}” — carry out these steps now, in order, with your tools, then report briefly:\n" +
             s.steps.mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n")

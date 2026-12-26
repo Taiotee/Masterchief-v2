@@ -37,12 +37,13 @@ object SkillApproval {
         return readText
     }
 
-    /** Spartan's answer if [said] is about approving a skill, or null to carry on as normal. */
-    fun handle(c: Context, said: String, lastSaid: String): String? {
+    /** Spartan's answer if [said] is about approving a skill, or null to carry on as normal. [since]: what Spartan said since the user last spoke. */
+    fun handle(c: Context, said: String, since: List<String>): String? {
         val skills = Skills.all(c)
         if (skills.isEmpty()) return null
         val fresh = readId.takeIf { System.currentTimeMillis() - readAt < FRESH_MS }
-        val d = SkillRules.decide(said, skills.map { SkillRules.Item(it.id, it.name, it.trigger, it.approved) }, fresh, isReadBack(lastSaid) || lastSaid == ASK || lastSaid == LOCKED, lastSaid)
+        val d = SkillRules.decide(said, skills.map { SkillRules.Item(it.id, it.name, it.trigger, it.approved) }, fresh, since.any { awaits(it) }, since.joinToString(" "),
+            other = com.masterchief.v2.actions.Approvals.items.value.any { it.state == com.masterchief.v2.actions.Approvals.State.WAITING })
         if (d == SkillRules.Decision.None) return null
         if (d !is SkillRules.Decision.AlreadyOn && c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true)
             return LOCKED
@@ -61,14 +62,21 @@ object SkillApproval {
             is SkillRules.Decision.ReadFirst -> Skills.byId(c, d.id)?.let { read(it) }
             is SkillRules.Decision.AlreadyOn -> "“${Skills.byId(c, d.id)?.name}” is already on."
             is SkillRules.Decision.Unclear -> ASK
+            SkillRules.Decision.Which -> "These skills are waiting: ${skills.filter { !it.approved }.joinToString { "“${it.name}”" }}. Tell me which one, by name, and I'll read it to you."
             SkillRules.Decision.None -> null
         }
     }
+
+    /** Was [text] Spartan waiting for an approval? The microphone then stays open for the answer. */
+    fun awaits(text: String) = isReadBack(text) || text == ASK || text == LOCKED
+
+    /** These words may be about a skill that is waiting: they are Spartan's to deal with, never the live voice's. */
+    fun answeredBy(c: Context, said: String) = SkillRules.soundsLikeApproval(said) && Skills.all(c).any { !it.approved }
 
     /** The live voice only gave its own wording, not the user's words. */
     fun unheard(understood: String): String? =
         if (SkillRules.soundsLikeApproval(understood) && readId > 0 && System.currentTimeMillis() - readAt < FRESH_MS) ASK else null
 
     private const val LOCKED = "Unlock your phone first, then tell me again. I don't switch skills on while it's locked."
-    private const val ASK = "Nothing is switched on yet. I need to hear the word approve from you, along with the skill's name."
+    private const val ASK = SkillRules.ASK
 }

@@ -21,12 +21,14 @@ class SkillRulesTest {
     @Test fun clearApprovalSwitchesItOn() = listOf(
         "Approve Wind Down", "I approve it.", "Yes, I approve", "Approved", "Okay Cortana, approve the wind down skill please",
         "I approve the skill called Wind Down", "Activate winddown", "Yes, approve it", "I authorise it", "approve time for bed",
+        "approve", "Approve.", "I approve", "Approve please", "You have my approval", "It has my approval", "I give you my approval for wind down", "approve wine down", "Approve the wind skill",
     ).forEach { assertEquals(it, Decision.Approve(1), say(it)) }
 
     @Test fun anythingLessDoesNot() = listOf(
         "Yes", "Okay", "Go ahead", "Do it", "I don't approve it", "Do not approve wind down", "Approve wind down but change the time to 9",
         "Approve wind down?", "Don't activate it", "Should I approve it", "I approve of wind down only on weekdays", "No", "He said approve it",
-        "Approve all of them", "Approve the email", "Tell me you approve", "approve",
+        "Approve all of them", "Approve the email", "Tell me you approve", "You don't have my approval", "You have my approval if it rains",
+        "Turn on the wind down skill", "Approve wind down at 9", "Approve not wind down",
     ).forEach { assertFalse(it, say(it) is Decision.Approve) }
 
     @Test fun plainYesAsksForTheWord() = assertEquals(Decision.Unclear(1), say("Yes please"))
@@ -34,13 +36,25 @@ class SkillRulesTest {
     @Test fun itMustHaveBeenReadOut() {
         assertEquals(Decision.ReadFirst(2), say("Approve noon report"))
         assertEquals(Decision.ReadFirst(1), say("Approve wind down", read = null, last = false))
-        assertEquals("'it' could be something else by now", Decision.None, say("Approve it", last = false, lastSaid = "Draft ready."))
+        assertEquals("'it' could be something else by now, so it is read out again", Decision.ReadFirst(1), say("Approve it", last = false, lastSaid = "Draft ready."))
+        assertEquals(Decision.None, SkillRules.decide("Approve it", all, 1, false, "Draft ready.", other = true))
+        assertEquals(Decision.ReadFirst(1), SkillRules.decide("Approve", listOf(wind, on), null, false, "Good morning."))
+        assertEquals(Decision.Which, SkillRules.decide("Approve the skill", all, null, false, "Good morning."))
+        assertEquals(Decision.ReadFirst(1), say("Turn on the wind down skill", read = null, last = false))
+        // the AI told the user what to say: repeating it must not lead nowhere
+        assertEquals(Decision.ReadFirst(1), say("approve wind down", read = null, last = false, lastSaid = "Say approve wind down"))
         assertEquals(Decision.Approve(1), say("Approve wind down", last = false, lastSaid = "It's 20 degrees."))
     }
 
     @Test fun spartansOwnVoiceIsNotApproval() {
         assertFalse(say("approve wind down", lastSaid = "Say approve wind down to switch it on") is Decision.Approve)
         assertFalse("the read-out itself", SkillRules.decide(back, all, 1, true, back) is Decision.Approve)
+    }
+
+    /** Whatever Spartan says while it waits, the shortest approval must still work afterwards. */
+    @Test fun neverAsksWithTheWordItThenIgnores() {
+        for (said in listOf(back, SkillRules.ASK, SkillRules.HOW)) for (w in listOf("Approve", "Approved", "I approve", "Approve it", "Yes, I approve", "Approve wind down"))
+            assertEquals("$said / $w", Decision.Approve(1), say(w, lastSaid = said))
     }
 
     @Test fun otherTalkIsLeftAlone() {

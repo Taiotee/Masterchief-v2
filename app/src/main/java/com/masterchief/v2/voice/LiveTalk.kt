@@ -584,7 +584,7 @@ object LiveTalk {
                 note("Operator: ${report.replace('\n', ' ').take(160)}")
                 // nothing to say: it was stopped, or a later report covers it
                 if (report.isNotBlank() && report != com.masterchief.v2.conversation.Conversation.STOPPED) {
-                    answering = Orders.asksBack(report)
+                    answering = Orders.asksBack(report) || com.masterchief.v2.skills.SkillApproval.awaits(report)
                     tell(order, report)
                 }
                 orders -= item
@@ -628,7 +628,8 @@ object LiveTalk {
                     !com.masterchief.v2.skills.SkillRules.soundsLikeApproval(u)) return
                 // "yes", "no" or "read it again" to a message that was read out is Spartan's to deal with, never Gemini's
                 val aboutMessage = (answering || Orders.isStop(u)) && com.masterchief.v2.messages.MessageGate.answeredBy(u)
-                if (aboutMessage || (finished && !bye && Orders.missed(u, r, answering))) {
+                val aboutSkill = com.masterchief.v2.skills.SkillApproval.answeredBy(app, u)
+                if (aboutMessage || aboutSkill || (finished && !bye && Orders.missed(u, r, answering))) {
                     note("Gemini didn't pass that on (it said “${r.take(80)}”), so Spartan did")
                     give(u, "")
                     return

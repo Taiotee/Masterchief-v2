@@ -88,8 +88,8 @@ object MessageGate {
 
     private fun pending(): Draft? = waiting().firstOrNull { it.id == current && System.currentTimeMillis() - askedAt < FRESH_MS }
 
-    /** How long to keep listening after [reply]: a read-out always waits for the answer. */
-    fun followUp(reply: String, seconds: Int): Int = if (isReadOut(reply)) maxOf(seconds, 10) else seconds
+    /** How long to keep listening after [reply]: a read-out (of a message or a skill) always waits for the answer. */
+    fun followUp(reply: String, seconds: Int): Int = if (isReadOut(reply) || com.masterchief.v2.skills.SkillApproval.awaits(reply)) maxOf(seconds, 10) else seconds
 
     class Answer(val reply: String, val then: String?)
 

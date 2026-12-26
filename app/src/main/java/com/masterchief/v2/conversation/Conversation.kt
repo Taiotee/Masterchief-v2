@@ -292,7 +292,8 @@ class Conversation(
         }
         // answered here, because the AI can't be reached when it matters
         if (NetRules.asks(text)) return NetHealth.report(NetHealth.test()).let { say(p, text, it); Own(it) }
-        com.masterchief.v2.skills.SkillApproval.handle(appContext, text, last)?.let { reply ->
+        val since = flows.getValue(p).value.messages.takeLastWhile { !it.fromUser }.filter { it.meta != NOTE && it.meta != ERROR }.map { it.text }
+        com.masterchief.v2.skills.SkillApproval.handle(appContext, text, since)?.let { reply ->
             say(p, text, reply, "Spartan OS · skill approval")
             return Own(reply)
         }
