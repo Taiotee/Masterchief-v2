@@ -282,7 +282,7 @@ private fun CarePanel(accent: androidx.compose.ui.graphics.Color, tick: Int) {
             "For this, your chats with Spartan, memory, calendar, and who or what notified you go to your online AI. Health, money and what people wrote to you are left out.",
         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
     )
-    key(change, tick) {
+    androidx.compose.runtime.key(change, tick) {
         AutoToggle("Bring things up", "Needs “Proactive nudges” to be on too.", care.on(c)) { care.setOn(c, it); change++ }
         AutoToggle("Look at my email for this", "Only sender and subject of emails that look like bookings, deliveries or plans.", care.email(c)) { care.setEmail(c, it); change++ }
         AutoToggle("Use my rough area", "The part of town you're in, to look up places and weather near you. Never your address.", care.area(c)) {
