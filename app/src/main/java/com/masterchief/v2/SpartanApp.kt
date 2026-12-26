@@ -38,6 +38,7 @@ class SpartanApp : Application() {
         runCatching { com.masterchief.v2.auto.Reminders.rescheduleAll(this) }
         runCatching { com.masterchief.v2.auto.Routines.schedule(this) }
         runCatching { com.masterchief.v2.auto.Proactive.schedule(this) }
+        runCatching { com.masterchief.v2.drive.Parking.arm(this) }
         runCatching { com.masterchief.v2.update.Updater.schedule(this) }
         runCatching { com.masterchief.v2.skills.Skills.schedule(this) }
         runCatching { com.masterchief.v2.update.CrashWatch.checkOnStart(this) }

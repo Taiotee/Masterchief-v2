@@ -101,6 +101,7 @@ dependencies {
     // Offline wake word ("Cortana" / "Chief")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     implementation("com.google.android.gms:play-services-mlkit-image-labeling:16.0.8")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")

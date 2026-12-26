@@ -1,0 +1,134 @@
+package com.masterchief.v2.drive
+
+import kotlin.math.ceil
+
+/**
+ * What may be said about parking somewhere, and when to warn. A wrong "it's free" costs the user a fine, so free is only
+ * said with words from a source to show for it, and anything doubtful sends them to the sign. No Android code:
+ * ParkRulesTest checks it on every build.
+ */
+internal object ParkRules {
+    enum class Kind { FREE, LIMITED, PAID, UNKNOWN }
+    /** [freeMin]: free time, or the longest stay. [price]: in the source's words. [from]: who says so. */
+    data class Rules(val kind: Kind, val freeMin: Int? = null, val price: String = "", val from: String = "", val note: String = "")
+    /** A car park or parking street from the map. [meters] from the phone. */
+    data class Place(val name: String, val street: Boolean, val fee: String?, val maxstay: String?, val access: String?, val operator: String?, val website: String?, val meters: Int, val charge: String? = null)
+
+    const val MIN = 60_000L
+    /** Cameras count from the entrance, and noticing takes a moment: the time is counted from this much earlier. */
+    const val EARLY = 5 * MIN
+
+    // ---------------------------------------------------------------- reading tags and words
+
+    /** "2 hours", "1.5 hr", "90 minutes", "1h30", "02:00", "2 days". Null: no limit, or not understood. */
+    fun minutes(t: String?): Int? {
+        val s = t.orEmpty().lowercase().replace("one", "1").replace("two", "2").replace("three", "3").replace("four", "4").replace("half an hour", "30 min").replace("an hour", "1 hour").trim()
+        Regex("^(\\d{1,2}):(\\d{2})$").find(s)?.let { return (it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()).takeIf { m -> m > 0 } }
+        var sum = 0.0; var hit = false
+        for (m in Regex("(\\d+(?:\\.\\d+)?)\\s*-?\\s*(days?|hours?|hrs?|hr|h|minutes?|mins?|min|m)(?![a-z])").findAll(s)) {
+            val n = m.groupValues[1].toDouble(); hit = true
+            sum += when (m.groupValues[2][0]) { 'd' -> n * 1440; 'h' -> n * 60; else -> n }
+            if (Regex("(\\d+)h(\\d{2})\\b").find(s)?.also { x -> sum = x.groupValues[1].toDouble() * 60 + x.groupValues[2].toDouble() } != null) break
+        }
+        return if (hit) sum.toInt().takeIf { it in 5..20_160 } else null
+    }
+
+    /** The one the user is most likely in: a car park they're in or next to, before a street. Private ones aren't theirs to be told about. */
+    fun pick(all: List<Place>): Place? = all.filter { it.access !in setOf("private", "no", "permit", "employees", "residents") && it.meters <= if (it.street) 25 else 70 }
+        .minByOrNull { it.meters + (if (it.street) 40 else 0) - (if (it.name.isNotBlank()) 15 else 0) }
+
+    fun fromMap(p: Place): Rules {
+        val stay = minutes(p.maxstay)
+        val by = "the public map"
+        return when {
+            p.fee == null -> if (stay != null) Rules(Kind.UNKNOWN, stay, from = by, note = "longest stay ${span(stay)}") else Rules(Kind.UNKNOWN)
+            p.fee == "no" -> if (stay != null) Rules(Kind.LIMITED, stay, from = by) else Rules(Kind.FREE, from = by)
+            p.fee == "yes" -> Rules(Kind.PAID, price = p.charge.orEmpty().take(60), from = by)
+            else -> Rules(Kind.PAID, from = by, note = "at some times only: ${p.fee.take(60)}")   // e.g. "Mo-Sa 08:00-18:00"
+        }
+    }
+
+    // ---------------------------------------------------------------- the web, with proof
+
+    private fun flat(t: String) = t.lowercase().replace(Regex("[^\\p{L}\\p{N}£$€.]+"), " ").trim()
+    /** Are these really the source's words? */
+    fun quoted(quote: String, source: String) = flat(quote).let { it.length >= 8 && it in flat(source) }
+
+    private val FREE = Regex("\\bfree\\b|no charge|without charge|free of charge", RegexOption.IGNORE_CASE)
+    private val NOT_FREE = Regex("\\bnot free\\b|free (?:wi-?fi|delivery|entry|app|to download)|no free|blue badge|disabled|electric|\\bev\\b|charging|customers? only|with (?:a )?purchase|members?|permit", RegexOption.IGNORE_CASE)
+
+    /** What the AI read on a page, kept only as far as its quote carries it. [source]: the page's text. */
+    fun fromWeb(kind: String?, minutes: Int?, price: String?, quote: String?, source: String, host: String): Rules {
+        val q = quote.orEmpty()
+        if (!quoted(q, source)) return Rules(Kind.UNKNOWN)
+        return when (kind?.uppercase()) {
+            "PAID" -> Rules(Kind.PAID, price = price.orEmpty().take(80).takeIf { p -> Regex("\\d+(?:\\.\\d+)?").findAll(p).all { it.value in source } }.orEmpty(), from = host)
+            "LIMITED" -> { val m = minutes(q); if (m != null && FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && (minutes == null || minutes == m)) Rules(Kind.LIMITED, m, from = host) else Rules(Kind.UNKNOWN) }
+            "FREE" -> if (FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && minutes(q) == null) Rules(Kind.FREE, from = host) else Rules(Kind.UNKNOWN)
+            else -> Rules(Kind.UNKNOWN)
+        }
+    }
+
+    /** Map and web together. When they contradict each other about being free, neither is believed. */
+    fun both(map: Rules, web: Rules): Rules = when {
+        web.kind == Kind.UNKNOWN -> map
+        map.kind == Kind.UNKNOWN -> web.copy(freeMin = web.freeMin ?: map.freeMin.takeIf { web.kind == Kind.FREE }, kind = if (web.kind == Kind.FREE && map.freeMin != null) Kind.LIMITED else web.kind)
+        map.kind == Kind.PAID && web.kind == Kind.FREE || map.kind == Kind.FREE && web.kind == Kind.PAID ->
+            Rules(Kind.UNKNOWN, note = "${if (map.kind == Kind.FREE) map.from else web.from} says it's free, ${if (map.kind == Kind.PAID) map.from else web.from} says it's paid")
+        map.kind == Kind.LIMITED && web.kind == Kind.LIMITED -> if ((map.freeMin ?: 0) < (web.freeMin ?: 0)) map else web
+        map.kind == Kind.LIMITED && web.kind == Kind.FREE -> map
+        else -> web
+    }
+
+    // ---------------------------------------------------------------- telling
+
+    fun span(min: Int): String = when {
+        min < 60 -> "$min minutes"
+        min % 1440 == 0 -> if (min == 1440) "1 day" else "${min / 1440} days"
+        min % 60 == 0 -> if (min == 60) "1 hour" else "${min / 60} hours"
+        else -> "${min / 60} h ${min % 60} min"
+    }
+
+    fun tell(name: String, r: Rules, until: String?): String {
+        val at = if (name.isBlank()) "where you've parked" else name
+        return when (r.kind) {
+            Kind.FREE -> "It looks free at $at, according to ${r.from}. Have a quick look at the sign to be sure."
+            Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at, according to ${r.from}. I'm timing it${if (until != null) " until about $until" else ""}, and I'll warn you in time to walk back. Check the sign to be sure."
+            Kind.PAID -> "This is paid parking: $at, according to ${r.from}${if (r.price.isNotBlank()) " (${r.price})" else ""}${if (r.note.isNotBlank()) ", ${r.note}" else ""}. Once you've paid, tell me until when and I'll remind you."
+            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so check the sign. Tell me what it says, like “free for 2 hours”, and I'll time it."
+        }
+    }
+
+    // ---------------------------------------------------------------- timing
+
+    /** Minutes on foot over [meters] as the crow flies: streets bend, and nobody strides the whole way. */
+    fun walk(meters: Int) = ceil(meters * 1.35 / 70.0).toInt()
+
+    /** When to look how far away the user is, and when to warn them, before [end]. */
+    fun lookAt(now: Long, end: Long) = maxOf(now + MIN, end - 60 * MIN)
+    fun warnAt(now: Long, end: Long, walkMin: Int) = maxOf(now, end - maxOf(20, walkMin + 12) * MIN)
+    /** The last call: only when the first one left more than a few minutes. */
+    fun lastCall(now: Long, end: Long, walkMin: Int): Long? = (end - (walkMin + 3) * MIN).takeIf { it > now + 4 * MIN }
+
+    fun warning(now: Long, end: Long, walkMin: Int?, name: String, free: Boolean): String {
+        val left = ((end - now) / MIN).toInt()
+        val what = if (free) "free parking" else "parking"
+        val at = if (name.isBlank()) "" else " at $name"
+        if (left <= 0) return "Your $what$at has run out. ${if (walkMin != null && walkMin > 1) "You're about $walkMin minutes from the car." else "Time to move the car."}"
+        val walk = if (walkMin == null || walkMin <= 1) "" else " You're about $walkMin minutes' walk from the car" + if (walkMin + 3 >= left) ", so go now." else "."
+        return "About $left ${if (left == 1) "minute" else "minutes"} of $what left$at.$walk"
+    }
+
+    /** "until 4", "till 16:30": the next time the clock shows that. [minuteNow] and the answer are minutes of the day; the answer may run past midnight. */
+    fun until(t: String?, minuteNow: Int): Int? {
+        val m = Regex("(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm)?", RegexOption.IGNORE_CASE).find(t.orEmpty()) ?: return null
+        var h = m.groupValues[1].toInt(); val min = m.groupValues[2].toIntOrNull() ?: 0; val ap = m.groupValues[3].lowercase()
+        if (h > 23 || min > 59) return null
+        if (ap == "pm" && h < 12) h += 12
+        if (ap == "am" && h == 12) h = 0
+        var at = h * 60 + min
+        if (ap.isEmpty() && h in 1..11 && at <= minuteNow) at += 720
+        if (at <= minuteNow) at += 1440
+        return at.takeIf { it - minuteNow <= 1440 }
+    }
+}

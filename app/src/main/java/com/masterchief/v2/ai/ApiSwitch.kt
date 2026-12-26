@@ -28,6 +28,7 @@ object ApiSwitch {
         NEWS("Crypto news", "CoinDesk, Cointelegraph and Decrypt news feeds", listOf("coindesk.com", "cointelegraph.com", "decrypt.co")),
         SOLANA("Solana network", "Reading your watched wallet's balance (never sends)", listOf("api.mainnet-beta.solana.com")),
         WEATHER("Weather", "Open-Meteo forecasts", listOf("open-meteo.com")),
+        PARKING_MAP("Parking map", "OpenStreetMap: which car park you're in and its rules (gets the spot, nothing about you)", listOf("overpass-api.de")),
         GITHUB("GitHub (updates & skills)", "Checking for and downloading Spartan updates, brain and skills", listOf("github.com", "githubusercontent.com")),
         VOICE_MODELS("Offline voice model download", "One-time download of the wake-word / voice-print models", listOf("alphacephei.com")),
     }

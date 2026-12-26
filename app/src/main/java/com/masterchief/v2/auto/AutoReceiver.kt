@@ -140,6 +140,7 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { CleanupWorker.catchUp(context.applicationContext) }
         runCatching { NotificationTidy.ensureListener(context.applicationContext) }
         runCatching { Proactive.schedule(context.applicationContext) }
+        runCatching { com.masterchief.v2.drive.Parking.restore(context.applicationContext) }
         runCatching { com.masterchief.v2.finance.FinanceWorker.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.update.Updater.schedule(context.applicationContext) }
         runCatching { com.masterchief.v2.skills.Skills.schedule(context.applicationContext) }

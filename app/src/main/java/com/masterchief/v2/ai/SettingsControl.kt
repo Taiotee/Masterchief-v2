@@ -110,6 +110,9 @@ object SettingsControl {
             { com.masterchief.v2.memory.Care.email(it) }, { c, b -> com.masterchief.v2.memory.Care.setEmail(c, b); null }),
         bool("cortana_thoughts_area", "Let her use the part of town you're in for that", SysPanel.AUTO,
             { com.masterchief.v2.memory.Care.area(it) }, { c, b -> com.masterchief.v2.memory.Care.setArea(c, b); if (b && !com.masterchief.v2.phone.Where.always(c)) "Location must also be allowed all the time: Systems → Automations." else null }),
+        bool("parking", "Notice when I've parked and watch the time", SysPanel.AUTO,
+            { com.masterchief.v2.drive.Parking.on(it) }, { c, b -> com.masterchief.v2.drive.Parking.setOn(c, b)
+                if (b && com.masterchief.v2.drive.Parking.missing(c) != null) "It still needs a permission: Systems → Automations → Parking." else null }),
         bool("pocket_vibrate", "Only vibrate in my pocket (don't speak up there)", SysPanel.AUTO,
             { com.masterchief.v2.auto.Pocket.on(it) }, { c, b -> com.masterchief.v2.auto.Pocket.setOn(c, b); null }),
         bool("morning_briefing", "Daily morning briefing", SysPanel.AUTO,

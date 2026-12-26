@@ -50,6 +50,9 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- Parking: the car's Bluetooth switching off means the user has parked -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- Android 11+ package visibility: speech recogniser and text-to-speech engines -->
     <queries>
@@ -129,6 +132,15 @@
         <receiver
             android:name=".auto.AutoReceiver"
             android:exported="false" />
+
+        <receiver android:name=".drive.ParkReceiver" android:exported="false" />
+        <!-- open because the Bluetooth service sends these; Android lets nothing else send them -->
+        <receiver android:name=".drive.CarReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".auto.BootReceiver"

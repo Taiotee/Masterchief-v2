@@ -20,28 +20,33 @@ import kotlin.coroutines.resume
 internal object Where {
     private fun has(c: Context, p: String) = ContextCompat.checkSelfPermission(c, p) == PackageManager.PERMISSION_GRANTED
     fun allowed(c: Context) = has(c, Manifest.permission.ACCESS_COARSE_LOCATION) || has(c, Manifest.permission.ACCESS_FINE_LOCATION)
+    /** Android's "precise location": without it a place can be a mile or two off. */
+    fun precise(c: Context) = has(c, Manifest.permission.ACCESS_FINE_LOCATION)
     /** "Allow all the time": without it Android gives nothing while Spartan isn't on the screen. */
     fun always(c: Context) = allowed(c) && has(c, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 
-    /** A place found within the last [fresh] ms, or found now. */
+    /** A place found within the last [fresh] ms, or found now. [within]: metres it should be exact to; the best there is comes back when nothing is that exact. */
     @SuppressLint("MissingPermission")
-    suspend fun find(c: Context, fresh: Long): Location? {
+    suspend fun find(c: Context, fresh: Long, within: Float = Float.MAX_VALUE): Location? {
         if (!allowed(c)) return null
         val lm = c.getSystemService(LocationManager::class.java)
         if (!LocationManagerCompat.isLocationEnabled(lm)) return null
-        val all = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-        fun last() = (all + LocationManager.PASSIVE_PROVIDER).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
-            ?.takeIf { System.currentTimeMillis() - it.time < fresh }
-        last()?.let { return it }
+        val exact = within < 1000
+        val fused = if (android.os.Build.VERSION.SDK_INT >= 31) listOf(LocationManager.FUSED_PROVIDER) else emptyList()
+        val all = if (exact) fused + LocationManager.GPS_PROVIDER + LocationManager.NETWORK_PROVIDER else listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+        fun last() = (all + LocationManager.PASSIVE_PROVIDER).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filter { System.currentTimeMillis() - it.time < fresh }.let { l -> if (exact) l.minByOrNull { it.accuracy } else l.maxByOrNull { it.time } }
+        last()?.takeIf { it.accuracy <= within }?.let { return it }
+        var best: Location? = null
         for (p in all) {
             if (!runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)) continue
-            withTimeoutOrNull(12_000) {
+            withTimeoutOrNull(if (exact && p == LocationManager.GPS_PROVIDER) 20_000L else 12_000L) {
                 suspendCancellableCoroutine<Location?> { cont ->
                     runCatching { lm.getCurrentLocation(p, null, ContextCompat.getMainExecutor(c)) { if (cont.isActive) cont.resume(it) } }.onFailure { if (cont.isActive) cont.resume(null) }
                 }
-            }?.let { return it }
+            }?.let { l -> if (l.accuracy <= within) return l; if (best.let { it == null || l.accuracy < it.accuracy }) best = l }
         }
-        return null
+        return best ?: last()
     }
 
     /** The part of town and the town, never the address ("Eagles Meadow, Wrexham"). */

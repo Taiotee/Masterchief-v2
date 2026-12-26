@@ -119,6 +119,10 @@ fun AutomationsPanel() {
         Spacer(Modifier.height(12.dp))
         CarePanel(accent, tick)
 
+        // ---------------- parking
+        Spacer(Modifier.height(12.dp))
+        ParkingPanel(accent, tick)
+
         // ---------------- follow-ups
         Spacer(Modifier.height(12.dp))
         Text("KEEPING AN EYE ON", style = MaterialTheme.typography.titleSmall, color = accent)

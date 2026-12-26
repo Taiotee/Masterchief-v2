@@ -122,6 +122,9 @@ object DocText {
 
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
+    /** The words in one photo from the gallery, turned the right way up. */
+    suspend fun photo(c: Context, uri: android.net.Uri): String = runCatching { recognizer.process(InputImage.fromFilePath(c, uri)).await().text }.getOrDefault("")
+
     private suspend fun ocrBitmap(b: Bitmap): String =
         runCatching { recognizer.process(InputImage.fromBitmap(b, 0)).await().text }.getOrDefault("")
 

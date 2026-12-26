@@ -430,6 +430,15 @@ object PhoneTools {
             schema(Triple("action", "string", "list or drop"), Triple("id", "integer", "Which one to drop (from the list)")), "attention"
         ),
         ToolSpec(
+            "parking",
+            "The user's parked car. \"I've parked here\", \"what are the rules here?\", \"is parking free here?\" → here (looks up the car park and its rules and starts the timer). " +
+                "\"Free for 2 hours\", \"max stay 90 minutes\" → limit with minutes. \"I've paid until 4\" → limit with until and paid=true. \"I've taken a photo of the sign\" → sign. " +
+                "\"Where did I park?\", \"how long have I got?\" → where. \"I've left\" → left. \"Don't tell me about parking here\" → quiet. " +
+                "Repeat its answer as it is, with where it's from and the advice to check the sign. Never say parking is free or allowed on your own, and never pay for it.",
+            schema(Triple("action", "string", "here, limit, sign, where, left or quiet"), Triple("minutes", "integer", "For limit: how long"), Triple("until", "string", "For limit: a clock time, like 16:00"),
+                Triple("paid", "boolean", "For limit: they've paid"), required = listOf("action")), "attention"
+        ),
+        ToolSpec(
             "proactive_topic",
             "What Cortana brings up by herself, as a friend would (not alerts or reminders). \"Don't bring that up again\" → stop, with the subject in a few words. \"You can mention it again\" → allow. " +
                 "\"How do you know that?\", \"what are you planning to ask me about?\" → list (it gives the true source of each).",
@@ -633,6 +642,17 @@ object PhoneTools {
                 "follow_ups" -> withContext(Dispatchers.IO) {
                     if (str("action")?.lowercase()?.startsWith("d") == true) com.masterchief.v2.memory.FollowUps.close(context, int("id", 0).toLong())?.let { "Dropped: ${it.what}" } ?: "No follow-up with that number."
                     else com.masterchief.v2.memory.FollowUps.report(context)
+                }
+                "parking" -> withContext(Dispatchers.IO) {
+                    val park = com.masterchief.v2.drive.Parking
+                    when (str("action")?.lowercase()) {
+                        "here" -> park.here(context)
+                        "limit" -> park.limit(context, str("minutes")?.toDoubleOrNull()?.toInt(), str("until"), str("paid") == "true")
+                        "sign" -> park.sign(context)
+                        "left" -> { park.gone(context); "Noted: you've left. The timer is off." }
+                        "quiet" -> { park.quiet(context); "I won't bring up parking at this place again." }
+                        else -> park.where(context)
+                    }
                 }
                 "proactive_topic" -> withContext(Dispatchers.IO) {
                     when (str("action")?.lowercase()) {

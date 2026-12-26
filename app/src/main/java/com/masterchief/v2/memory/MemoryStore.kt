@@ -98,6 +98,7 @@ object MemoryStore {
         d.execSQL("DELETE FROM memory"); d.execSQL("DELETE FROM memfts")
         FollowUps.forgetAll(context)
         Care.forgetAll(context)
+        com.masterchief.v2.drive.Parking.forget(context)
         changed()
     }
 
