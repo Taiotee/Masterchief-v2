@@ -177,14 +177,33 @@ internal object SkillRules {
     /** Looking through the phone's files and space, which needs no app: "check the size of WhatsApp videos". */
     private val STORAGE = Regex("\\b(?:storage|(?:free |disk )?space|duplicates?|junk|(?:large|largest|big|biggest|old|unused|temporary) (?:\\S+ )?(?:files?|videos?|photos?|downloads?|folders?|media)|thumbnails?|apks?)\\b", RegexOption.IGNORE_CASE)
 
-    /** The first step that has to work the screen (so the phone must be unlocked), or null when none does. */
-    fun screenStep(chief: Boolean, steps: List<String>): String? = steps.firstOrNull { raw ->
+    // Email: Spartan reads the linked accounts itself, also when the step says "open Yahoo Mail".
+    private const val MAIL = "(?:e-?mails?|mail|mailbox|inbox(?:es)?|gmail|yahoo|outlook|hotmail)"
+    private val MAILS = Regex("\\b$MAIL\\b", RegexOption.IGNORE_CASE)
+    private val OPENS_MAIL = Regex("\\b(?:open|launch|go to|log ?in(?:to| to)?|sign in(?: to)?|scroll(?: through| down)?)(?= (?:(?!and\\b|then\\b)[^\\s,.;]+ ){0,3}$MAIL\\b)", RegexOption.IGNORE_CASE)
+    private val PROVIDERS = Regex("\\b(?:gmail|yahoo|outlook|hotmail)\\b", RegexOption.IGNORE_CASE)
+    /** More than reading: sending has its own approval, and the rest is done in the mail app. */
+    private val MAIL_ACTS = Regex("\\b(?:send|reply|respond|forward|delete|remove|archive|clean|clear|empty|move|mark|unsubscribe|compose|write|draft|attach\\w*|download|save|upload|post|share|pay|buy|(?:and|then) (?:order|book)|" +
+        "whatsapp|telegram|instagram|facebook|chrome|browser)\\b", RegexOption.IGNORE_CASE)
+    /** [linked]: the accounts Spartan can read, as in "yahoo", "gmail". */
+    fun readsMail(step: String, linked: List<String>): Boolean = linked.isNotEmpty() && MAILS.containsMatchIn(step) && !MAIL_ACTS.containsMatchIn(step) &&
+        PROVIDERS.findAll(step).all { it.value.lowercase() in linked } && !HANDS.containsMatchIn(OPENS_MAIL.replace(step, "check"))
+    /** It would run without the screen if the account were linked. */
+    fun wantsMailLink(step: String, linked: List<String>) = !readsMail(step, linked) && readsMail(step, listOf("gmail", "yahoo"))
+
+    /** Making sense of what the steps before it found. */
+    private val THINKS = Regex("^(?:(?:and|then|finally|next),? )*(?:identify|list|filter|ignore|skip|highlight|flag|prioriti[sz]e|sort|group|categori[sz]e|note|pick out|single out|count|compare|analy[sz]e|review|extract|mention|include|exclude|focus|look for|decide)\\b", RegexOption.IGNORE_CASE)
+    private val APPS = Regex("\\b(?:whatsapp|telegram|instagram|facebook|chrome|browser|app)\\b", RegexOption.IGNORE_CASE)
+
+    private fun needs(chief: Boolean, raw: String, first: Boolean, linked: List<String>): Boolean {
         val s = raw.trim()
-        when {
+        return when {
             OWN.containsMatchIn(s) -> HANDS.containsMatchIn(OWN.replaceFirst(s, "")) || SCREEN.containsMatchIn(OWN.replaceFirst(s, ""))
+            readsMail(s, linked) -> false
             HANDS.containsMatchIn(s) -> true
             // notifications are read as they arrive, whichever app they come from
             TELLS_ME.containsMatchIn(s) || STORAGE.containsMatchIn(s) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(s) -> false
+            !first && THINKS.containsMatchIn(s) && !APPS.containsMatchIn(s) && !Regex("\\b(?:and|then) (?:send|reply|post|share|pay|buy|order|book)\\b", RegexOption.IGNORE_CASE).containsMatchIn(s) -> false
             SCREEN.containsMatchIn(s) -> true
             BACKGROUND.containsMatchIn(s) || PUTS_TOGETHER.containsMatchIn(s) -> false
             // Master Chief's jobs are mostly done in other apps: one that isn't clearly otherwise waits for the unlock
@@ -192,12 +211,16 @@ internal object SkillRules {
         }
     }
 
+    /** The first step that has to work the screen (so the phone must be unlocked), or null when none does. */
+    fun screenStep(chief: Boolean, steps: List<String>, linked: List<String> = emptyList()): String? =
+        steps.filterIndexed { i, s -> needs(chief, s, i == 0, linked) }.firstOrNull()
+
     /**
      * When the phone stays locked: the steps that can be done all the same, or none when they'd be pointless alone
      * ("tell me the results" of something that needed the screen).
      */
-    fun without(chief: Boolean, steps: List<String>): List<String> = steps.filter { screenStep(chief, listOf(it)) == null }
-        .takeIf { l -> l.any { BACKGROUND.containsMatchIn(it) || STORAGE.containsMatchIn(it) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } }.orEmpty()
+    fun without(chief: Boolean, steps: List<String>, linked: List<String> = emptyList()): List<String> = steps.filterIndexed { i, s -> !needs(chief, s, i == 0, linked) }
+        .takeIf { l -> l.any { readsMail(it, linked) || BACKGROUND.containsMatchIn(it) || STORAGE.containsMatchIn(it) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } }.orEmpty()
 
     enum class Outcome { DONE, WAITING, FAILED, UNKNOWN }
 

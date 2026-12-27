@@ -56,10 +56,12 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
 
         // Working in other apps needs an unlocked phone: ask, wait, then carry on.
         val chief = s.persona == "CHIEF"
-        val hands = SkillRules.screenStep(chief, s.steps)
-        val rest = SkillRules.without(chief, s.steps)
+        val linked = SpartanApp.instance.settings.current().mailAccounts.map { it.label.lowercase().substringBefore('.') }
+        val hands = SkillRules.screenStep(chief, s.steps, linked)
+        val rest = SkillRules.without(chief, s.steps, linked)
         if (locked(c) && hands != null && !partial) {
-            show(c, s, "🔒 Unlock to run “${s.name}”", if (rest.isEmpty()) "It's due now and needs the screen. Unlock in the next few minutes and I'll carry on." else "One step needs the screen. Unlock in the next few minutes for all of it; otherwise I'll do the rest without it.", again = false)
+            show(c, s, "🔒 Unlock to run “${s.name}”", "This step needs the screen: “${hands.take(120)}”. Unlock in the next few minutes" + (if (rest.isEmpty()) " and I'll carry on." else " for all of it; otherwise I'll do the rest without it.") +
+                (if (SkillRules.wantsMailLink(hands, linked)) " If you link that email account in Systems → Email, I can read it without the screen." else ""), again = false)
             Routines.say("It's time for ${s.name}. Unlock your phone and I'll carry on.")
             withTimeoutOrNull(maxOf(30_000L, slot + LATE_MS - System.currentTimeMillis())) { while (locked(c)) delay(2_000) }
             if (locked(c)) {
@@ -77,7 +79,7 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         val prompt = "Scheduled job “${s.name}” (due at $at). I approved these steps; carry them out now, in order, with your tools:\n" +
             (s.steps - left.toSet()).mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n") +
             (if (left.isNotEmpty()) "\n\nThese steps are left out this time because the phone is locked. Don't do them or anything that depends on them, and don't say they happened: ${left.joinToString("; ")}" else "") +
-            (if (locked(c)) "\n\nThe phone is locked, so work in the background: don't use the screen tools. If a step can't be done that way, say which." else "") +
+            (if (locked(c)) "\n\nThe phone is locked, so work in the background: don't use the screen tools. Where a step says to open or check a mail app, read the linked account with get_emails and read_email instead. If a step can't be done that way, say which." else "") +
             "\n\nThen report in one to three short sentences. Start with exactly one word: DONE only if every step really happened, WAITING if something is " +
             "waiting for my approval, or FAILED followed by what didn't happen and why."
         val (report, ok) = withTimeoutOrNull(JOB_MS) {

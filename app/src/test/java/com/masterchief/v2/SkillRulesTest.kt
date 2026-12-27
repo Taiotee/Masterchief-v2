@@ -102,6 +102,18 @@ class SkillRulesTest {
         for (s in listOf("Give me my daily briefing", "Read out my daily briefing", "Deliver the briefing", "Open the briefing", "Launch the daily briefing", "Play the briefing", "Open the weather",
             "Compile a briefing of today's schedule", "Gather weather, calendar and email", "Combine everything into a short summary", "Speak the summary aloud", "Check the top news headlines",
             "Check the Premier League scores", "Greet me by name", "Check today's date", "Check traffic to work", "Review tasks for the day", "Read it out loud", "Search for football news")) { assertNull(s, chief(s)); assertNull(s, cortana(s)) }
+        // email: read by Spartan itself when that account is linked
+        val mine = listOf("yahoo", "gmail")
+        for (s in listOf("Open Yahoo Mail", "Open the Gmail app and check for unread emails", "Check my Yahoo Mail for new messages", "Go to my inbox", "Open my email", "Log in to Yahoo Mail and read the newest emails",
+            "Check email for order confirmations", "Open each unread email", "Scroll through my inbox for anything urgent", "Read each message in my inbox")) {
+            assertNull(s, SkillRules.screenStep(true, listOf(s), mine)); assertTrue(s, SkillRules.without(true, listOf(s), mine).isNotEmpty()) }
+        for (s in listOf("Open Chrome and check my email", "Open Monzo and check my email", "Open Monzo, then check my email", "Open Outlook", "Open Yahoo Mail and tap the first one", "Check my email and pay the bills"))
+            assertEquals(s, SkillRules.screenStep(true, listOf(s), mine))
+        assertEquals("not linked", "Open Yahoo Mail", SkillRules.screenStep(true, listOf("Open Yahoo Mail"), listOf("gmail")))
+        assertTrue(SkillRules.wantsMailLink("Open Yahoo Mail", listOf("gmail"))); assertTrue(SkillRules.wantsMailLink("Open my email", emptyList()))
+        assertFalse(SkillRules.wantsMailLink("Open Yahoo Mail", mine)); assertFalse(SkillRules.wantsMailLink("Open Chrome", emptyList()))
+        assertNull(SkillRules.screenStep(true, listOf("Open Yahoo Mail", "Identify any urgent message", "Ignore promotions", "List sender and subject", "Give me a short summary"), mine))
+        assertEquals("Identify the message and reply", SkillRules.screenStep(true, listOf("Check my email", "Identify the message and reply"), mine))
         // one step that needs the screen no longer costs the rest
         val day = listOf("Check the weather", "Read my unread emails", "Open Chrome and check the football site", "Tell me all of it")
         assertEquals(listOf(day[0], day[1], day[3]), SkillRules.without(true, day))
