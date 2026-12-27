@@ -47,7 +47,8 @@ internal object ParkRules {
         val by = "the public map"
         return when {
             p.fee == null -> if (stay != null) Rules(Kind.UNKNOWN, stay, from = by, note = "longest stay ${span(stay)}") else Rules(Kind.UNKNOWN)
-            p.fee == "no" -> if (stay != null) Rules(Kind.LIMITED, stay, from = by) else Rules(Kind.FREE, from = by)
+            p.fee == "no" -> if (stay != null) Rules(Kind.LIMITED, stay, from = by)
+                else Rules(Kind.FREE, from = by, note = if (p.maxstay?.trim()?.lowercase() in setOf("no", "none", "unlimited")) NO_LIMIT else "")
             p.fee == "yes" -> Rules(Kind.PAID, price = p.charge.orEmpty().take(60), from = by)
             else -> Rules(Kind.PAID, from = by, note = "at some times only: ${p.fee.take(60)}")   // e.g. "Mo-Sa 08:00-18:00"
         }
@@ -69,7 +70,7 @@ internal object ParkRules {
         return when (kind?.uppercase()) {
             "PAID" -> Rules(Kind.PAID, price = price.orEmpty().take(80).takeIf { p -> Regex("\\d+(?:\\.\\d+)?").findAll(p).all { it.value in source } }.orEmpty(), from = host)
             "LIMITED" -> { val m = minutes(q); if (m != null && FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && (minutes == null || minutes == m)) Rules(Kind.LIMITED, m, from = host) else Rules(Kind.UNKNOWN) }
-            "FREE" -> if (FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && minutes(q) == null) Rules(Kind.FREE, from = host) else Rules(Kind.UNKNOWN)
+            "FREE" -> if (FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && minutes(q) == null) Rules(Kind.FREE, from = host, note = if (UNLIMITED.containsMatchIn(q)) NO_LIMIT else "") else Rules(Kind.UNKNOWN)
             else -> Rules(Kind.UNKNOWN)
         }
     }
@@ -85,6 +86,13 @@ internal object ParkRules {
         else -> web
     }
 
+    /** "Free" seldom says for how long: only words that say so rule a time limit out. */
+    const val NO_LIMIT = "no time limit"
+    private val UNLIMITED = Regex("no (?:time|stay|maximum|parking time) (?:limit|restriction|stay)|\\bunlimited (?:free )?(?:parking|stay|time)|without (?:a |any )?time limit|as long as you (?:like|want)", RegexOption.IGNORE_CASE)
+    const val SIGN = "the sign"
+    /** There may still be a time limit nobody has told the user about, so they get a word later. */
+    fun open(r: Rules) = r.kind == Kind.UNKNOWN || r.kind == Kind.FREE && r.from != SIGN && r.note != NO_LIMIT
+
     // ---------------------------------------------------------------- telling
 
     fun span(min: Int): String = when {
@@ -94,21 +102,24 @@ internal object ParkRules {
         else -> "${min / 60} h ${min % 60} min"
     }
 
-    fun tell(name: String, r: Rules, until: String?): String {
+    /** [later]: whether the check-in will come. */
+    fun tell(name: String, r: Rules, until: String?, later: Boolean = true): String {
         val at = if (name.isBlank()) "where you've parked" else name
         return when (r.kind) {
-            Kind.FREE -> "It looks free at $at, according to ${r.from}. Have a quick look at the sign to be sure."
+            Kind.FREE -> if (open(r)) "According to ${r.from}, it's free at $at, but there's no mention of a time limit. Check the sign for one, and tell me if there is." + (if (later) " I'll check in with you too." else "")
+                else "It looks free at $at with no time limit, according to ${r.from}. Have a quick look at the sign to be sure."
             Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at, according to ${r.from}. I'm timing it${if (until != null) " until about $until" else ""}, and I'll warn you in time to walk back. Check the sign to be sure."
             Kind.PAID -> "This is paid parking: $at, according to ${r.from}${if (r.price.isNotBlank()) " (${r.price})" else ""}${if (r.note.isNotBlank()) ", ${r.note}" else ""}. Once you've paid, tell me until when and I'll remind you."
-            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so have a glance at the sign. I'll check in with you in case there's a limit."
+            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so have a glance at the sign." + (if (later) " I'll check in with you in case there's a limit." else "")
         }
     }
 
     // ---------------------------------------------------------------- timing
 
-    /** When the rules are unknown: before the shortest usual limit of an hour and a half is up. */
+    /** When the rules or the time limit are unknown: before the shortest usual limit of an hour and a half is up. */
     const val ASK = 80 * MIN
-    fun ask(name: String, min: Int, walkMin: Int?) = "You've been parked${if (name.isBlank()) "" else " at $name"} for about ${span(min)}. I couldn't confirm the rules there, and many car parks have a time limit." +
+    fun ask(name: String, min: Int, walkMin: Int?, free: Boolean = false) = "You've been parked${if (name.isBlank()) "" else " at $name"} for about ${span(min)}. " +
+        (if (free) "It looked free, but I found no mention of a time limit, and many free car parks have one." else "I couldn't confirm the rules there, and many car parks have a time limit.") +
         if (walkMin != null && walkMin > 1) " You're about $walkMin minutes' walk from the car." else ""
 
     /** Minutes on foot over [meters] as the crow flies: streets bend, and nobody strides the whole way. */

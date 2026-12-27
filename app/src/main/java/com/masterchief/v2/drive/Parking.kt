@@ -107,7 +107,9 @@ internal object Parking {
     fun restore(c: Context) {
         arm(c)
         val now = System.currentTimeMillis()
-        val s = spot(c)?.takeIf { it.left == 0L && it.end > now } ?: return
+        val s = spot(c)?.takeIf { it.left == 0L } ?: return
+        if (s.end == 0L) { if (on(c) && s.name.isNotBlank() && now - s.at < 6 * 60 * ParkRules.MIN && quietPlaces(c).none { meters(it.first, it.second, s.lat, s.lon) < 150 }) askLater(c, s); return }
+        if (s.end <= now) return
         if (p(c).getLong("warned", 0) != s.end) plan(c, s) else ParkRules.lastCall(now, s.end, 5)?.let { Alarms.exact(c, it, alarm(c, LAST, 9313)) }
     }
     @SuppressLint("MissingPermission")
@@ -283,7 +285,7 @@ internal object Parking {
     }
 
     /** Everything is being erased: where the car is, and the quiet places. */
-    fun forget(c: Context) { cancel(c); p(c).edit().remove("spot").remove("quiet").remove("ride").remove("lastRide").remove("told").apply() }
+    fun forget(c: Context) { cancel(c); p(c).edit().remove("spot").remove("quiet").remove("ride").remove("lastRide").remove("told").remove("asked").apply() }
     fun gone(c: Context) { cancel(c); spot(c)?.let { save(c, it.copy(left = System.currentTimeMillis())) }; c.getSystemService(NotificationManager::class.java).cancel(NOTE) }
 
     // ---------------------------------------------------------------- finding out
@@ -305,7 +307,7 @@ internal object Parking {
         val now = spot(c)?.takeIf { it.at == s.at } ?: return s
         return save(c, if (now.end > 0) now.copy(name = name, street = place?.street == true) else now.copy(name = name, rules = rules, end = end, free = true, street = place?.street == true)).also {
             if (it.end > 0) plan(c, it)
-            else if (it.rules.kind == Kind.UNKNOWN && place != null) Alarms.exact(c, maxOf(System.currentTimeMillis() + ParkRules.MIN, it.at + ParkRules.EARLY + ParkRules.ASK), alarm(c, ASK, 9314))
+            else if (place != null) askLater(c, it)
         }
     }
 
@@ -396,13 +398,20 @@ internal object Parking {
 
     private suspend fun walk(c: Context, s: Spot): Int? = Where.find(c, 3 * ParkRules.MIN)?.let { ParkRules.walk(meters(s.lat, s.lon, it.latitude, it.longitude)) }
 
-    /** The rules couldn't be found out: one word before a usual limit is up. */
+    /** Sets the check-in, once for each time parked. */
+    private fun askLater(c: Context, s: Spot) {
+        if (!ParkRules.open(s.rules) || p(c).getLong("asked", 0) == s.at) return
+        Alarms.exact(c, maxOf(System.currentTimeMillis() + ParkRules.MIN, s.at + ParkRules.EARLY + ParkRules.ASK), alarm(c, ASK, 9314))
+    }
+
+    /** The rules or the time limit couldn't be found out: one word before a usual limit is up. */
     internal suspend fun checkIn(c: Context) {
-        val s = spot(c)?.takeIf { it.left == 0L && it.end == 0L && it.rules.kind == Kind.UNKNOWN } ?: return
+        val s = spot(c)?.takeIf { it.left == 0L && it.end == 0L && ParkRules.open(it.rules) } ?: return
         if (often(c, s) || RideService.going()) return
         val away = Where.find(c, 3 * ParkRules.MIN)?.let { meters(s.lat, s.lon, it.latitude, it.longitude) }
         if (away != null && away > 5000) return      // surely driven off
-        val text = ParkRules.ask(s.name, ((System.currentTimeMillis() - s.at - ParkRules.EARLY) / ParkRules.MIN).toInt().coerceAtLeast(5), away?.let { ParkRules.walk(it) })
+        val text = ParkRules.ask(s.name, ((System.currentTimeMillis() - s.at - ParkRules.EARLY) / ParkRules.MIN).toInt().coerceAtLeast(5), away?.let { ParkRules.walk(it) }, free = s.rules.kind == Kind.FREE)
+        p(c).edit().putLong("asked", s.at).apply()
         show(c, s, "🅿 Still parked?", text); note(text); Routines.say(text)
     }
 
@@ -470,7 +479,7 @@ internal object Parking {
         if (l.accuracy > VAGUE) return "I only know where you are to about ${l.accuracy.toInt()} metres, so I can't tell which parking this is. Check the sign and tell me what it says." +
             if (Where.precise(c)) "" else " Allow “precise location” for Spartan to fix that."
         val s = learn(c, new, around(new.lat, new.lon) ?: return "I've saved where you are, but couldn't reach the parking map just now. Check the sign, and tell me what it says.")
-        return if (s.name.isBlank()) "I've saved where you are, but the public map shows no parking here. Check for a sign, and tell me what it says." else ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) })
+        return if (s.name.isBlank()) "I've saved where you are, but the public map shows no parking here. Check for a sign, and tell me what it says." else ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) }, later = !often(c, s))
     }
 
     /** "It's free for 2 hours", "I've paid until 4". The user's word goes above any source. */
@@ -504,7 +513,7 @@ internal object Parking {
                 "{\"kind\":\"FREE|LIMITED|PAID|UNKNOWN\",\"minutes\":0,\"price\":\"\",\"quote\":\"\",\"said\":\"\"}. LIMITED = free for a limited time (\"minutes\"). \"quote\": the words on the sign that say so, copied exactly. " +
                 "\"said\": the sign in one plain sentence, with any condition or fine. UNKNOWN if it isn't clear.", text.take(3000)
         ) ?: return "I couldn't make sense of the sign. Tell me what it says."
-        val r = ParkRules.fromWeb(o.optString("kind"), o.optInt("minutes").takeIf { it > 0 }, o.optString("price"), o.optString("quote"), text, "the sign")
+        val r = ParkRules.fromWeb(o.optString("kind"), o.optInt("minutes").takeIf { it > 0 }, o.optString("price"), o.optString("quote"), text, ParkRules.SIGN)
         // an unclear sign doesn't undo what the user said, and a paid one not what they've paid
         val keep = r.kind == Kind.UNKNOWN || r.kind == Kind.PAID && !s.free
         val n = if (keep) s else save(c, s.copy(rules = r, end = if (r.kind == Kind.LIMITED) s.at + (r.freeMin ?: 0) * ParkRules.MIN else 0L, free = true))

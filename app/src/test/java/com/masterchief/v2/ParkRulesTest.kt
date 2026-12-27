@@ -68,4 +68,23 @@ class ParkRulesTest {
         assertEquals(16 * 60, ParkRules.until("4", 13 * 60)); assertEquals(16 * 60 + 30, ParkRules.until("until 16:30", 13 * 60)); assertEquals(1440 + 60, ParkRules.until("1am", 23 * 60))
         assertEquals(18 * 60, ParkRules.until("6pm", 10 * 60)); assertNull(ParkRules.until("later", 0)); assertFalse(ParkRules.until("9", 8 * 60) != 9 * 60)
     }
+
+    @Test fun freeIsNotTheSameAsNoLimit() {
+        val map = ParkRules.fromMap(place(fee = "no"))
+        assertTrue(ParkRules.open(map))
+        val t = ParkRules.tell("Morrisons Car Park", map, null)
+        assertTrue(t, "no mention of a time limit" in t && "the public map" in t && "check in" in t)
+        assertFalse("check in" in ParkRules.tell("Morrisons Car Park", map, null, later = false))
+        assertTrue("It looked free" in ParkRules.ask("Morrisons Car Park", 80, 6, free = true))
+        // a source that says so, the sign itself, and a known time or price need no second word
+        val none = ParkRules.fromMap(place(fee = "no", stay = "unlimited"))
+        assertEquals(Kind.FREE, none.kind); assertFalse(ParkRules.open(none)); assertTrue("with no time limit" in ParkRules.tell("X", none, null))
+        val page = "Parking is free for everyone. Parking here is free with no time limit."
+        assertTrue(ParkRules.open(ParkRules.fromWeb("FREE", null, null, "Parking is free for everyone", page, "x.com")))
+        assertFalse(ParkRules.open(ParkRules.fromWeb("FREE", null, null, "free with no time limit", page, "x.com")))
+        assertFalse(ParkRules.open(ParkRules.fromWeb("FREE", null, null, "Parking is free for everyone", page, ParkRules.SIGN)))
+        assertFalse(ParkRules.open(Rules(Kind.LIMITED, 120))); assertFalse(ParkRules.open(Rules(Kind.PAID))); assertTrue(ParkRules.open(Rules(Kind.UNKNOWN)))
+        // the map's silence never beats a limit found elsewhere
+        assertEquals(Kind.LIMITED, ParkRules.both(map, Rules(Kind.LIMITED, 120, from = "x.com")).kind)
+    }
 }
