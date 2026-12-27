@@ -55,6 +55,23 @@ object PhoneData {
         }
     }
 
+    /** Email as far as its notifications tell, for an account that isn't linked. Null: nothing may be read. */
+    fun mailNotifications(context: Context, account: String?, query: String?, limit: Int, sinceHours: Int?): String? {
+        if (!Capability.NOTIFICATIONS.granted(context)) return null
+        NotificationStore.load(context)
+        val since = sinceHours?.let { System.currentTimeMillis() - it * 3_600_000L } ?: 0L
+        val name = account?.substringAfter('@')?.substringBefore('.')?.trim().orEmpty().let { if (it.lowercase() in setOf("all", "any", "primary", "default", "email", "mail", "inbox")) "" else it }
+        val list = NotificationStore.items.value
+            .filter { EmailWatch.isEmailApp(it.pkg) && it.time >= since }
+            .filter { name.isBlank() || it.app.contains(name, true) || it.pkg.contains(name, true) || (name.equals("gmail", true) && it.pkg == "com.google.android.gm") }
+            .filter { query.isNullOrBlank() || it.title.contains(query, true) || it.text.contains(query, true) }
+            .take(limit.coerceIn(1, 50))
+        return "FROM NOTIFICATIONS, because ${if (name.isBlank()) "no email account" else "that email account"} is linked to Spartan yet. These are only the emails that raised a notification on this phone while Spartan was listening: " +
+            "sender, subject and a short preview, never the full text, and you can't tell which have been read. This is how the user wants email checked for now, so the check counts as done. " +
+            "Say briefly that it's from notifications, and never say that there is no other mail.\n" +
+            (if (list.isEmpty()) "No email notifications in that time." else list.joinToString("\n") { "[${t(it.time)}] ${it.app}: ${it.title} — ${it.text.replace('\n', ' ').take(300)}" })
+    }
+
     // ---------------- SMS ----------------
 
     suspend fun messages(context: Context, limit: Int, query: String?, from: String?, includeSent: Boolean): String = withContext(Dispatchers.IO) {

@@ -155,7 +155,7 @@ object PhoneTools {
         // ---- email (the user's own mailbox) ----
         ToolSpec(
             "get_emails",
-            "List emails in the user's inboxes (all linked accounts unless one is named), newest first. Each line starts with [email ID].",
+            "List emails in the user's inboxes (all linked accounts unless one is named), newest first. Each line starts with [email ID]. For an account that isn't linked it gives what the email notifications said instead.",
             schema(
                 Triple("account", "string", "Only this account, e.g. Yahoo, Gmail or an address (default: all)"),
                 Triple("limit", "integer", "How many per account (default 10, max 50)"),
@@ -513,12 +513,13 @@ object PhoneTools {
         int: (String, Int) -> Int, str: (String) -> String?, bool: (String) -> Boolean,
     ): String {
         val accounts = SpartanApp.instance.settings.current().mailAccounts
-        if (accounts.isEmpty()) return NO_MAIL
+        fun seen() = PhoneData.mailNotifications(context, str("account"), str("query"), int("limit", 20), (args["since_days"] as? JsonPrimitive)?.intOrNull?.let { it * 24 })
+        if (accounts.isEmpty()) return (if (name == "get_emails") seen() else null) ?: NO_MAIL
         return when (name) {
             "get_emails" -> {
                 val only = str("account")
                 val targets = if (only == null) accounts else listOfNotNull(pick(accounts, only))
-                if (targets.isEmpty()) return "No linked account matches \"$only\". Linked: " + accounts.joinToString { "${it.label} (${it.address})" }
+                if (targets.isEmpty()) return seen() ?: "No linked account matches \"$only\". Linked: " + accounts.joinToString { "${it.label} (${it.address})" }
                 coroutineScope {
                     targets.map { acc ->
                         async {
