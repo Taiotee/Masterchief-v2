@@ -98,7 +98,18 @@ class SkillRulesTest {
         for (s in listOf("Get today's weather forecast", "Search the web for football news", "Check my unread emails", "Read my calendar for tomorrow", "List missed calls and texts",
             "Check WhatsApp notifications", "Check the Bitcoin price", "Turn on night mode", "Look at my spending this week")) { assertNull(s, chief(s)); assertNull(s, cortana(s)) }
         assertNull(cortana("Tell me the weather"))
+        // a daily briefing, however it was put, whoever gives it
+        for (s in listOf("Give me my daily briefing", "Read out my daily briefing", "Deliver the briefing", "Open the briefing", "Launch the daily briefing", "Play the briefing", "Open the weather",
+            "Compile a briefing of today's schedule", "Gather weather, calendar and email", "Combine everything into a short summary", "Speak the summary aloud", "Check the top news headlines",
+            "Check the Premier League scores", "Greet me by name", "Check today's date", "Check traffic to work", "Review tasks for the day", "Read it out loud", "Search for football news")) { assertNull(s, chief(s)); assertNull(s, cortana(s)) }
+        // one step that needs the screen no longer costs the rest
+        val day = listOf("Check the weather", "Read my unread emails", "Open Chrome and check the football site", "Tell me all of it")
+        assertEquals(listOf(day[0], day[1], day[3]), SkillRules.without(true, day))
+        assertEquals("nothing left worth doing", emptyList<String>(), SkillRules.without(true, listOf("Open Chrome and check the scores", "Tell me the results")))
+        assertEquals(emptyList<String>(), SkillRules.without(true, listOf("Check my bank balance")))
         // these do need it
+        assertEquals("Open the briefing and send it on WhatsApp", chief("Open the briefing and send it on WhatsApp"))
+        assertEquals("Send the summary to Ada", chief("Send the summary to Ada"))
         assertEquals("Open Chrome", cortana("Tell me the weather", "Open Chrome"))
         assertEquals("Open the storage settings", chief("Analyze storage", "Open the storage settings"))
         assertEquals("Clear the Instagram cache to free space", chief("Clear the Instagram cache to free space"))

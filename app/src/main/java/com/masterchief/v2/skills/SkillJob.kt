@@ -48,7 +48,8 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         val at = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(slot))
         // Too late to start by surprise: the user decides.
         val unlocked = inputData.getBoolean("unlocked", false)      // it waited for the unlock, within the time allowed
-        if (System.currentTimeMillis() - slot > LATE_MS + (if (unlocked) 60_000L else 0L)) {
+        val partial = inputData.getBoolean("partial", false)        // it stayed locked: do what doesn't need the screen
+        if (System.currentTimeMillis() - slot > LATE_MS + (if (partial) LATE_MS else if (unlocked) 60_000L else 0L)) {
             finish(c, s, "not run", "It was due at $at, but the phone was off or didn't let Spartan start it in time. Tap Run now if you still want it.", slot)
             return Result.success()
         }
@@ -56,11 +57,13 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         // Working in other apps needs an unlocked phone: ask, wait, then carry on.
         val chief = s.persona == "CHIEF"
         val hands = SkillRules.screenStep(chief, s.steps)
-        if (locked(c) && hands != null) {
-            show(c, s, "🔒 Unlock to run “${s.name}”", "It's due now and needs the screen. Unlock in the next few minutes and I'll carry on.", again = false)
+        val rest = SkillRules.without(chief, s.steps)
+        if (locked(c) && hands != null && !partial) {
+            show(c, s, "🔒 Unlock to run “${s.name}”", if (rest.isEmpty()) "It's due now and needs the screen. Unlock in the next few minutes and I'll carry on." else "One step needs the screen. Unlock in the next few minutes for all of it; otherwise I'll do the rest without it.", again = false)
             Routines.say("It's time for ${s.name}. Unlock your phone and I'll carry on.")
             withTimeoutOrNull(maxOf(30_000L, slot + LATE_MS - System.currentTimeMillis())) { while (locked(c)) delay(2_000) }
             if (locked(c)) {
+                if (rest.isNotEmpty()) { enqueue(c, id, slot, partial = true); return Result.success() }      // a fresh run, with its full time
                 finish(c, s, "not run", "It was due at $at, but the phone stayed locked, and this step needs the screen: “${hands.take(120)}”. Say “run ${s.name}”, or tap Run now on the notification, if you still want it.", slot)
                 return Result.success()
             }
@@ -70,8 +73,10 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         }
 
         Skills.update(c, id) { it.copy(lastSlot = slot, running = slot, lastRun = System.currentTimeMillis()) }
+        val left = if (partial && locked(c)) s.steps - rest.toSet() else emptyList()
         val prompt = "Scheduled job “${s.name}” (due at $at). I approved these steps; carry them out now, in order, with your tools:\n" +
-            s.steps.mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n") +
+            (s.steps - left.toSet()).mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n") +
+            (if (left.isNotEmpty()) "\n\nThese steps are left out this time because the phone is locked. Don't do them or anything that depends on them, and don't say they happened: ${left.joinToString("; ")}" else "") +
             (if (locked(c)) "\n\nThe phone is locked, so work in the background: don't use the screen tools. If a step can't be done that way, say which." else "") +
             "\n\nThen report in one to three short sentences. Start with exactly one word: DONE only if every step really happened, WAITING if something is " +
             "waiting for my approval, or FAILED followed by what didn't happen and why."
@@ -80,7 +85,7 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         } ?: ("It took too long, so I stopped it. Part of it may already be done." to false)
         val said = report.trim().trimStart('*').replaceFirst(Regex("^(?:DONE|FAILED|WAITING)[*.:,!\\s—-]*"), "").ifBlank { report }
         when (if (ok) SkillRules.outcome(report) else SkillRules.Outcome.FAILED) {
-            SkillRules.Outcome.DONE -> finish(c, s, "done", said, good = true)
+            SkillRules.Outcome.DONE -> if (left.isNotEmpty()) finish(c, s, "done, except one part", "$said\n\nNot done, because the phone was locked: ${left.joinToString("; ").take(200)}", good = true, again = true) else finish(c, s, "done", said, good = true)
             SkillRules.Outcome.WAITING -> finish(c, s, "waiting for you", said, good = true)
             SkillRules.Outcome.FAILED -> finish(c, s, "failed", said)
             SkillRules.Outcome.UNKNOWN -> finish(c, s, "please check", said)
@@ -90,13 +95,13 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
 
     private fun locked(c: Context) = c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
 
-    private fun finish(c: Context, s: Skills.Skill, result: String, detail: String, slot: Long? = null, good: Boolean = false) {
+    private fun finish(c: Context, s: Skills.Skill, result: String, detail: String, slot: Long? = null, good: Boolean = false, again: Boolean = !good) {
         val time = SimpleDateFormat("EEE d MMM HH:mm", Locale.getDefault()).format(Date())
         Skills.update(c, s.id) { it.copy(running = 0, lastSlot = maxOf(it.lastSlot, slot ?: 0), lastResult = "$result, $time") }
-        if (good && s.date != null) Skills.delete(c, s.id)              // a one-time job that's finished
+        if (good && !again && s.date != null) Skills.delete(c, s.id)              // a one-time job that's finished
         val p = if (s.persona == "CHIEF") Persona.CHIEF else Persona.CORTANA
         runCatching { SpartanApp.instance.conversation.note(p, (if (good) "✓ " else "⚠ ") + "${s.name}: $result" + (if (slot != null || result == "stopped partway") ". $detail" else "")) }
-        show(c, s, (if (good) "✓ " else "⚠ ") + "${s.name}: $result", detail, again = !good)
+        show(c, s, (if (good) "✓ " else "⚠ ") + "${s.name}: $result", detail, again = again)
     }
 
     private fun show(c: Context, s: Skills.Skill, title: String, text: String, again: Boolean) {
@@ -121,10 +126,10 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
 
         fun noteId(id: Long) = (id % 100_000).toInt() + 60_000
 
-        fun enqueue(c: Context, id: Long, slot: Long, unlocked: Boolean = false) {
-            val req = OneTimeWorkRequestBuilder<SkillJob>().setInputData(workDataOf("id" to id, "slot" to slot, "unlocked" to unlocked))
+        fun enqueue(c: Context, id: Long, slot: Long, unlocked: Boolean = false, partial: Boolean = false) {
+            val req = OneTimeWorkRequestBuilder<SkillJob>().setInputData(workDataOf("id" to id, "slot" to slot, "unlocked" to unlocked, "partial" to partial))
                 .apply { if (android.os.Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }.build()
-            WorkManager.getInstance(c).enqueueUniqueWork("skill-$id-$slot" + (if (unlocked) "-${System.currentTimeMillis()}" else ""), ExistingWorkPolicy.KEEP, req)
+            WorkManager.getInstance(c).enqueueUniqueWork("skill-$id-$slot" + (if (unlocked || partial) "-${System.currentTimeMillis()}" else ""), ExistingWorkPolicy.KEEP, req)
         }
     }
 }

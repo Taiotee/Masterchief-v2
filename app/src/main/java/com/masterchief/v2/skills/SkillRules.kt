@@ -165,7 +165,13 @@ internal object SkillRules {
     /** What Spartan looks up or sets by itself, without another app on the screen. */
     private val BACKGROUND = Regex("\\b(?:weather|forecast|news|headlines|briefing|calendar|appointments?|reminders?|missed calls?|text messages|texts|sms|emails?|inbox|battery|" +
         "phone health|screen time|step count|spending|budget|transactions|subscriptions|crypto|bitcoin|solana|portfolio|do not disturb|brightness|(?:night|drive|normal) mode|" +
-        "internet (?:speed|connection)|search the (?:web|internet)|web search)\\b", RegexOption.IGNORE_CASE)
+        "internet (?:speed|connection)|search the (?:web|internet)|web search|search (?:for|online)|look up|schedule|agenda|to-?do|tasks|events?|birthdays?|sports?|scores?|fixtures|" +
+        "traffic|stocks?|markets?|exchange rates?|quotes?|verse|today'?s date|the date|the time)\\b", RegexOption.IGNORE_CASE)
+    /** Spartan's own briefing and forecast, even when the step says "open" or "play": there is no app to open. */
+    private val OWN = Regex("^(?:(?:and|then),? )*(?:open|launch|play|start|run|go to) (?:the |my |today'?s |a )*(?:daily |morning |evening |weather )*(?:briefing|weather|forecast)\\b", RegexOption.IGNORE_CASE)
+    /** Putting together what was found and saying it. */
+    private val PUTS_TOGETHER = Regex("^(?:(?:and|then|finally|after that|afterwards),? )*(?:compile|gather|collect|combine|put (?:it|this|everything|them|all)|read (?:it|them|out|aloud|me|everything|the (?:results?|summary))|speak|say|present|brief me|greet|wish me)\\b" +
+        "|\\b(?:summary|report|digest|overview|recap|briefing)\\b", RegexOption.IGNORE_CASE)
     /** Telling the user something: Spartan does that itself, in a notification and the chat. */
     private val TELLS_ME = Regex("^(?:(?:and|then|finally|after that|afterwards),? )*(?:report|summari[sz]e|tell me|notify me|let me know|give me|show me|send me|message me|remind me)\\b", RegexOption.IGNORE_CASE)
     /** Looking through the phone's files and space, which needs no app: "check the size of WhatsApp videos". */
@@ -175,15 +181,23 @@ internal object SkillRules {
     fun screenStep(chief: Boolean, steps: List<String>): String? = steps.firstOrNull { raw ->
         val s = raw.trim()
         when {
+            OWN.containsMatchIn(s) -> HANDS.containsMatchIn(OWN.replaceFirst(s, "")) || SCREEN.containsMatchIn(OWN.replaceFirst(s, ""))
             HANDS.containsMatchIn(s) -> true
             // notifications are read as they arrive, whichever app they come from
             TELLS_ME.containsMatchIn(s) || STORAGE.containsMatchIn(s) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(s) -> false
             SCREEN.containsMatchIn(s) -> true
-            BACKGROUND.containsMatchIn(s) -> false
+            BACKGROUND.containsMatchIn(s) || PUTS_TOGETHER.containsMatchIn(s) -> false
             // Master Chief's jobs are mostly done in other apps: one that isn't clearly otherwise waits for the unlock
             else -> chief
         }
     }
+
+    /**
+     * When the phone stays locked: the steps that can be done all the same, or none when they'd be pointless alone
+     * ("tell me the results" of something that needed the screen).
+     */
+    fun without(chief: Boolean, steps: List<String>): List<String> = steps.filter { screenStep(chief, listOf(it)) == null }
+        .takeIf { l -> l.any { BACKGROUND.containsMatchIn(it) || STORAGE.containsMatchIn(it) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } }.orEmpty()
 
     enum class Outcome { DONE, WAITING, FAILED, UNKNOWN }
 
