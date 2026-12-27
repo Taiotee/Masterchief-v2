@@ -80,6 +80,8 @@ object SettingsControl {
                     android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) "Switched on, but it needs microphone permission — the user must allow it in Systems → Voice & sound → Voice." else null
             }),
+        bool("new_wake_listener", "New wake word listener, on trial (off = the usual one)", SysPanel.VOICE,
+            { repo.current().voice.wakeTrial }, { _, b -> voice { it.copy(wakeTrial = b) }; null }),
         Setting("voice_engine", "Voice engine", SysPanel.VOICE, values = "natural, phone",
             read = { repo.current().voice.engine },
             write = { _, v ->

@@ -1,0 +1,7 @@
+The small wake word listener (assets/wake.bin) was trained for Spartan OS from scratch. It contains no recordings.
+It learned from:
+- computer-made voices from the Piper voices "vctk" and "libritts_r". The speakers behind them are from
+  the VCTK Corpus (University of Edinburgh, CC BY 4.0) and LibriTTS-R (Google, CC BY 4.0)
+- ordinary speech from LibriSpeech (V. Panayotov, G. Chen, D. Povey, S. Khudanpur, CC BY 4.0)
+- noises and echoes made up by a program
+Licence: https://creativecommons.org/licenses/by/4.0/

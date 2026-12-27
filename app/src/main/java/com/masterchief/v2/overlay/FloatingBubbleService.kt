@@ -197,7 +197,7 @@ class FloatingBubbleService : Service() {
         WakeWord.refresh(this)
         if (wantWake() && WakeWord.state.value == WakeWord.ModelState.Ready) {
             val lock = com.masterchief.v2.voice.VoicePrint.lockFor(this, settings.security)
-            if (WakeWord.isListening && WakeWord.activeLockKey != lock?.key) WakeWord.stop()
+            if (WakeWord.isListening && (WakeWord.activeLockKey != lock?.key || WakeWord.activeTrial != settings.voice.wakeTrial)) WakeWord.stop()
             if (!WakeWord.isListening) {
                 startInForeground(withMic = true)
                 WakeWord.start(
@@ -206,6 +206,7 @@ class FloatingBubbleService : Service() {
                     onError = { scope.launch { delay(8000); applyWake() } },   // e.g. mic briefly busy: try again
                     onSilenced = { blocked -> micBlockedNotice(blocked) },
                     lock = lock,
+                    trial = settings.voice.wakeTrial,
                     onRejected = { d, lim ->
                         app.sounds.play(Sfx.TICK)
                         val now = System.currentTimeMillis()

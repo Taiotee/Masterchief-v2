@@ -132,6 +132,21 @@ object WakeWord {
     @Volatile var activeLockKey: String? = null
         private set
 
+    /** Whether the running listener is the new one on trial (to restart when the switch changes). */
+    @Volatile var activeTrial = false
+        private set
+    /** The new listener's own measure, in tenths of a second since Spartan started: heard, and put through the full check. */
+    @Volatile private var trialHeard = 0L
+    @Volatile private var trialChecked = 0L
+
+    /** "The full speech check ran 4% of 2 h 10 min", or null before there's something to tell. */
+    fun trialText(): String? {
+        val t = trialHeard; if (t < 600) return null
+        val min = t / 600
+        val p = 100.0 * trialChecked / t
+        return "New listener: the full speech check ran ${if (p < 1) "less than 1" else Math.round(p).toString()}% of the last ${if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"} (today's listener runs it all the time)."
+    }
+
     private fun stamp() = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
 
     /**
@@ -145,6 +160,7 @@ object WakeWord {
         lock: VoicePrint.Lock? = null,
         onRejected: (Double, Double) -> Unit = { _, _ -> },
         onSilenced: (Boolean) -> Unit = {},
+        trial: Boolean = false,
     ): Boolean {
         if (isListening) return true
         return try {
@@ -156,8 +172,9 @@ object WakeWord {
                 lastFire = now
                 onWake(who)
             }
-            listener = Listener(context.applicationContext, m, lock, ::fire, onRejected, onError, onSilenced).also { it.start() }
+            listener = Listener(context.applicationContext, m, lock, ::fire, onRejected, onError, onSilenced, trial).also { it.start() }
             activeLockKey = lock?.key
+            activeTrial = trial
             _status.value = if (lock != null) "Listening — your voice only" else "Listening — any voice"
             true
         } catch (e: Exception) {
@@ -179,10 +196,11 @@ object WakeWord {
         private val onRejected: (Double, Double) -> Unit,
         private val onError: (String) -> Unit,
         private val onSilenced: (Boolean) -> Unit,
+        private val trial: Boolean,
     ) {
         @Volatile private var running = true
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
-        private val thread = Thread({ loop() }, "wake-listener")
+        private val thread = Thread({ if (trial) trialLoop() else loop() }, "wake-listener")
 
         fun start() = thread.start()
 
@@ -277,6 +295,100 @@ object WakeWord {
                 ar.release()
                 rec.close()
                 recChief.close()
+                if (silenced) _silenced.value = false
+            }
+        }
+
+        // ---------------- the new listener, on trial ----------------
+
+        /** Today's full check for [WakeSteps]: the same two recognisers and the same rules as in [loop]. */
+        private inner class FullCheck : WakeSteps.Full {
+            private val rec = Recognizer(model, 16000f, GRAMMAR).apply { setMaxAlternatives(ALTERNATIVES) }
+            private val recChief = runCatching { Recognizer(model, 16000f, CHIEF_GRAMMAR) }.getOrElse { rec.close(); throw it }
+            private var partialRun = 0
+
+            override fun fresh() { rec.finalResult; recChief.finalResult; partialRun = 0 }
+
+            override fun feed(chunk: ShortArray): Pair<WakeSteps.Who, String>? {
+                var who: Pair<WakeSteps.Who, String>? = null
+                if (rec.acceptWaveForm(chunk, chunk.size)) {
+                    val (w, h) = personaInResult(rec.result)
+                    if (w == Persona.CORTANA) who = WakeSteps.Who.CORTANA to h
+                    partialRun = 0
+                } else {
+                    val partial = runCatching { org.json.JSONObject(rec.partialResult).optString("partial") }.getOrDefault("")
+                    partialRun = if (has(partial, CORTANA_ALIASES)) partialRun + 1 else 0
+                    if (partialRun >= PARTIAL_RUN) { who = WakeSteps.Who.CORTANA to partial; partialRun = 0; rec.reset() }
+                }
+                if (who == null) {
+                    if (recChief.acceptWaveForm(chunk, chunk.size)) recChief.result
+                    else {
+                        val t = runCatching { org.json.JSONObject(recChief.partialResult).optString("partial") }.getOrDefault("")
+                        if (has(t, CHIEF_ALIASES)) { who = WakeSteps.Who.CHIEF to t; recChief.reset() }
+                    }
+                } else recChief.acceptWaveForm(chunk, chunk.size)
+                return who
+            }
+
+            fun close() { rec.close(); recChief.close() }
+        }
+
+        @android.annotation.SuppressLint("MissingPermission")
+        private fun trialLoop() {
+            // if the new one can't start for any reason, today's listener takes over
+            val ear = runCatching { TinyEar(context.assets.open("wake.bin").use { it.readBytes() }) }.getOrNull() ?: return loop()
+            val full = runCatching { FullCheck() }.getOrElse { e -> failed(e.message ?: "Wake word error"); return }
+            val steps = WakeSteps(ear, full, lock != null)
+            val minBuf = android.media.AudioRecord.getMinBufferSize(16000, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            val ar = android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 32000)
+            )
+            var silentMs = 0L
+            var silenced = false
+            var told = 0L; var toldChecked = 0L
+            fun status() { _status.value = if (lock != null) "New listener — your voice only" else "New listener — any voice" }
+            try {
+                if (ar.state != android.media.AudioRecord.STATE_INITIALIZED) { failed("Microphone is busy"); return }
+                ar.startRecording()
+                main.post { if (running && listener === this) status() }
+                while (running) {
+                    val buf = ShortArray(1600)
+                    val n = ar.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+                    val chunk = if (n == buf.size) buf else buf.copyOf(n)
+
+                    // Android hands a blocked microphone over as pure digital silence.
+                    if (chunk.all { it in -2..2 }) silentMs += n / 16 else silentMs = 0
+                    if (!silenced && silentMs >= 15_000) {
+                        silenced = true; _silenced.value = true
+                        _status.value = "⚠ Microphone blocked — open Spartan OS to re-arm"
+                        main.post { onSilenced(true) }
+                    } else if (silenced && silentMs == 0L) {
+                        silenced = false; _silenced.value = false
+                        status()
+                        main.post { onSilenced(false) }
+                    }
+
+                    val hit = steps.feed(chunk)
+                    if (hit != null || steps.total - told >= 100) {
+                        trialHeard += steps.total - told; trialChecked += steps.checked - toldChecked
+                        told = steps.total; toldChecked = steps.checked
+                    }
+                    if (hit == null) continue
+                    val p = if (hit.who == WakeSteps.Who.CORTANA) Persona.CORTANA else Persona.CHIEF
+                    val clip = hit.clip
+                    if (clip == null) {
+                        _lastHeard.value = "${stamp()} heard “${hit.why}” → answered"
+                        main.post { if (running) onWake(p) }
+                    } else Thread({ verify(clip, p, hit.why) }, "wake-verify").start()
+                }
+            } catch (e: Exception) {
+                failed(e.message ?: "Wake word error")
+            } finally {
+                runCatching { ar.stop() }
+                ar.release()
+                full.close()
                 if (silenced) _silenced.value = false
             }
         }
