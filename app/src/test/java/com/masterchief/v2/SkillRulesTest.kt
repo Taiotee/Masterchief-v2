@@ -135,9 +135,18 @@ class SkillRulesTest {
         assertTrue(SkillRules.aloud("Morning", listOf("Get the news", "Read it out")))
         assertTrue(SkillRules.aloud("Morning", listOf("Get the news", "Then speak the results")))
         assertTrue(SkillRules.aloud("Midday", listOf("Check my emails and verbalise the important ones")))
+        assertTrue(SkillRules.aloud("Daily brief", listOf("Get the weather")))
+        assertTrue(SkillRules.aloud("Midday", listOf("Search the news", "Search crypto", "Write a news summary")))
+        assertTrue(SkillRules.aloud("Daily briefing", listOf("Check my emails, but don't read promotional ones", "Do not say anything without a source", "If markets are quiet, mention it")))
+        assertFalse(SkillRules.aloud("Phone check", listOf("Give me a brief look at the storage")))
         assertFalse(SkillRules.aloud("Daily storage analysis", listOf("Check the storage", "Report what can be cleaned")))
         assertFalse(SkillRules.aloud("Email check", listOf("Read my emails", "Tell me about urgent ones")))
         assertFalse(SkillRules.aloud("Daily briefing", listOf("Check the weather", "Notify me silently")))
         assertFalse(SkillRules.aloud("Daily briefing", listOf("Check the weather, but don't read it aloud")))
+    }
+
+    @Test fun oneMissingPartIsNotAFailure() {
+        assertEquals(SkillRules.Outcome.PARTLY, SkillRules.outcome("PARTLY. Good morning. The crypto news is missing."))
+        assertEquals(SkillRules.Outcome.FAILED, SkillRules.outcome("FAILED — nothing could be reached"))
     }
 }

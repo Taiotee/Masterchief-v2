@@ -28,4 +28,37 @@ internal object WebRules {
         val from = sources.take(8).mapIndexed { i, (t, u) -> "${i + 1}. $t — $u" }
         return "$asked\nANSWER: $cut" + (if (from.isEmpty()) "" else "\nSources:\n" + from.joinToString("\n"))
     }
+
+    // ---------------------------------------------------------------- searching without Gemini
+
+    private val FILLER = ("a an and any are as at be been by can could did do does else find for from get give has have how i in include including into is it its know last latest " +
+        "list look me most important my of on one or over past please search should show some sources source stories story summarise summarize summary tell than that the their them there these " +
+        "they this those to today today's top up us was were what what's when where which who why will with would you your hours hour days day links link key major main biggest recent current").split(" ").toSet()
+
+    /** A long question as the few words a search engine needs. Short ones stay as they are. */
+    fun terms(question: String): String {
+        val q = question.replace(Regex("\\s+"), " ").trim()
+        if (q.length <= 60 && !q.endsWith("?")) return q
+        val words = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N}'’.&-]*").findAll(q).map { it.value.trimEnd('.', '-', '\'') }
+            .filter { it.lowercase() !in FILLER && !(it.length <= 2 && it.all(Char::isDigit)) }.distinctBy { it.lowercase() }.take(8).toList()
+        return if (words.isEmpty()) q.take(100) else words.joinToString(" ")
+    }
+
+    private val NEWS = Regex("\\b(?:news|headlines?|happening|breaking|stories|developments|updates?|latest|last 24 hours|this (?:morning|week))\\b", RegexOption.IGNORE_CASE)
+    private val CRYPTO = Regex("\\b(?:crypto\\w*|bitcoin|btc|ethereum|solana|altcoins?|stablecoins?|defi|memecoins?|blockchain)\\b", RegexOption.IGNORE_CASE)
+    fun isNews(q: String) = NEWS.containsMatchIn(q)
+    fun isCrypto(q: String) = CRYPTO.containsMatchIn(q)
+
+    /** The service says this key has had its share for now. */
+    fun usedUp(error: String?) = error != null && Regex("\\b429\\b|quota|exhausted|rate.?limit", RegexOption.IGNORE_CASE).containsMatchIn(error)
+
+    data class Item(val title: String, val url: String, val text: String)
+    /** The entries of a news or search feed. */
+    fun feed(xml: String): List<Item> = Regex("<item\\b[^>]*>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
+        fun tag(n: String) = Regex("<$n\\b[^>]*>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(m.groupValues[1])?.groupValues?.get(1)
+            ?.replace("<![CDATA[", "")?.replace("]]>", "")?.trim().orEmpty()
+        val url = tag("link").replace("&amp;", "&")
+        if (tag("title").isBlank() || !url.startsWith("http")) null
+        else Item(tag("title"), url, listOf(tag("pubDate"), tag("description").replace("&lt;", "<").replace("&gt;", ">")).filter { it.isNotBlank() }.joinToString(" · "))
+    }.toList()
 }

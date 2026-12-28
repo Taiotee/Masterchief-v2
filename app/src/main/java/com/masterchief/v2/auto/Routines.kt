@@ -97,7 +97,7 @@ object Routines {
     )
 
     /** Reads out something the user set to be read at this time, like the briefing. Null when it was heard, otherwise why it wasn't. */
-    suspend fun readOut(text: String): String? {
+    suspend fun readOut(text: String, p: Persona = Persona.CORTANA): String? {
         val app = SpartanApp.instance
         val why = try {
             val am = app.getSystemService(android.media.AudioManager::class.java)
@@ -105,7 +105,7 @@ object Routines {
             if (!Pocket.maySpeak(app, asked = true)) "the phone seemed to be in a pocket or bag, so it vibrated instead."
             else {
                 val before = app.voice.played
-                WakeWord.pausedWhile { app.voice.speak(Persona.CORTANA, text, app.settings.current().voice) }
+                WakeWord.pausedWhile { app.voice.speak(p, text, app.settings.current().voice) }
                 when {
                     app.voice.played == before -> "the voice didn't start."
                     am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0 -> "the phone's media volume is at zero."

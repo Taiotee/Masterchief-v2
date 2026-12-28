@@ -807,7 +807,13 @@ object PhoneTools {
                     val sc = com.masterchief.v2.screen.ScreenControl.instance
                     if (sc != null && r.startsWith("Opened")) { sc.settle(3500, 700); r + "\n\n" + sc.describe() } else r
                 }
-                "web_search" -> com.masterchief.v2.web.Web.toolSearch(context, str("query") ?: return@executor "Missing query.")
+                "web_search" -> {
+                    val q = str("query") ?: return@executor "Missing query."
+                    try { com.masterchief.v2.web.Web.toolSearch(context, q) } catch (e: AiException) {
+                        "FAILED: ${e.message}. Carry on with the rest of what was asked" +
+                            (if (com.masterchief.v2.web.WebRules.isCrypto(q)) "; for this part use crypto_news and crypto_price, which don't need a web search." else ", and say in one sentence that this part is missing.")
+                    }
+                }
                 "read_webpage" -> com.masterchief.v2.web.Web.read(str("url") ?: return@executor "Missing url.", int("max_chars", 8000).coerceIn(500, 20000))
                 "web_page" -> if (str("action")?.trim()?.lowercase() == "ask") {
                     val q = str("question")?.trim().orEmpty()

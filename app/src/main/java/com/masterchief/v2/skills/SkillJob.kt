@@ -78,27 +78,32 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
 
         Skills.update(c, id) { it.copy(lastSlot = slot, running = slot, lastRun = System.currentTimeMillis()) }
         val left = if (partial && locked(c)) s.steps - rest.toSet() else emptyList()
-        val aloud = SkillRules.aloud(s.name, s.steps)
+        val aloud = Skills.aloud(s)
         val prompt = "Scheduled job “${s.name}” (due at $at). I approved these steps; carry them out now, in order, with your tools:\n" +
             (s.steps - left.toSet()).mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n") +
             (if (left.isNotEmpty()) "\n\nThese steps are left out this time because the phone is locked. Don't do them or anything that depends on them, and don't say they happened: ${left.joinToString("; ")}" else "") +
             (if (locked(c)) "\n\nThe phone is locked, so work in the background: don't use the screen tools. Where a step says to open or check a mail app, use get_emails instead (and read_email for a linked account). If a step can't be done that way, say which." else "") +
             (if (aloud) "\n\nWhat you write at the end is read out to me by Spartan OS, so the steps that say to speak or read aloud are done by writing it. After the first word, " +
                 "write the whole thing as it should be heard, with everything the steps ask for: natural sentences, at most 200 words, no headings, lists, symbols or links."
-            else "\n\nThen report in one to three short sentences.") + " Start with exactly one word: DONE only if every step really happened, WAITING if something is " +
-            "waiting for my approval, or FAILED followed by what didn't happen and why."
+            else "\n\nThen report in one to three short sentences.") + " If a step can't be done, still do all the others and give me everything they found; never drop the whole job for one part. Start with exactly one word: DONE only if every step really happened, PARTLY if some steps worked and some didn't (end with one short sentence saying what's missing), WAITING if something is " +
+            "waiting for my approval, or FAILED only if nothing useful came of it, followed by what didn't happen and why."
         val (report, ok) = withTimeoutOrNull(JOB_MS) {
             SpartanApp.instance.conversation.job(if (chief) Persona.CHIEF else Persona.CORTANA, prompt)
         } ?: ("It took too long, so I stopped it. Part of it may already be done." to false)
-        val said = report.trim().trimStart('*').replaceFirst(Regex("^(?:DONE|FAILED|WAITING)[*.:,!\\s—-]*"), "").ifBlank { report }
+        val said = report.trim().trimStart('*').replaceFirst(Regex("^(?:DONE|PARTLY|FAILED|WAITING)[*.:,!\\s—-]*"), "").ifBlank { report }
         when (if (ok) SkillRules.outcome(report) else SkillRules.Outcome.FAILED) {
             SkillRules.Outcome.DONE -> if (left.isNotEmpty()) finish(c, s, "done, except one part", "$said\n\nNot done, because the phone was locked: ${left.joinToString("; ").take(200)}", good = true, again = true) else finish(c, s, "done", said, good = true)
+            SkillRules.Outcome.PARTLY -> finish(c, s, "done, except one part", said, good = true, again = true)
             SkillRules.Outcome.WAITING -> finish(c, s, "waiting for you", said, good = true)
             SkillRules.Outcome.FAILED -> finish(c, s, "failed", said)
             SkillRules.Outcome.UNKNOWN -> finish(c, s, "please check", said)
         }
-        if (aloud && ok) Routines.readOut(if (SkillRules.outcome(report) == SkillRules.Outcome.FAILED) "${s.name} didn't work this time. $said" else said)?.let { why ->
-            SpartanApp.instance.conversation.note(if (chief) Persona.CHIEF else Persona.CORTANA, "${s.name} wasn't read out: $why")
+        if (aloud) {
+            val worked = ok && SkillRules.outcome(report) != SkillRules.Outcome.FAILED
+            val p = if (chief) Persona.CHIEF else Persona.CORTANA
+            val why = Routines.readOut(if (worked) said else "${s.name} didn't work this time. ${said.take(300)}", p)
+            Skills.update(c, id) { it.copy(lastResult = it.lastResult + if (why == null) ", read aloud" else ", not read out: $why") }
+            if (why != null) SpartanApp.instance.conversation.note(p, "${s.name} wasn't read out: $why")
         }
         return Result.success()
     }

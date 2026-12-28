@@ -20,8 +20,8 @@ object ApiSwitch {
         ),
         LOCAL("Local AI server", "Ollama / LM Studio on your Wi-Fi", emptyList()),
         WEB(
-            "Web search & browsing", "Online answers: searching the web and reading pages (DuckDuckGo, Wikipedia, any site you ask about)",
-            listOf("duckduckgo.com", "wikipedia.org")
+            "Web search & browsing", "Online answers: searching the web and reading pages (DuckDuckGo, Bing, Google News, Wikipedia, any site you ask about)",
+            listOf("duckduckgo.com", "wikipedia.org", "news.google.com", "www.bing.com")
         ),
         EMAIL("Email", "Reading and sending mail through your linked mailboxes", emptyList()),
         PRICES("Crypto prices", "CoinGecko and Binance market prices and charts", listOf("api.coingecko.com", "api.binance.com")),

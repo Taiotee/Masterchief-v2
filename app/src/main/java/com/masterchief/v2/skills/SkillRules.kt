@@ -223,15 +223,17 @@ internal object SkillRules {
         .takeIf { l -> l.any { readsMail(it, linked) || BACKGROUND.containsMatchIn(it) || STORAGE.containsMatchIn(it) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } }.orEmpty()
 
     private val ALOUD = Regex("\\b(?:aloud|out loud|verbal(?:ly|i[sz]e)?|speak|brief me|greet me|wish me|read (?:it|them|this|everything|me|out)|say (?:it|them|this|good))\\b", RegexOption.IGNORE_CASE)
-    private val BRIEFING = Regex("\\bbriefings?\\b", RegexOption.IGNORE_CASE)
-    private val SILENT = Regex("\\b(?:silent(?:ly)?|quiet(?:ly)?|(?:don'?t|do not|without) (?:speak|say|read)\\w*)\\b", RegexOption.IGNORE_CASE)
+    private val BRIEFING = Regex("\\b(?:briefings?|(?:daily|morning|evening|midday|news|crypto|market|weather|combined|my) briefs?|brief$|headlines|(?:news|crypto|market|weather|morning|evening|daily) (?:summary|digest|roundup|round-up|update|report))\\b", RegexOption.IGNORE_CASE)
+    /** Only words about the voice itself: "don't read promotional emails" isn't a wish for silence. */
+    private val SILENT = Regex("\\b(?:silently|quietly|no voice|without (?:speaking|(?:reading|saying) (?:it|this|them|anything) (?:aloud|out))|" +
+        "(?:don'?t|do not|never) (?:speak|(?:read|say) (?:(?:it|this|them|the briefing|the results?) )?(?:aloud|out loud|out)))\\b", RegexOption.IGNORE_CASE)
     /** A job meant to be heard: a briefing, or steps that say to read something out. Others only leave a notification. */
     fun aloud(name: String, steps: List<String>): Boolean = (listOf(name) + steps).let { l ->
         l.none { SILENT.containsMatchIn(it) } && l.any { ALOUD.containsMatchIn(it) || BRIEFING.containsMatchIn(it) }
     }
     fun isBriefing(name: String, steps: List<String>) = (listOf(name) + steps).any { BRIEFING.containsMatchIn(it) }
 
-    enum class Outcome { DONE, WAITING, FAILED, UNKNOWN }
+    enum class Outcome { DONE, PARTLY, WAITING, FAILED, UNKNOWN }
 
     /** What the job's report says. Without a clear DONE it is never shown as done. */
     fun outcome(report: String): Outcome {
@@ -239,6 +241,7 @@ internal object SkillRules {
         return when {
             report.trimStart().startsWith("⚠") -> Outcome.FAILED
             w == "DONE" -> Outcome.DONE
+            w == "PARTLY" -> Outcome.PARTLY
             w == "WAITING" -> Outcome.WAITING
             w == "FAILED" -> Outcome.FAILED
             else -> Outcome.UNKNOWN

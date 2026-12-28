@@ -314,7 +314,7 @@ object Market {
         val list = if (coin != null) about(items, listOf(coin), includeMarket = false).ifEmpty { about(items, listOf(coin)) } else items
         val fmt = SimpleDateFormat("d MMM HH:mm", Locale.getDefault())
         return "CRYPTO NEWS${coin?.let { " — ${it.name}" } ?: ""} (CoinDesk, Cointelegraph, Decrypt):\n" +
-            list.take(12).joinToString("\n") { "• ${fmt.format(it.time)} [${it.source}] ${it.title}${if (it.summary.isNotBlank()) " — ${it.summary.take(140)}" else ""}" }
+            list.take(12).joinToString("\n") { "• ${fmt.format(it.time)} [${it.source}] ${it.title}${if (it.summary.isNotBlank()) " — ${it.summary.take(140)}" else ""}${if (it.link.startsWith("http")) " (${it.link})" else ""}" }
     }
 
     fun newsAlertsOn(c: Context) = c.getSharedPreferences(PREFS, 0).getBoolean("news_alerts", true)

@@ -34,4 +34,22 @@ class WebRulesTest {
         val t = WebRules.entry("Q", emptyList(), "word ".repeat(3000), emptyList(), null, 1000)
         assertTrue(t.length < 1200 && t.contains("shortened"))
     }
+
+    @Test fun aLongQuestionBecomesSearchWords() {
+        assertEquals("cryptocurrency news Bitcoin Solana price moves", WebRules.terms("What are the most important cryptocurrency news stories from the last 24 hours, including Bitcoin and Solana price moves, with sources?"))
+        assertEquals("weather in Leeds tomorrow", WebRules.terms("weather in Leeds tomorrow"))
+        assertTrue(WebRules.terms("What is it?").isNotBlank())
+    }
+
+    @Test fun knowsWhenTheAllowanceIsUsedUp() {
+        assertTrue(WebRules.usedUp("generativelanguage.googleapis.com returned 429: You exceeded your current quota"))
+        assertFalse(WebRules.usedUp("Can't reach generativelanguage.googleapis.com")); assertFalse(WebRules.usedUp(null))
+        assertTrue(WebRules.isCrypto("Bitcoin price")); assertTrue(WebRules.isCrypto("latest cryptocurrency stories")); assertFalse(WebRules.isCrypto("encrypted files"))
+        assertTrue(WebRules.isNews("top headlines")); assertFalse(WebRules.isNews("how to boil an egg"))
+    }
+
+    @Test fun readsAFeed() {
+        val l = WebRules.feed("<rss><title>Feed</title><item><title><![CDATA[One & two]]></title><link>https://a.test/x?a=1&amp;b=2</link><pubDate>Mon</pubDate><description>&lt;b&gt;Hi&lt;/b&gt;</description></item><item><title>No link</title></item></rss>")
+        assertEquals(1, l.size); assertEquals("https://a.test/x?a=1&b=2", l[0].url); assertEquals("One & two", l[0].title); assertEquals("Mon · <b>Hi</b>", l[0].text)
+    }
 }

@@ -65,10 +65,25 @@ object Web {
         val key = runCatching { SpartanApp.instance.settings.current().geminiKey }.getOrDefault("")
         var why: String? = null
         if (key.isNotBlank() && ApiSwitch.on(ApiSwitch.Api.GEMINI)) {
-            try { return grounded(c, key, question, history, brief, files) } catch (e: Exception) { why = e.message }
+            val all = models(c, key)
+            val ready = all.filter { !resting(c, it) }.take(3)
+            why = if (all.isEmpty()) "no Gemini model found for your key" else "its free search allowance is used up for now"
+            // each model has its own allowance: when one is used up, the next may still have some
+            for (m in ready) {
+                try { return grounded(c, key, m, question, history, brief, files) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e }
+                catch (e: Exception) {
+                    if (WebRules.usedUp(e.message)) { rest(c, m); continue }
+                    why = e.message
+                    if (e.message?.contains("returned 404") != true) break
+                }
+            }
         }
         return try {
             researched(c, question, history, brief, files)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e
         } catch (e: Exception) {
             throw AiException(listOfNotNull(why?.let { "Gemini search: $it" }, e.message).joinToString(" · "))
         }
@@ -85,8 +100,7 @@ object Web {
     """.trimIndent()
 
     /** Gemini + Google Search grounding. */
-    private suspend fun grounded(c: Context, key: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
-        val m = model(c, key) ?: throw AiException("no Gemini model found for your key")
+    private suspend fun grounded(c: Context, key: String, m: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
         // everything that goes along has to fit in one request, and in the phone's memory
         var room = MOST_ALONG
         val fileParts = files.flatMap { a ->
@@ -180,14 +194,14 @@ object Web {
         val query = if (history.isEmpty()) question else "${history.last().question} — $question"
         val attached = files.map { fileText(c, it) }
         val hits = runCatching { search(query, 8) }.getOrDefault(emptyList())
-        if (hits.isEmpty() && attached.isEmpty()) throw AiException("The web search found nothing for that")
+        if (hits.isEmpty() && attached.isEmpty()) throw AiException("Spartan's own search found nothing either")
         val pages = coroutineScope {
-            hits.take(3).map { h -> async { withTimeoutOrNull(9000) { runCatching { read(h.url, 3500) }.getOrNull() } } }.awaitAll()
+            hits.filter { "news.google.com" !in it.url }.take(3).map { h -> h to async { withTimeoutOrNull(9000) { runCatching { read(h.url, 3500) }.getOrNull() } } }.associate { (h, page) -> h.url to page.await() }
         }
         val brief0 = buildString {
             hits.forEachIndexed { i, h ->
                 append("[${i + 1}] ${h.title} — ${h.url}\n${h.snippet}\n")
-                pages.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { append("Page text: ").append(it).append('\n') }
+                pages[h.url]?.takeIf { it.isNotBlank() }?.let { append("Page text: ").append(it).append('\n') }
                 append('\n')
             }
         }
@@ -202,14 +216,30 @@ object Web {
 
     // ---------------------------------------------------------------- search & read
 
-    /** Web results: DuckDuckGo first, Wikipedia as a backup. */
+    /** Web results: DuckDuckGo first. It often turns apps away, so Bing, Google News, the crypto news feeds and Wikipedia stand by. */
     suspend fun search(query: String, n: Int = 8): List<Hit> {
         requireOn()
-        val ddg = runCatching { duck(query) }.getOrDefault(emptyList())
+        val short = WebRules.terms(query)
+        suspend fun from(block: suspend () -> List<Hit>) = withTimeoutOrNull(12_000) {
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (e: Exception) { emptyList() }
+        } ?: emptyList()
+        val ddg = from { duck(short) }
         if (ddg.size >= 3) return ddg.take(n)
-        val wiki = runCatching { wikipedia(query) }.getOrDefault(emptyList())
-        return (ddg + wiki).distinctBy { it.url }.take(n)
+        val news = WebRules.isNews(query); val crypto = WebRules.isCrypto(query)
+        val lists = coroutineScope {
+            listOf(
+                async { if (crypto) from { com.masterchief.v2.finance.Market.news().map { Hit("${it.title} — ${it.source}", it.link, it.summary) } } else emptyList() },
+                async { if (news || crypto) from { feed("https://news.google.com/rss/search?hl=en-GB&gl=GB&ceid=GB:en&q=${enc("$short when:2d")}") } else emptyList() },
+                async { from { feed("https://www.bing.com/search?format=rss&q=${enc(short)}") } },
+                async { if (news) emptyList() else from { wikipedia(short) } },
+            ).awaitAll()
+        }
+        // a few from each, so one source doesn't crowd out the others
+        val mixed = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+        return (ddg + mixed).distinctBy { it.url }.take(n)
     }
+
+    private suspend fun feed(url: String) = WebRules.feed(Http.text(url, mapOf("User-Agent" to UA))).take(10).map { Hit(clean(it.title), it.url, clean(it.text).take(300)) }
 
     private suspend fun duck(query: String): List<Hit> {
         val html = runCatching { Http.text("https://html.duckduckgo.com/html/?q=${enc(query)}", mapOf("User-Agent" to UA)) }.getOrDefault("")
@@ -282,22 +312,26 @@ object Web {
 
     // ---------------------------------------------------------------- Gemini model
 
-    /** The newest general Gemini Flash model on the key (cached for a week). */
-    private suspend fun model(c: Context, key: String): String? {
+    /** A model whose allowance is used up isn't asked again for a while. */
+    private fun resting(c: Context, m: String) = System.currentTimeMillis() < c.getSharedPreferences("web", 0).getLong("rest_$m", 0)
+    private fun rest(c: Context, m: String) = c.getSharedPreferences("web", 0).edit().putLong("rest_$m", System.currentTimeMillis() + 20 * 60_000L).apply()
+
+    /** The general Gemini Flash models on the key, newest first with a different version next (cached for a week). */
+    private suspend fun models(c: Context, key: String): List<String> {
         val p = c.getSharedPreferences("web", 0)
-        p.getString("model", null)?.let { if (System.currentTimeMillis() - p.getLong("t", 0) < 7 * 86_400_000L) return it }
+        p.getString("models", null)?.let { if (System.currentTimeMillis() - p.getLong("models_at", 0) < 7 * 86_400_000L) return it.split(",") }
         val names = runCatching {
             Http.get("$GEM/models?pageSize=1000", mapOf("x-goog-api-key" to key)).jsonObject["models"]!!.jsonArray.mapNotNull {
                 (it.jsonObject["name"] as? JsonPrimitive)?.contentOrNull?.removePrefix("models/")
             }
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return emptyList()
         fun ver(n: String) = Regex("gemini-(\\d+(?:\\.\\d+)?)").find(n)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
         val pick = names.filter {
             it.startsWith("gemini") && it.contains("flash") &&
                 listOf("tts", "image", "live", "audio", "embedding", "thinking", "translate", "robot", "computer").none { x -> it.contains(x) }
         }.sortedWith(compareByDescending<String> { ver(it) }.thenBy { it.contains("preview") || it.contains("exp") }.thenBy { it.contains("lite") })
-            .firstOrNull() ?: return null
-        p.edit().putString("model", pick).putLong("t", System.currentTimeMillis()).apply()
+            .let { l -> (l.distinctBy { ver(it) } + l).distinct().take(6) }
+        if (pick.isNotEmpty()) p.edit().putString("models", pick.joinToString(",")).putLong("models_at", System.currentTimeMillis()).apply()
         return pick
     }
 

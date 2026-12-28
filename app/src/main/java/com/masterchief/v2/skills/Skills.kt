@@ -37,6 +37,7 @@ object Skills {
         val lastSlot: Long = 0,       // the latest run already started or reported
         val running: Long = 0,        // the run in progress, so one cut short by the phone is noticed
         val lastResult: String = "",
+        val aloud: Boolean? = null,    // the user's choice; null = as the name and steps suggest
     )
 
     private val _list = MutableStateFlow<List<Skill>>(emptyList())
@@ -58,6 +59,7 @@ object Skills {
                             o.optString("time").ifBlank { null }, o.optString("days").ifBlank { null },
                             o.optString("persona", "CORTANA"), o.optBoolean("approved"), o.optLong("lastRun"),
                             o.optString("date").ifBlank { null }, o.optLong("armed"), o.optLong("lastSlot"), o.optLong("running"), o.optString("lastResult"),
+                            when (o.optString("aloud")) { "yes" -> true; "no" -> false; else -> null },
                         )
                     }
                 }.getOrDefault(emptyList())
@@ -77,7 +79,8 @@ object Skills {
         l.forEach { s ->
             a.put(JSONObject().put("id", s.id).put("name", s.name).put("trigger", s.trigger).put("steps", JSONArray(s.steps))
                 .put("time", s.time ?: "").put("days", s.days ?: "").put("persona", s.persona).put("approved", s.approved).put("lastRun", s.lastRun)
-                .put("date", s.date ?: "").put("armed", s.armed).put("lastSlot", s.lastSlot).put("running", s.running).put("lastResult", s.lastResult))
+                .put("date", s.date ?: "").put("armed", s.armed).put("lastSlot", s.lastSlot).put("running", s.running).put("lastResult", s.lastResult)
+                .put("aloud", when (s.aloud) { true -> "yes"; false -> "no"; null -> "" }))
         }
         file(c).writeText(a.toString())
     }
@@ -86,6 +89,10 @@ object Skills {
         l.firstOrNull { it.id.toString() == which.trim() } ?: l.firstOrNull { it.name.equals(which.trim(), true) }
             ?: l.firstOrNull { it.name.contains(which.trim(), true) || it.trigger.contains(which.trim(), true) }
     }
+
+    /** Whether its result is spoken. */
+    fun aloud(s: Skill) = s.aloud ?: SkillRules.aloud(s.name, s.steps)
+    fun setAloud(c: Context, id: Long, v: Boolean) = update(c, id) { it.copy(aloud = v) }
 
     /** When it runs, in words, or null if only when asked. */
     fun whenText(s: Skill): String? = s.time?.let { t ->

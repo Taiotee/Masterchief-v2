@@ -15,7 +15,7 @@ object AutoPrefs {
     /** Until the user chooses: read aloud, unless a scheduled job of their own already reads them a briefing. */
     fun briefingSpeak(c: Context) = if (p(c).contains("briefingSpeak")) p(c).getBoolean("briefingSpeak", true) else !ownBriefing(c)
     fun ownBriefing(c: Context) = runCatching {
-        com.masterchief.v2.skills.Skills.all(c).any { it.approved && it.time != null && it.date == null && com.masterchief.v2.skills.SkillRules.isBriefing(it.name, it.steps) && com.masterchief.v2.skills.SkillRules.aloud(it.name, it.steps) }
+        com.masterchief.v2.skills.Skills.all(c).any { it.approved && it.time != null && it.date == null && com.masterchief.v2.skills.SkillRules.isBriefing(it.name, it.steps) && com.masterchief.v2.skills.Skills.aloud(it) }
     }.getOrDefault(false)
 
     /** How the last briefing was given: read aloud, or why not. */

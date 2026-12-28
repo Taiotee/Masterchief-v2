@@ -300,6 +300,14 @@ fun UpdatesPanel() {
                     else HoloButton("PAUSE", Modifier.weight(1f), accent = accent) { Skills.approve(context, s.id, false) }
                     HoloButton("DELETE", Modifier.weight(1f), accent = Spartan.Danger) { Skills.delete(context, s.id) }
                 }
+                if (s.approved) Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val aloud = Skills.aloud(s)
+                    HoloButton(if (aloud) "READ ALOUD: ON" else "READ ALOUD: OFF", Modifier.weight(1f), accent = if (aloud) Spartan.Ok else Spartan.TextDim) { Skills.setAloud(context, s.id, !aloud) }
+                    HoloButton("RUN NOW", Modifier.weight(1f), accent = accent) {
+                        com.masterchief.v2.skills.SkillJob.enqueue(context.applicationContext, s.id, System.currentTimeMillis())
+                        android.widget.Toast.makeText(context, "Running “${s.name}”. It can take a minute or two.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
 
