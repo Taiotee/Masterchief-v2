@@ -36,7 +36,7 @@ object DocIndex {
         val error: String? = null,
     )
 
-    data class Hit(val path: String, val name: String, val modified: Long, val size: Long, val snippet: String, val score: Double)
+    data class Hit(val path: String, val name: String, val modified: Long, val size: Long, val snippet: String, val score: Double, val about: String = "")
 
     private const val MAX_FILE = 40L * 1024 * 1024
     private const val MAX_TEXT = 200_000
@@ -81,19 +81,62 @@ object DocIndex {
             f.length() in 20_000..15_000_000
     }
 
+    /** The phone's own storage and, if there is one, the memory card. */
+    private fun roots(context: Context): List<File> = (listOf(root) + runCatching {
+        context.getExternalFilesDirs(null).filterNotNull().map { File(it.path.substringBefore("/Android/")) }
+    }.getOrDefault(emptyList())).distinctBy { it.path }.filter { it.isDirectory }
+
+    /** WhatsApp and other chat apps keep what was sent to the user in here. */
+    private fun chatFolder(f: File) = "/Android/media/" in f.path
+
     private fun walk(dir: File, out: MutableList<File>, ocr: Boolean) {
         val items = dir.listFiles() ?: return
         for (f in items) {
             val n = f.name
             if (n.startsWith(".")) continue
             if (f.isDirectory) {
-                if (f.path == File(root, "Android").path) continue
+                // app storage is closed to other apps; Android/media is where chat apps keep received files
+                if (dir.name == "Android" && n != "media") continue
                 walk(f, out, ocr)
             } else {
                 val e = DocText.ext(f)
-                if ((e in DocText.DOCUMENTS && f.length() in 1..MAX_FILE) || (ocr && e in DocText.IMAGES && imageWorthReading(f))) out += f
+                if ((DocText.readable(f) && e !in DocText.IMAGES && (!chatFolder(f) || e !in APP_FILES) && f.length() in 1..MAX_FILE) || (ocr && e in DocText.IMAGES && imageWorthReading(f))) out += f
             }
         }
+    }
+
+    /** Settings and logs that apps leave in their folders: not the user's documents. */
+    private val APP_FILES = setOf("json", "xml", "log", "ini", "yaml", "yml", "html", "htm", "srt", "md")
+
+    @Volatile private var lastFresh = 0L
+
+    /**
+     * Reads what arrived since the last run, so that a file downloaded a minute ago is found too. Takes up to about ten
+     * seconds; returns how many documents are still unread (the background run is started for those).
+     */
+    suspend fun freshen(context: Context): Int = withContext(Dispatchers.IO) {
+        if (!Capability.FILES.granted(context) || System.currentTimeMillis() - lastFresh < 60_000L || !lock.tryLock()) return@withContext 0
+        val left = try {
+            val t0 = System.currentTimeMillis()
+            val files = mutableListOf<File>().also { l -> roots(context).forEach { walk(it, l, ocrEnabled(context)) } }
+            val known = HashMap<String, Long>()
+            db(context).readableDatabase.rawQuery("SELECT path, modified FROM meta", null).use { c -> while (c.moveToNext()) known[c.getString(0)] = c.getLong(1) }
+            val todo = files.filter { known[it.path] != it.lastModified() }.sortedByDescending { it.lastModified() }
+            var done = 0; var pictures = 0
+            for (f in todo) {
+                ensureActive()
+                if (System.currentTimeMillis() - t0 > 9_000L) break
+                if (DocText.ext(f) in DocText.IMAGES && ++pictures > 6) continue
+                runCatching { indexOne(context, f) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                done++
+            }
+            lastFresh = System.currentTimeMillis()
+            (todo.count { DocText.ext(it) !in DocText.IMAGES } - done).coerceAtLeast(0)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { 0 } finally { lock.unlock() }
+        if (left > 0) IndexWorker.kick(context, 0)   // only now: it needs the same lock
+        left
     }
 
     // ---------------- indexing ----------------
@@ -108,7 +151,7 @@ object DocIndex {
         try {
             val ocr = ocrEnabled(context)
             _status.value = Status(running = true, lastRun = lastRun(context))
-            val files = mutableListOf<File>().also { walk(root, it, ocr) }
+            val files = mutableListOf<File>().also { l -> roots(context).forEach { walk(it, l, ocr) } }
             val d = db(context).writableDatabase
             val known = HashMap<String, Pair<Long, Long>>() // path -> (id, modified)
             d.rawQuery("SELECT id, path, modified FROM meta", null).use { c ->
@@ -135,7 +178,7 @@ object DocIndex {
                 if (id > 0) d.insert("doc", null, ContentValues().apply {
                     put("docid", id)
                     put("name", f.nameWithoutExtension.replace(Regex("[_\\-.]+"), " "))
-                    put("folder", f.parentFile?.path?.removePrefix(root.path)?.replace('/', ' ') ?: "")
+                    put("folder", folder(f))
                     put("body", text)
                 })
             }
@@ -148,6 +191,8 @@ object DocIndex {
             lock.unlock()
         }
     }
+
+    private fun folder(f: File) = f.parentFile?.path?.removePrefix(root.path)?.replace('/', ' ') ?: ""
 
     private fun delete(d: SQLiteDatabase, id: Long) {
         d.delete("doc", "docid = ?", arrayOf(id.toString()))
@@ -170,43 +215,53 @@ object DocIndex {
             put("path", f.path); put("modified", f.lastModified()); put("size", f.length()); put("chars", text.length)
         })
         if (id > 0) d.insert("doc", null, ContentValues().apply {
-            put("docid", id); put("name", f.nameWithoutExtension.replace(Regex("[_\\-.]+"), " ")); put("folder", ""); put("body", text)
+            put("docid", id); put("name", f.nameWithoutExtension.replace(Regex("[_\\-.]+"), " ")); put("folder", folder(f)); put("body", text)
         })
     }
 
     // ---------------- searching ----------------
 
-    private fun terms(q: String) = q.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }.distinct().take(12)
+    /** What to look for besides words. [from] and [to] are when the file was last changed or received. */
+    class Only(val type: FindRules.Type? = null, val folder: String = "", val from: Long? = null, val to: Long? = null) {
+        val any get() = type != null || folder.isNotBlank() || from != null || to != null
+        fun fits(path: String, modified: Long) = (type == null || path.substringAfterLast('.', "").lowercase() in type.ext) &&
+            (folder.isBlank() || folder.lowercase().split(Regex("[/ ]+")).all { it in path.substringBeforeLast('/').lowercase() }) &&
+            (from == null || modified >= from) && (to == null || modified <= to)
+    }
 
-    /** Finds documents whose name, folder or text match [query]. Best matches first. */
-    fun search(context: Context, query: String, limit: Int): List<Hit> {
-        val t = terms(query)
-        if (t.isEmpty()) return emptyList()
+    /** Finds documents whose name, folder or text match [query]. Best matches first; without words, the newest first. */
+    fun search(context: Context, query: String, limit: Int, only: Only = Only()): List<Hit> {
+        val words = FindRules.terms(query)
         val d = db(context).readableDatabase
-        fun run(expr: String): List<Hit> = runCatching {
+        if (query.isBlank() || words.isEmpty()) return if (!only.any && query.isNotBlank()) emptyList() else runCatching {
+            d.rawQuery("SELECT m.path, m.modified, m.size, substr(doc.body, 1, 6000) FROM meta m JOIN doc ON doc.docid = m.id ORDER BY m.modified DESC", null).use { c ->
+                val out = mutableListOf<Hit>()
+                while (c.moveToNext() && out.size < limit) { val p = c.getString(0); if (only.fits(p, c.getLong(1)) && File(p).isFile) out += Hit(p, File(p).name, c.getLong(1), c.getLong(2), "", 0.0, FindRules.about(c.getString(3).orEmpty())) }
+                out
+            }
+        }.getOrDefault(emptyList())
+        /** [which]: the word each term of the expression stands for. */
+        fun run(expr: String, which: List<Int>): List<Hit> = runCatching {
             d.rawQuery(
-                "SELECT m.path, m.modified, m.size, snippet(doc, '«', '»', '…', -1, 14) FROM doc JOIN meta m ON m.id = doc.docid WHERE doc MATCH ? LIMIT 200",
+                "SELECT m.path, m.modified, m.size, snippet(doc, '«', '»', '…', -1, 14), substr(offsets(doc), 1, 60000), substr(doc.body, 1, 6000) FROM doc CROSS JOIN meta m ON m.id = doc.docid WHERE doc MATCH ? ORDER BY m.modified DESC LIMIT 800",
                 arrayOf(expr)
             ).use { c ->
                 val out = mutableListOf<Hit>()
                 while (c.moveToNext()) {
-                    val path = c.getString(0)
-                    val name = File(path).name
-                    val lname = path.lowercase()
-                    val snip = c.getString(3).orEmpty()
-                    val inName = t.count { it in File(path).name.lowercase() }
-                    val inPath = t.count { it in lname }
-                    val inText = snip.count { it == '«' }
-                    val ageDays = (System.currentTimeMillis() - c.getLong(1)) / 86_400_000.0
-                    val score = inName * 6.0 + inPath * 2.0 + inText + 2.0 / (1 + ageDays / 30)
-                    out += Hit(path, name, c.getLong(1), c.getLong(2), snip.replace('\n', ' '), score)
+                    val path = c.getString(0); if (!only.fits(path, c.getLong(1))) continue
+                    // offsets: column, term, place, length; column 2 is the text
+                    val o = c.getString(4).orEmpty().split(' '); val inText = HashSet<Int>(); var times = 0
+                    for (k in 0 until o.size / 4) if (o[k * 4] == "2") { times++; o[k * 4 + 1].toIntOrNull()?.let { t -> which.getOrNull(t)?.let { inText += it } } }
+                    val score = FindRules.score(words, File(path).name, path.substringBeforeLast('/').removePrefix(root.path), inText, times, (System.currentTimeMillis() - c.getLong(1)) / 86_400_000.0)
+                    out += Hit(path, File(path).name, c.getLong(1), c.getLong(2), c.getString(3).orEmpty().replace('\n', ' '), score, FindRules.about(c.getString(5).orEmpty()))
                 }
                 out
             }
         }.getOrDefault(emptyList())
-        val all = run(t.joinToString(" ") { "$it*" })                           // every word
-        val some = if (all.size < limit) run(t.joinToString(" OR ") { "$it*" }) else emptyList() // any word
-        return (all + some).distinctBy { it.path }.sortedByDescending { it.score }.take(limit)
+        val all = run(words.joinToString(" ") { "${it[0]}*" }, words.indices.toList())     // every word
+        val flat = words.flatMapIndexed { i, w -> w.map { it to i } }
+        val some = run(flat.joinToString(" OR ") { "${it.first}*" }, flat.map { it.second })  // any word, also written another way
+        return (all + some).sortedByDescending { it.score }.distinctBy { it.path }.distinctBy { it.name to it.size }.filter { File(it.path).isFile }.take(limit)
     }
 
     private val day = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
@@ -214,6 +269,6 @@ object DocIndex {
     fun describe(h: Hit): String {
         val rel = h.path.removePrefix(root.path + "/")
         val sz = com.masterchief.v2.phone.PhoneData.size(h.size)
-        return "$rel ($sz, ${day.format(Date(h.modified))})" + if (h.snippet.isNotBlank()) "\n   “${h.snippet.take(220)}”" else ""
+        return "$rel ($sz, ${day.format(Date(h.modified))})" + (if (h.snippet.isNotBlank()) "\n   “${h.snippet.take(220)}”" else "") + (if (h.about.isNotBlank()) "\n   ${h.about}" else "")
     }
 }

@@ -104,7 +104,7 @@ fun DocumentsPanel() {
             Column(Modifier.weight(1f)) {
                 Text("READ TEXT IN PICTURES", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
                 Text(
-                    "Screenshots, scans and pictures of documents in Download, Documents, Screenshots and WhatsApp Documents. " +
+                    "PDFs, Office files and the like are read in every folder, on the memory card and in what WhatsApp received. This adds screenshots, scans and pictures of documents in Download, Documents, Screenshots and WhatsApp Documents. " +
                         "Uses on-phone text recognition; the first run can take a while.",
                     style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
                 )

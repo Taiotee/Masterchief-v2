@@ -31,6 +31,11 @@ class SpartanApp : Application() {
         com.masterchief.v2.phone.NotificationStore.load(this)
         com.masterchief.v2.voice.Listening.load(this)
         runCatching { com.masterchief.v2.docs.IndexWorker.schedule(this) }
+        // since v2 of the search it also reads WhatsApp's received documents and the memory card: go through them once, soon
+        runCatching {
+            val p = getSharedPreferences("doc_index", 0)
+            if (p.getInt("reach", 1) < 2) { p.edit().putInt("reach", 2).apply(); com.masterchief.v2.docs.IndexWorker.kick(this, 0) }
+        }
         runCatching { com.masterchief.v2.auto.CleanupWorker.schedule(this) }
         runCatching { com.masterchief.v2.auto.CleanupWorker.catchUp(this) }
         runCatching { com.masterchief.v2.auto.NotificationTidy.ensureListener(this) }

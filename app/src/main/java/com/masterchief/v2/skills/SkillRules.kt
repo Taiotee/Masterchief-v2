@@ -166,7 +166,7 @@ internal object SkillRules {
     private val BACKGROUND = Regex("\\b(?:weather|forecast|news|headlines|briefing|calendar|appointments?|reminders?|missed calls?|text messages|texts|sms|emails?|inbox|battery|" +
         "phone health|screen time|step count|spending|budget|transactions|subscriptions|crypto|bitcoin|solana|portfolio|do not disturb|brightness|(?:night|drive|normal) mode|" +
         "internet (?:speed|connection)|search the (?:web|internet)|web search|search (?:for|online)|look up|schedule|agenda|to-?do|tasks|events?|birthdays?|sports?|scores?|fixtures|" +
-        "traffic|stocks?|markets?|exchange rates?|quotes?|verse|today'?s date|the date|the time)\\b", RegexOption.IGNORE_CASE)
+        "(?:bank |card |account )?statements?|payslips?|invoices?|receipts?|contracts?|documents?|pdfs?|spreadsheets?|traffic|stocks?|markets?|exchange rates?|quotes?|verse|today'?s date|the date|the time)\\b", RegexOption.IGNORE_CASE)
     /** Spartan's own briefing and forecast, even when the step says "open" or "play": there is no app to open. */
     private val OWN = Regex("^(?:(?:and|then),? )*(?:open|launch|play|start|run|go to) (?:the |my |today'?s |a )*(?:daily |morning |evening |weather )*(?:briefing|weather|forecast)\\b", RegexOption.IGNORE_CASE)
     /** Putting together what was found and saying it. */

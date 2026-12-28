@@ -332,6 +332,37 @@ object Figures {
         append("\nFor any other sum or list from it (one shop, one week, by day), use document_figures; never work it out yourself.")
     }
 
+    fun brief(s: Statement): String {
+        val c = s.sign; fun sum(o: Boolean) = f(s.pays.filter { it.out == o }.sum(), c)
+        return "${s.pays.minOf { it.date }} to ${s.pays.maxOf { it.date }}, out ${sum(true)}, in ${sum(false)}" + (s.closing?.let { ", balance at the end ${f(it, c)}" } ?: "") +
+            when { s.wrong.isNotEmpty() -> ", CHECK FAILED in ${s.wrong.size} places"; s.checked > 0 -> ", checked against the bank's balance"; else -> ", not checked (no running balance)" }
+    }
+
+    class Joined(val all: Statement, val notes: List<String>)
+
+    /** Several statements as one. Payments that stand in two of them (overlapping periods) count once. */
+    fun join(l: List<Pair<String, Statement>>): Joined {
+        val s = l.sortedBy { (_, q) -> q.pays.minOf { it.date } }; val notes = ArrayList<String>()
+        val have = HashMap<List<Any?>, Int>(); val pays = ArrayList<Pay>(); var twice = 0
+        for ((_, q) in s) {
+            val mine = HashMap<List<Any?>, Int>()
+            for (p in q.pays) {
+                val k = listOf(p.date, key(p.what), p.amount.stripTrailingZeros(), p.out, p.balance?.stripTrailingZeros()); val n = (mine[k] ?: 0) + 1; mine[k] = n
+                if (n > (have[k] ?: 0)) { have[k] = n; pays += p } else twice++
+            }
+        }
+        if (twice > 0) notes += "$twice payments stood in more than one statement and were counted once."
+        var follows = true
+        for ((a, b) in s.zipWithNext()) {
+            val x = a.second.closing; val y = b.second.opening
+            if (x != null && y != null && x.compareTo(y) != 0 && twice == 0) { follows = false; notes += "\"${b.first}\" doesn't start with the balance that \"${a.first}\" ends with: a statement in between is missing, or they are different accounts (then transfers between the user's own accounts count as money out and in). Say so." }
+        }
+        if (s.map { it.second.sign }.filter { it.isNotEmpty() }.distinct().size > 1) notes += "The statements are in different currencies, so the totals together mean nothing. Report each one by itself."
+        val q = s.map { it.second }
+        return Joined(Statement(pays.sortedBy { it.date }, if (follows) q.first().opening else null, if (follows) q.maxByOrNull { z -> z.pays.maxOf { it.date } }!!.closing else null,
+            q.sumOf { it.checked }, q.flatMap { it.wrong }, q.flatMap { it.unread }, q.first().sign, q.any { it.guessed }), notes)
+    }
+
     private fun regular(out: List<Pay>) = groups(out).map { l -> l.sortedBy { it.date } }.filter { l ->
         val months = l.map { it.date.toString().take(7) }.distinct().size
         val mid = l.map { it.amount }.sorted()[l.size / 2]

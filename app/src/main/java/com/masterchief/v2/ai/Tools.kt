@@ -104,11 +104,15 @@ object PhoneTools {
             "find_files",
             "Find any file or document on the phone by its name OR by what is written inside it (PDFs, Word, Excel, " +
                 "PowerPoint, text, screenshots and photos of documents). Use keywords, e.g. 'bank statement march', " +
-                "'tenancy agreement', 'invoice 4512', 'CV'. Try a second search with synonyms if the first finds nothing.",
+                "'tenancy agreement', 'invoice 4512', 'CV'. Looks in every folder, the memory card and files received on WhatsApp, also ones that came in just now; " +
+                "nothing opens on the screen. Leave query empty to list the newest ('my last PDF'). Try a second search with synonyms if the first finds nothing.",
             schema(
-                Triple("query", "string", "Keywords from the name or content"),
-                Triple("limit", "integer", "How many (default 10)"),
-                required = listOf("query"),
+                Triple("query", "string", "Keywords from the name or content; empty for the newest"),
+                Triple("type", "string", "Only: pdf, word, spreadsheet, presentation, picture or text"),
+                Triple("folder", "string", "Only in folders with this in their path, e.g. 'Download', 'WhatsApp'"),
+                Triple("date_from", "string", "Only files received or changed on or after this date, YYYY-MM-DD"),
+                Triple("date_to", "string", "Only files received or changed up to this date, YYYY-MM-DD"),
+                Triple("limit", "integer", "How many (default 10, up to 40)"),
             ), "files"
         ),
         ToolSpec(
@@ -134,11 +138,20 @@ object PhoneTools {
             ), "documents"
         ),
         ToolSpec(
+            "compare_documents",
+            "Analyse 2 to 12 documents together for one question: several months of bank statements (added up as one, overlaps counted once), versions of a contract, quotes, payslips, bills.",
+            schema(
+                Triple("paths", "string", "The file paths from find_files, separated by |"),
+                Triple("question", "string", "What to find out or compare, in full"),
+                required = listOf("paths", "question"),
+            ), "documents"
+        ),
+        ToolSpec(
             "document_figures",
             "Exact sums, counts, averages, groups and lists from a table, spreadsheet, CSV or bank statement, worked out by the phone. ALWAYS use this for a figure that isn't already given; " +
                 "never add up rows yourself. Statements have the columns Date, Description, Payee, Kind, Money out, Money in, Balance.",
             schema(
-                Triple("path", "string", "The file path from find_files"),
+                Triple("path", "string", "The file path from find_files; for several bank statements together, all paths separated by |"),
                 Triple("table", "string", "Which table or sheet (default: the statement's payments, or the biggest table)"),
                 Triple("contains", "string", "Only rows with this text; several with commas, e.g. 'tesco, asda'"),
                 Triple("column", "string", "The column to add up (default: every column of numbers)"),
@@ -593,7 +606,7 @@ object PhoneTools {
     }
 
     /** How much of a tool's answer reaches the AI. Documents get more, so that a whole part fits. */
-    fun room(name: String) = if (name in setOf("read_document", "study_document", "document_figures")) Docs.TOOL_ROOM else 12_000
+    fun room(name: String) = if (name in setOf("read_document", "study_document", "compare_documents", "document_figures")) Docs.TOOL_ROOM else 12_000
 
     fun labelFor(name: String) = specs.firstOrNull { it.name == name }?.label ?: name
 
@@ -700,9 +713,13 @@ object PhoneTools {
                         else -> com.masterchief.v2.memory.Care.report(context)
                     }
                 }
-                "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
+                "find_files" -> withContext(Dispatchers.IO) { Docs.find(
+                    context, str("query") ?: "", int("limit", 10),
+                    com.masterchief.v2.docs.DocIndex.Only(str("type")?.let { com.masterchief.v2.docs.FindRules.type(it) }, str("folder").orEmpty(), PhotoIndex.parseDay(str("date_from"), false), PhotoIndex.parseDay(str("date_to"), true))
+                ) }
                 "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1), bool("full")) }
                 "study_document" -> withContext(Dispatchers.IO) { Docs.study(context, str("path") ?: "", str("question").orEmpty()) }
+                "compare_documents" -> withContext(Dispatchers.IO) { Docs.compare(context, str("paths") ?: "", str("question").orEmpty()) }
                 "document_figures" -> withContext(Dispatchers.IO) {
                     fun num(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull?.replace(",", "")?.toDoubleOrNull()
                     Docs.figures(context, str("path") ?: "", com.masterchief.v2.docs.Figures.Ask(
