@@ -78,7 +78,7 @@ object Audio {
         val b64 = Base64.encodeToString(wav, Base64.NO_WRAP)
         val prompt = "Transcribe this short recording verbatim. It is one person speaking to their phone assistant " +
             "(the assistant's names are Cortana and Master Chief). The speaker may have a Nigerian accent and usually speaks English, " +
-            "sometimes Nigerian Pidgin. Write exactly the words spoken, with normal punctuation. Do not guess, complete, correct, " +
+            "sometimes Nigerian Pidgin, so unclear words are far more likely to be accented English than another language. Write exactly the words spoken, with normal punctuation. Do not guess, complete, correct, " +
             "summarise or rephrase anything, and never add words that were not spoken. Output only the transcript. " +
             "If nothing intelligible is said, output exactly: [none]"
         fun body(noThink: Boolean) = buildJsonObject {

@@ -240,7 +240,8 @@ object Personas {
         THIS ORDER WAS SPOKEN in a live voice conversation${if (p == com.masterchief.v2.conversation.Persona.CORTANA) " with Cortana, who will read your report out" else ""}.
         ${if (understood.isBlank()) "" else "The live voice understood it as: \"" + understood.take(600).replace('\n', ' ') + "\"."}
         - The latest user message is the transcript. A word or name may be misheard: use the conversation and what's
-          on the phone (contacts, apps) to work out what was meant.
+          on the phone (contacts, apps) to work out what was meant. If it is in another language it was misheard: go by what the
+          live voice understood or, if that doesn't help, ask them to say it again.
         - Carry it out now, right to the end, with your tools. Earlier replies in this chat may say it can't be done or
           is already done; ignore them and check for yourself.
         - Don't ask permission for ordinary steps. Ask only if you can't tell who or what is meant, or if a payment
@@ -293,6 +294,6 @@ object Personas {
             they said. If they say goodbye or that's all, sign off in a few words.
             Never ask for or repeat passwords, PINs, card numbers, one-time codes, or a wallet's recovery phrase or private key.
             Current date and time: ${now()}.
-        """.trimIndent() + memoryBlock(memory)
+        """.trimIndent() + com.masterchief.v2.conversation.English.RULE + memoryBlock(memory)
     }
 }

@@ -12,6 +12,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.util.Base64
 import androidx.core.content.ContextCompat
+import com.masterchief.v2.conversation.English
 import com.masterchief.v2.SpartanApp
 import com.masterchief.v2.ai.Http
 import com.masterchief.v2.ai.Personas
@@ -320,7 +321,7 @@ object LiveTalk {
         val app = SpartanApp.instance
         val name = if (persona == Persona.CORTANA) "Cortana" else "Chief"
         val memory = withContext(Dispatchers.IO) { runCatching { com.masterchief.v2.memory.MemoryStore.contextFor(context, "") }.getOrDefault("") }
-        val recent = app.conversation.recent(persona, 12).joinToString("\n") { (if (it.fromUser) "User: " else "$name: ") + it.text.take(400) }
+        val recent = English.tidy(app.conversation.recent(persona, 12), { it.fromUser }, { it.text }).joinToString("\n") { (if (it.fromUser) "User: " else "$name: ") + it.text.take(400) }
         val care = if (persona == Persona.CORTANA) runCatching { com.masterchief.v2.memory.Care.context(context) }.getOrDefault("") else ""
         return Personas.live(persona, memory + care, canPass) + (if (recent.isNotBlank()) "\n\nRecent conversation:\n$recent" else "") + app.conversation.shared(persona)
     }
@@ -536,6 +537,9 @@ object LiveTalk {
         var relaying = false              // the answer being spoken is an operator's report
         var gotVoice = false
         var answering = false             // the user's next words answer a question about an order
+        var offEnglish = false            // this answer slipped into another language and was cut off
+        var saidAgain = false             // it has been asked once to give it in English
+        var otherUntil = 0L               // the user brought up another language, so it may be used
         ui.phase(Phase.LISTENING)
 
         /** Hands Gemini a text to act on. Newer live models only take it as live input, older ones also as a turn. */
@@ -621,6 +625,7 @@ object LiveTalk {
             if (u.isBlank() && said.isBlank()) return
             heardAnything = true
             val r = if (wasRelay) "" else said
+            val stray = offEnglish || (System.currentTimeMillis() > otherUntil && English.foreign(r))
             if (u.isNotBlank()) {
                 if (orders.isNotEmpty() && Orders.isStop(u)) {
                     stopJob()
@@ -644,7 +649,7 @@ object LiveTalk {
                 if (bye) goodbye = true
             }
             if (u.isNotBlank() || r.isNotBlank())
-                app.conversation.record(persona, u, if (interrupted && r.isNotBlank()) "$r …" else r, com.masterchief.v2.conversation.Conversation.LIVE)
+                app.conversation.record(persona, u, if (stray) "" else if (interrupted && r.isNotBlank()) "$r …" else r, com.masterchief.v2.conversation.Conversation.LIVE)
         }
 
         fun toolReply(calls: List<JsonObject>, text: String) {
@@ -768,10 +773,17 @@ object LiveTalk {
                             else -> { userBuf.append(it); ui.user(userBuf.toString().trim()) }
                         }
                         lastWords = now
+                        if (English.asked(userBuf.toString()) || English.asked(nextUser.toString())) otherUntil = now + 120_000
                     }
                     (sc["outputTranscription"] as? JsonObject)?.str("text")?.let {
                         if (replyStarted == 0L) replyStarted = System.currentTimeMillis()
                         replyBuf.append(it); ui.reply(replyBuf.toString().trim())
+                        // a report may hold a message in another language that has to be read out as it is
+                        if (!offEnglish && !relaying && System.currentTimeMillis() > otherUntil && English.foreign(replyBuf.toString())) {
+                            note("She slipped into another language, so she was cut off")
+                            offEnglish = true; hushed = true
+                            out.flush()
+                        }
                     }
                     ((sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { part ->
                         val po = part as? JsonObject ?: return@forEach
@@ -789,11 +801,20 @@ object LiveTalk {
                     if ((sc["interrupted"] as? JsonPrimitive)?.booleanOrNull == true) {
                         out.flush()                      // the user cut in: stop speaking at once
                         commit(interrupted = true, finished = false)
-                        hushed = false; arriving = false
+                        hushed = false; arriving = false; offEnglish = false
                     }
                     if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) {
+                        val slipped = offEnglish
+                        val handed = passed || taking
+                        val jobs = orders.size
                         commit(interrupted = hushed, finished = true)
-                        hushed = false; arriving = false
+                        hushed = false; arriving = false; offEnglish = false
+                        if (!slipped) saidAgain = false
+                        // the operator has it: its report comes in English anyway
+                        else if (!handed && orders.size == jobs && !goodbye) {
+                            if (!saidAgain) { saidAgain = true; say(English.AGAIN, false) }
+                            else ui.status("She keeps slipping out of English. Please say that again.")
+                        }
                     }
                 }
                 (o["toolCall"] as? JsonObject)?.let { tc ->

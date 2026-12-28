@@ -101,7 +101,7 @@ class Conversation(
     fun shared(p: Persona): String {
         if (!sharing(appContext)) return ""
         val other = if (p == Persona.CORTANA) Persona.CHIEF else Persona.CORTANA
-        val lines = flows.getValue(other).value.messages.takeLast(40)
+        val lines = English.tidy(flows.getValue(other).value.messages.takeLast(40), { it.fromUser || it.meta == NOTE }, { it.text })
             // the live voice's own "done" or "I can't" is not what happened
             .filterNot { !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
             .map { SharedChat.Line(it.fromUser, it.text, it.time, when (it.meta) { ERROR -> SharedChat.Kind.FAILED; NOTE -> SharedChat.Kind.STATUS; else -> SharedChat.Kind.TALK }) }
@@ -364,6 +364,7 @@ class Conversation(
         val history = f.value.messages.filter { it.meta != ERROR && it.meta != NOTE }.takeLast(24)
             // the live voice's own "I can't do that" or "done" must not talk the operator out of doing it
             .filterNot { spoken && !it.fromUser && it.meta == LIVE && Orders.isEmptyTalk(it.text) }
+            .let { English.tidy(it, { m -> m.fromUser || MessageGate.isReadOut(m.text) }, { m -> m.text }) }
         val used = linkedSetOf<String>()
         val calls = java.util.concurrent.CopyOnWriteArrayList<LearnRules.Call>()
         Mission.begin(control)
@@ -392,6 +393,13 @@ class Conversation(
                 understood != null -> router.chat(Role.CHIEF, Personas.chief(memory) + shared + Personas.spokenOrder(p, understood), history, kit)
                 p == Persona.CORTANA -> router.chat(Role.CORTANA, Personas.cortana(memory) + shared, history, kit)
                 else -> router.chat(Role.CHIEF, Personas.chief(memory) + shared, history, kit)
+            }.let { r ->
+                // it slipped into another language that nobody asked for: the same answer again, in English
+                if (!English.foreign(r.text) || history.filter { it.fromUser }.takeLast(3).any { English.asked(it.text) }) r
+                else try {
+                    val again = router.chat(if (p == Persona.CORTANA && !spoken) Role.CORTANA else Role.CHIEF, English.TO_ENGLISH, listOf(ChatMessage(true, r.text))).text
+                    if (again.isBlank() || English.foreign(again)) r else r.copy(text = again)
+                } catch (e: com.masterchief.v2.ai.AiException) { r }
             } }
             val tag = reply.model.label + (if (reply.usedBackup) " · backup" else "") + (if (spoken) " · voice order" else "") +
                 (if (used.isNotEmpty()) " · checked " + used.joinToString(", ") else "")

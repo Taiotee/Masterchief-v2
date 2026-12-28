@@ -115,7 +115,8 @@ class AiRouter(private val settings: SettingsRepository) {
         return listOfNotNull(s.choices[role] ?: s.choices[Role.CORTANA], s.choices[Role.BACKUP]).none { it.provider == Provider.LOCAL }
     }
 
-    suspend fun chat(role: Role, system: String, history: List<ChatMessage>, kit: ToolKit? = null): AiReply {
+    suspend fun chat(role: Role, instructions: String, history: List<ChatMessage>, kit: ToolKit? = null): AiReply {
+        val system = instructions + com.masterchief.v2.conversation.English.RULE
         val s = settings.current()
         val primary = s.choices[role] ?: s.choices[Role.CORTANA]
         val backup = s.choices[Role.BACKUP]?.takeIf { it != primary }
