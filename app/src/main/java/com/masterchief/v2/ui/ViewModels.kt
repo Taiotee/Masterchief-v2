@@ -57,7 +57,6 @@ class ChatViewModel : ViewModel() {
         if (fromVoice) viewModelScope.launch { conv.ask(persona, text, speak = true, byUser = byUser) } else conv.send(persona, text, byUser)
     }
     fun clear(persona: Persona) = conv.clear(persona)
-    fun stopSpeaking() = app.voice.stop()
 
     /** The current voice conversation, and whether she is speaking in it right now. */
     private var session: kotlinx.coroutines.Job? = null

@@ -101,7 +101,10 @@ object LiveTalk {
     @Volatile private var player: Player? = null
 
     /** Tap while she talks: stop her voice now (she keeps listening). */
-    fun hush() { hushed = true; player?.flush() }
+    fun hush() { if (arriving) hushed = true; player?.flush() }
+
+    /** Her answer is still coming in. Once it has all arrived, emptying the player is enough: [hushed] would silence the next one. */
+    @Volatile private var arriving = false
 
     /** End the live conversation. */
     fun end() { endRequested = true; player?.flush() }
@@ -337,6 +340,7 @@ object LiveTalk {
         val key = app.settings.current().geminiKey
         if (key.isBlank()) return false
         hushed = false
+        arriving = false
         endRequested = false
         synchronized(logLines) { logLines.clear(); _log.value = "" }
         ui.status("Connecting…")
@@ -738,6 +742,7 @@ object LiveTalk {
                 val working = taking || orders.isNotEmpty()
                 if (out.playing || working) lastActivity = now
                 val p = when { out.playing -> Phase.SPEAKING; working -> Phase.THINKING; else -> Phase.LISTENING }
+                Talking.live(if (out.playing) persona else null)
                 if (p != phase) { phase = p; ui.phase(p) }
                 // they've spoken and nothing has come back yet: on a poor connection the answer may still be on its way
                 val owed = voicedMs >= 300 && lastVoice > conn.heardAt - 500
@@ -777,17 +782,18 @@ object LiveTalk {
                         val data = inline.str("data") ?: return@forEach
                         val rate = inline.str("mimeType")?.let { Regex("rate=(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 24000
                         gotVoice = true
+                        arriving = true
                         if (!hushed && !endRequested) out.play(Base64.decode(data, Base64.DEFAULT), rate)
                         lastActivity = System.currentTimeMillis()
                     }
                     if ((sc["interrupted"] as? JsonPrimitive)?.booleanOrNull == true) {
                         out.flush()                      // the user cut in: stop speaking at once
                         commit(interrupted = true, finished = false)
-                        hushed = false
+                        hushed = false; arriving = false
                     }
                     if ((sc["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true) {
                         commit(interrupted = hushed, finished = true)
-                        hushed = false
+                        hushed = false; arriving = false
                     }
                 }
                 (o["toolCall"] as? JsonObject)?.let { tc ->
@@ -805,12 +811,13 @@ object LiveTalk {
             ws.close(1000, "done")
             out.release()
             player = null
+            Talking.live(null)
         }
         val lost = !weClosed && !endRequested && conn.closeReason.isNotBlank() && !conn.closeReason.startsWith("1000")
         // words whose order was just being passed on still count
         withTimeoutOrNull(2_000) { while (taking) delay(50) }
         val unfinished = orders.toList()
-        hushed = false
+        hushed = false; arriving = true   // a report still to come is spoken with the standard voice below
         tellers.forEach { it.cancel() }
         // The call is over but a job isn't: it carries on, and its report is read out with the normal voice.
         if (endRequested && unfinished.isNotEmpty()) com.masterchief.v2.messages.MessageGate.notHeard()

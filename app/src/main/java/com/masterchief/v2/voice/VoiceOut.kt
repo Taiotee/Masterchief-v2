@@ -70,6 +70,11 @@ class VoiceOut(private val context: Context) {
         tts?.stop()
     }
 
+    @Volatile private var hushes = 0
+
+    /** Like [stop], and what is still waiting for its turn to be spoken is dropped too. */
+    fun hush() { hushes++; stop() }
+
     /** Which engine spoke last ("natural" or "phone"), for the Voice panel. */
     @Volatile var lastEngine: String = ""
         private set
@@ -79,14 +84,24 @@ class VoiceOut(private val context: Context) {
      * pieces; the next piece is prepared while the current one plays, so there are no gaps and the
      * first words start quickly.
      */
-    suspend fun speak(persona: Persona, text: String, settings: VoiceSettings) = lock.withLock {
-        stopRequested = false
+    suspend fun speak(persona: Persona, text: String, settings: VoiceSettings) {
+        val before = hushes
+        lock.withLock {
+            if (hushes != before) return
+            stopRequested = false
+            if (hushes != before) return
+            Talking.standard(persona)
+            try { say(persona, text, settings) } finally { Talking.standard(null) }
+        }
+    }
+
+    private suspend fun say(persona: Persona, text: String, settings: VoiceSettings) {
         val clean = cleanForSpeech(text)
-        if (clean.isBlank()) return@withLock
+        if (clean.isBlank()) return
         val key = runCatching { com.masterchief.v2.SpartanApp.instance.settings.current().geminiKey }.getOrDefault("")
         var natural = settings.engine == "natural" && NeuralVoice.available(key) && !com.masterchief.v2.local.Offline.noInternet(context)
         val pieces = if (natural) pieces(clean, 170, 420) else pieces(clean, 0, 240)
-        if (pieces.isEmpty()) return@withLock
+        if (pieces.isEmpty()) return
         var phoneReady = false
         suspend fun phone(piece: String): Pcm? {
             val t = engine() ?: return null

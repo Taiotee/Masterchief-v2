@@ -64,7 +64,6 @@ fun ChatScreen(
     listening: Boolean = false,
     partial: String = "",
     onMic: () -> Unit = {},
-    onStopVoice: () -> Unit = {},
     draft: String? = null,
     onDraftTaken: () -> Unit = {},
 ) {
@@ -77,6 +76,7 @@ fun ChatScreen(
         if (draft != null) { input = draft; reviewing = true; onDraftTaken() }
     }
     val list = rememberLazyListState()
+    val talking by com.masterchief.v2.voice.Talking.who.collectAsState()
     val micNow by com.masterchief.v2.voice.MicRoute.now.collectAsState()
     val pendingApprovals by com.masterchief.v2.actions.Approvals.items.collectAsState()
     LaunchedEffect(ui.messages.size, ui.busy, pendingApprovals.size) {
@@ -108,7 +108,7 @@ fun ChatScreen(
                 NetLine(ui.busy)
             }
             if (ui.busy) HoloButton("■ Stop", accent = Spartan.Danger) { com.masterchief.v2.screen.Mission.stop() }
-            else if (ui.holo == HoloState.SPEAKING) HoloButton("Mute", accent = Spartan.Visorgold, onClick = onStopVoice)
+            else if (talking != null && input.isNotBlank()) HoloButton("■ Voice", accent = Spartan.Danger) { com.masterchief.v2.voice.Talking.hush() }
             else if (ui.messages.isNotEmpty()) HoloButton("Clear", accent = Spartan.TextDim, onClick = onClear)
         }
 
@@ -164,7 +164,10 @@ fun ChatScreen(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            if (input.isBlank()) {
+            if (input.isBlank() && talking != null) {
+                // while either of them talks, this is where the thumb already is
+                HoloButton("■ Stop", accent = Spartan.Danger, filled = true) { com.masterchief.v2.voice.Talking.hush() }
+            } else if (input.isBlank()) {
                 HoloButton(if (listening) "…" else "Mic", accent = if (listening) Spartan.Ok else accent, filled = true, enabled = !ui.busy && !listening, onClick = onMic)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
