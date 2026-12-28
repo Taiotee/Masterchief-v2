@@ -93,7 +93,7 @@ private suspend fun openAiToolLoop(
             messages += buildJsonObject {
                 put("role", "tool")
                 put("tool_call_id", c.str("id") ?: name)
-                put("content", result.take(Tools.room(name)))
+                put("content", result.take(PhoneTools.room(name)))
             }
         }
     }
@@ -294,7 +294,7 @@ class GeminiProvider(private val apiKey: String) : AiProvider {
                         add(buildJsonObject {
                             put("functionResponse", buildJsonObject {
                                 put("name", name)
-                                put("response", buildJsonObject { put("result", result.take(Tools.room(name))) })
+                                put("response", buildJsonObject { put("result", result.take(PhoneTools.room(name))) })
                             })
                         })
                     }
