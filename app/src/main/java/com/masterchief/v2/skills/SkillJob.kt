@@ -78,11 +78,14 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
 
         Skills.update(c, id) { it.copy(lastSlot = slot, running = slot, lastRun = System.currentTimeMillis()) }
         val left = if (partial && locked(c)) s.steps - rest.toSet() else emptyList()
+        val aloud = SkillRules.aloud(s.name, s.steps)
         val prompt = "Scheduled job “${s.name}” (due at $at). I approved these steps; carry them out now, in order, with your tools:\n" +
             (s.steps - left.toSet()).mapIndexed { i, st -> "${i + 1}. $st" }.joinToString("\n") +
             (if (left.isNotEmpty()) "\n\nThese steps are left out this time because the phone is locked. Don't do them or anything that depends on them, and don't say they happened: ${left.joinToString("; ")}" else "") +
             (if (locked(c)) "\n\nThe phone is locked, so work in the background: don't use the screen tools. Where a step says to open or check a mail app, use get_emails instead (and read_email for a linked account). If a step can't be done that way, say which." else "") +
-            "\n\nThen report in one to three short sentences. Start with exactly one word: DONE only if every step really happened, WAITING if something is " +
+            (if (aloud) "\n\nWhat you write at the end is read out to me by Spartan OS, so the steps that say to speak or read aloud are done by writing it. After the first word, " +
+                "write the whole thing as it should be heard, with everything the steps ask for: natural sentences, at most 200 words, no headings, lists, symbols or links."
+            else "\n\nThen report in one to three short sentences.") + " Start with exactly one word: DONE only if every step really happened, WAITING if something is " +
             "waiting for my approval, or FAILED followed by what didn't happen and why."
         val (report, ok) = withTimeoutOrNull(JOB_MS) {
             SpartanApp.instance.conversation.job(if (chief) Persona.CHIEF else Persona.CORTANA, prompt)
@@ -93,6 +96,9 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
             SkillRules.Outcome.WAITING -> finish(c, s, "waiting for you", said, good = true)
             SkillRules.Outcome.FAILED -> finish(c, s, "failed", said)
             SkillRules.Outcome.UNKNOWN -> finish(c, s, "please check", said)
+        }
+        if (aloud && ok) Routines.readOut(if (SkillRules.outcome(report) == SkillRules.Outcome.FAILED) "${s.name} didn't work this time. $said" else said)?.let { why ->
+            SpartanApp.instance.conversation.note(if (chief) Persona.CHIEF else Persona.CORTANA, "${s.name} wasn't read out: $why")
         }
         return Result.success()
     }

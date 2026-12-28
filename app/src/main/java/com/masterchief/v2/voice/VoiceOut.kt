@@ -75,6 +75,10 @@ class VoiceOut(private val context: Context) {
     /** Like [stop], and what is still waiting for its turn to be spoken is dropped too. */
     fun hush() { hushes++; stop() }
 
+    /** How many pieces of speech have started playing, so a caller can tell whether anything was said. */
+    @Volatile var played = 0
+        private set
+
     /** Which engine spoke last ("natural" or "phone"), for the Voice panel. */
     @Volatile var lastEngine: String = ""
         private set
@@ -269,6 +273,7 @@ class VoiceOut(private val context: Context) {
         try {
             track.write(pcm, 0, pcm.size)
             track.play()
+            played++
             val durationMs = pcm.size * 1000L / rate
             val start = System.currentTimeMillis()
             while (!stopRequested && System.currentTimeMillis() - start < durationMs + 150) {

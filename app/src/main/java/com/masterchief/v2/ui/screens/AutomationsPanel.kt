@@ -154,6 +154,9 @@ fun AutomationsPanel() {
                 AutoPrefs.setBriefingOn(context, it); changed()
             }
             AutoToggle("Read it aloud", "Cortana speaks the briefing when it arrives.", AutoPrefs.briefingSpeak(context)) { AutoPrefs.setBriefingSpeak(context, it); changed() }
+            val heard = AutoPrefs.readOut(context)
+            if (heard.isNotBlank()) Text("Last one, $heard", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+            if (AutoPrefs.ownBriefing(context)) Text("You also have a briefing in your scheduled jobs. That one is read aloud too.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
             AutoToggle("Email it to me", "Also sent to your own primary inbox (only to you).", AutoPrefs.briefingEmail(context)) { AutoPrefs.setBriefingEmail(context, it); changed() }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

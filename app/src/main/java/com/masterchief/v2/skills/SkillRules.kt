@@ -222,6 +222,15 @@ internal object SkillRules {
     fun without(chief: Boolean, steps: List<String>, linked: List<String> = emptyList()): List<String> = steps.filterIndexed { i, s -> !needs(chief, s, i == 0, linked) }
         .takeIf { l -> l.any { readsMail(it, linked) || BACKGROUND.containsMatchIn(it) || STORAGE.containsMatchIn(it) || Regex("\\bnotifications?\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) } }.orEmpty()
 
+    private val ALOUD = Regex("\\b(?:aloud|out loud|verbal(?:ly|i[sz]e)?|speak|brief me|greet me|wish me|read (?:it|them|this|everything|me|out)|say (?:it|them|this|good))\\b", RegexOption.IGNORE_CASE)
+    private val BRIEFING = Regex("\\bbriefings?\\b", RegexOption.IGNORE_CASE)
+    private val SILENT = Regex("\\b(?:silent(?:ly)?|quiet(?:ly)?|(?:don'?t|do not|without) (?:speak|say|read)\\w*)\\b", RegexOption.IGNORE_CASE)
+    /** A job meant to be heard: a briefing, or steps that say to read something out. Others only leave a notification. */
+    fun aloud(name: String, steps: List<String>): Boolean = (listOf(name) + steps).let { l ->
+        l.none { SILENT.containsMatchIn(it) } && l.any { ALOUD.containsMatchIn(it) || BRIEFING.containsMatchIn(it) }
+    }
+    fun isBriefing(name: String, steps: List<String>) = (listOf(name) + steps).any { BRIEFING.containsMatchIn(it) }
+
     enum class Outcome { DONE, WAITING, FAILED, UNKNOWN }
 
     /** What the job's report says. Without a clear DONE it is never shown as done. */

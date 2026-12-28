@@ -39,4 +39,12 @@ class PocketRulesTest {
         assertTrue(PocketRules.isEarbud("Galaxy Buds2") && PocketRules.isEarbud("OPPO Enco Air") && PocketRules.isEarbud("JBL Tune 230"))
         assertFalse(PocketRules.isEarbud("JBL Flip 5") || PocketRules.isEarbud("Living room speaker") || PocketRules.isEarbud("My Car"))
     }
+
+    @Test fun aBedsideTableInTheDark() {
+        val table = PocketRules.Reading(false, true, 0f, 9.7f, false)
+        assertTrue(PocketRules.inPocket(table)); assertTrue(PocketRules.lyingStill(table))
+        assertFalse(PocketRules.lyingStill(table.copy(moving = true)))
+        assertFalse(PocketRules.lyingStill(table.copy(z = 2f)))
+        assertFalse(PocketRules.lyingStill(table.copy(z = null)))
+    }
 }

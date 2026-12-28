@@ -96,6 +96,28 @@ object Routines {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
+    /** Reads out something the user set to be read at this time, like the briefing. Null when it was heard, otherwise why it wasn't. */
+    suspend fun readOut(text: String): String? {
+        val app = SpartanApp.instance
+        val why = try {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            val nm = app.getSystemService(NotificationManager::class.java)
+            if (!Pocket.maySpeak(app, asked = true)) "the phone seemed to be in a pocket or bag, so it vibrated instead."
+            else {
+                val before = app.voice.played
+                WakeWord.pausedWhile { app.voice.speak(Persona.CORTANA, text, app.settings.current().voice) }
+                when {
+                    app.voice.played == before -> "the voice didn't start."
+                    am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0 -> "the phone's media volume is at zero."
+                    nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE -> "Do Not Disturb is set to total silence."
+                    else -> null
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "the voice stopped with an error (${e.message ?: e.javaClass.simpleName})." }
+        AutoPrefs.setReadOut(app, why ?: "read aloud")
+        return why
+    }
+
     /** Speaks a line nobody asked for, in Cortana's voice. In a pocket or bag it's a vibration instead ([Pocket]). */
     suspend fun say(text: String) {
         val app = SpartanApp.instance

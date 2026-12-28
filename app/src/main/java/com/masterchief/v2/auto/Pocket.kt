@@ -28,11 +28,14 @@ internal object Pocket {
     fun on(c: Context) = p(c).getBoolean("on", true)
     fun setOn(c: Context, v: Boolean) = p(c).edit().putBoolean("on", v).apply()
 
-    /** True: say it. False: the phone is in a pocket (and has vibrated, unless [quiet]). Anything unclear means it's said, as before. */
-    suspend fun maySpeak(c: Context, quiet: Boolean = false): Boolean {
+    /**
+     * True: say it. False: the phone is in a pocket (and has vibrated, unless [quiet]). Anything unclear means it's said, as before.
+     * [asked]: the user set this to be read out at this time, so a phone lying still in a dark room isn't taken for one in a pocket.
+     */
+    suspend fun maySpeak(c: Context, quiet: Boolean = false, asked: Boolean = false): Boolean {
         val how = try {
             if (!on(c) || AutoPrefs.driving(c)) PocketRules.How.SPEAK
-            else PocketRules.how(true, PocketRules.inPocket(read(c)), earbuds(c), false)
+            else PocketRules.how(true, read(c).let { PocketRules.inPocket(it) && !(asked && PocketRules.lyingStill(it)) }, earbuds(c), false)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { PocketRules.How.SPEAK }
         if (how == PocketRules.How.VIBRATE && !quiet) vibrate(c)
         return how == PocketRules.How.SPEAK

@@ -17,6 +17,9 @@ internal object PocketRules {
         return r.lux != null && r.lux < 3f && r.z != null && abs(r.z) < 8f
     }
 
+    /** Lying flat and still, as on a bedside table in the dark. */
+    fun lyingStill(r: Reading) = r.z != null && abs(r.z) > 8.5f && !r.moving
+
     enum class How { SPEAK, VIBRATE }
 
     /** How to tell something nobody asked for. Driving: the user switched on reading aloud for exactly that. */

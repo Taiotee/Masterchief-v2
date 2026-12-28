@@ -12,7 +12,15 @@ object AutoPrefs {
 
     fun briefingOn(c: Context) = p(c).getBoolean("briefing", true)
     fun setBriefingOn(c: Context, v: Boolean) = p(c).edit().putBoolean("briefing", v).apply()
-    fun briefingSpeak(c: Context) = p(c).getBoolean("briefingSpeak", false)
+    /** Until the user chooses: read aloud, unless a scheduled job of their own already reads them a briefing. */
+    fun briefingSpeak(c: Context) = if (p(c).contains("briefingSpeak")) p(c).getBoolean("briefingSpeak", true) else !ownBriefing(c)
+    fun ownBriefing(c: Context) = runCatching {
+        com.masterchief.v2.skills.Skills.all(c).any { it.approved && it.time != null && it.date == null && com.masterchief.v2.skills.SkillRules.isBriefing(it.name, it.steps) && com.masterchief.v2.skills.SkillRules.aloud(it.name, it.steps) }
+    }.getOrDefault(false)
+
+    /** How the last briefing was given: read aloud, or why not. */
+    fun readOut(c: Context) = p(c).getString("readOut", "").orEmpty()
+    fun setReadOut(c: Context, v: String) = p(c).edit().putString("readOut", java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date()) + ": " + v).apply()
     fun setBriefingSpeak(c: Context, v: Boolean) = p(c).edit().putBoolean("briefingSpeak", v).apply()
     fun briefingEmail(c: Context) = p(c).getBoolean("briefingEmail", false)
     fun setBriefingEmail(c: Context, v: Boolean) = p(c).edit().putBoolean("briefingEmail", v).apply()

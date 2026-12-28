@@ -129,4 +129,15 @@ class SkillRulesTest {
         assertEquals("Check my bank balance", chief("Check my bank balance"))
         for (s in listOf("Post the picture", "Order food from the news stand", "Pay the electricity bill", "Play my morning playlist", "Open my email")) assertEquals(s, chief(s))
     }
+
+    @Test fun aBriefingIsReadOut() {
+        assertTrue(SkillRules.aloud("Daily briefing", listOf("Check the weather", "Compile a summary")))
+        assertTrue(SkillRules.aloud("Morning", listOf("Get the news", "Read it out")))
+        assertTrue(SkillRules.aloud("Morning", listOf("Get the news", "Then speak the results")))
+        assertTrue(SkillRules.aloud("Midday", listOf("Check my emails and verbalise the important ones")))
+        assertFalse(SkillRules.aloud("Daily storage analysis", listOf("Check the storage", "Report what can be cleaned")))
+        assertFalse(SkillRules.aloud("Email check", listOf("Read my emails", "Tell me about urgent ones")))
+        assertFalse(SkillRules.aloud("Daily briefing", listOf("Check the weather", "Notify me silently")))
+        assertFalse(SkillRules.aloud("Daily briefing", listOf("Check the weather, but don't read it aloud")))
+    }
 }
