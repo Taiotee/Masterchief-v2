@@ -160,7 +160,7 @@ object SystemsIndex {
         SysEntry("Cortana & Chief voices", SysPanel.VOICE, "voice pitch speed rate choose"),
         SysEntry("Character effects", SysPanel.VOICE, "effect robot filter subtle full"),
         SysEntry("Wake word", SysPanel.VOICE, "hey cortana hands free listen not listening doesn't hear deaf ignores me wakes by itself false trigger mic microphone"),
-        SysEntry("New wake listener (trial)", SysPanel.VOICE, "wake word listener tiny battery drain false wakes trial new old switch back"),
+        SysEntry("New wake listener", SysPanel.VOICE, "wake word listener tiny battery drain false wakes trial new old switch back"),
         SysEntry("Speak replies", SysPanel.VOICE, "read aloud talk too talkative quiet silent stop talking won't talk no sound mute voice"),
         SysEntry("Keep listening after a reply", SysPanel.VOICE, "conversation continuous follow up keeps listening stops listening after answer"),
         SysEntry("Talk over to interrupt", SysPanel.VOICE, "barge in interrupt cuts herself off stops mid sentence can't stop her"),

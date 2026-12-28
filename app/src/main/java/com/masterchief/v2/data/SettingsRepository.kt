@@ -78,8 +78,8 @@ data class VoiceSettings(
     val followUpSeconds: Int = 15,
     val effects: Boolean = true,
     val wakeWord: Boolean = false,
-    /** The new wake word listener, on trial. Off = the one Spartan has always had. */
-    val wakeTrial: Boolean = false,
+    /** The wake word listener with a tiny network in front (TinyEar). Off = the earlier one, kept as a way back. */
+    val newWake: Boolean = true,
     val cortanaVoice: String = "",
     val chiefVoice: String = "",
     val cortanaPitch: Float = 1.03f,
@@ -119,7 +119,8 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val followUp = androidx.datastore.preferences.core.intPreferencesKey("voice_follow_up")
         val fx = booleanPreferencesKey("voice_fx")
         val wake = booleanPreferencesKey("voice_wake")
-        val wakeTrial = booleanPreferencesKey("voice_wake_trial")
+        // not the trial's "voice_wake_trial": every phone has "off" saved there without anyone having chosen it
+        val newWake = booleanPreferencesKey("voice_wake_new")
         val cVoice = stringPreferencesKey("voice_cortana")
         val mVoice = stringPreferencesKey("voice_chief")
         val cPitch = floatPreferencesKey("voice_cortana_pitch2")
@@ -190,7 +191,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
                 followUpSeconds = this[Keys.followUp] ?: d.followUpSeconds,
                 effects = this[Keys.fx] ?: d.effects,
                 wakeWord = this[Keys.wake] ?: d.wakeWord,
-                wakeTrial = this[Keys.wakeTrial] ?: d.wakeTrial,
+                newWake = this[Keys.newWake] ?: d.newWake,
                 cortanaVoice = this[Keys.cVoice] ?: d.cortanaVoice,
                 chiefVoice = this[Keys.mVoice] ?: d.chiefVoice,
                 cortanaPitch = this[Keys.cPitch] ?: d.cortanaPitch,
@@ -241,7 +242,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             it[Keys.followUp] = v.followUpSeconds
             it[Keys.fx] = v.effects
             it[Keys.wake] = v.wakeWord
-            it[Keys.wakeTrial] = v.wakeTrial
+            it[Keys.newWake] = v.newWake
             it[Keys.cVoice] = v.cortanaVoice
             it[Keys.mVoice] = v.chiefVoice
             it[Keys.cPitch] = v.cortanaPitch

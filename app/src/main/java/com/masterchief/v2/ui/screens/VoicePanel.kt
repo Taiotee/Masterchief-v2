@@ -125,12 +125,12 @@ fun VoicePanel(
                         }
                     }
                     Toggle(
-                        "New wake listener (trial)",
+                        "New wake listener",
                         "Checks first whether a sound could be a name at all, and only then runs the full speech check. Should wake less by mistake and use less battery. " +
-                            "Off = the listener you've always had.",
-                        voice.wakeTrial
-                    ) { onChange(voice.copy(wakeTrial = it)) }
-                    if (voice.wakeTrial) {
+                            "Off = the earlier listener.",
+                        voice.newWake
+                    ) { onChange(voice.copy(newWake = it)) }
+                    if (voice.newWake) {
                         val measured by androidx.compose.runtime.produceState(WakeWord.trialText()) { while (true) { value = WakeWord.trialText(); kotlinx.coroutines.delay(5_000) } }
                         measured?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim) }
                     }

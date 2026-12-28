@@ -132,8 +132,8 @@ object WakeWord {
     @Volatile var activeLockKey: String? = null
         private set
 
-    /** Whether the running listener is the new one on trial (to restart when the switch changes). */
-    @Volatile var activeTrial = false
+    /** Whether the running listener is the new one (to restart when the switch changes). */
+    @Volatile var activeNew = false
         private set
     /** The new listener's own measure, in tenths of a second since Spartan started: heard, and put through the full check. */
     @Volatile private var trialHeard = 0L
@@ -144,7 +144,7 @@ object WakeWord {
         val t = trialHeard; if (t < 600) return null
         val min = t / 600
         val p = 100.0 * trialChecked / t
-        return "New listener: the full speech check ran ${if (p < 1) "less than 1" else Math.round(p).toString()}% of the last ${if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"} (today's listener runs it all the time)."
+        return "New listener: the full speech check ran ${if (p < 1) "less than 1" else Math.round(p).toString()}% of the last ${if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"} (the earlier listener runs it all the time)."
     }
 
     private fun stamp() = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
@@ -160,7 +160,7 @@ object WakeWord {
         lock: VoicePrint.Lock? = null,
         onRejected: (Double, Double) -> Unit = { _, _ -> },
         onSilenced: (Boolean) -> Unit = {},
-        trial: Boolean = false,
+        newWake: Boolean = true,
     ): Boolean {
         if (isListening) return true
         return try {
@@ -172,9 +172,9 @@ object WakeWord {
                 lastFire = now
                 onWake(who)
             }
-            listener = Listener(context.applicationContext, m, lock, ::fire, onRejected, onError, onSilenced, trial).also { it.start() }
+            listener = Listener(context.applicationContext, m, lock, ::fire, onRejected, onError, onSilenced, newWake).also { it.start() }
             activeLockKey = lock?.key
-            activeTrial = trial
+            activeNew = newWake
             _status.value = if (lock != null) "Listening — your voice only" else "Listening — any voice"
             true
         } catch (e: Exception) {
@@ -196,11 +196,11 @@ object WakeWord {
         private val onRejected: (Double, Double) -> Unit,
         private val onError: (String) -> Unit,
         private val onSilenced: (Boolean) -> Unit,
-        private val trial: Boolean,
+        private val newWake: Boolean,
     ) {
         @Volatile private var running = true
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
-        private val thread = Thread({ if (trial) trialLoop() else loop() }, "wake-listener")
+        private val thread = Thread({ if (newWake) newLoop() else loop() }, "wake-listener")
 
         fun start() = thread.start()
 
@@ -299,7 +299,7 @@ object WakeWord {
             }
         }
 
-        // ---------------- the new listener, on trial ----------------
+        // ---------------- the new listener ----------------
 
         /** Today's full check for [WakeSteps]: the same two recognisers and the same rules as in [loop]. */
         private inner class FullCheck : WakeSteps.Full {
@@ -334,8 +334,8 @@ object WakeWord {
         }
 
         @android.annotation.SuppressLint("MissingPermission")
-        private fun trialLoop() {
-            // if the new one can't start for any reason, today's listener takes over
+        private fun newLoop() {
+            // if its network can't be loaded, the earlier listener takes over
             val ear = runCatching { TinyEar(context.assets.open("wake.bin").use { it.readBytes() }) }.getOrNull() ?: return loop()
             val full = runCatching { FullCheck() }.getOrElse { e -> failed(e.message ?: "Wake word error"); return }
             val steps = WakeSteps(ear, full, lock != null)

@@ -12,7 +12,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * The tiny listener of the new wake word (trial): a network of 33,154 numbers, trained for this app on computer-made
+ * The tiny listener of the wake word: a network of 33,154 numbers, trained for this app on computer-made
  * voices, that says every 40 ms how much the last second or so sounded like "Cortana" and like "Chief". It costs a small
  * fraction of the full speech check, so it can listen all the time and call the full check only when it may matter.
  * No Android code: WakeStepsTest checks it against the original on every build.

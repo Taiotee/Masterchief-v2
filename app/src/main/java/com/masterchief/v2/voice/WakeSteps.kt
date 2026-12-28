@@ -5,7 +5,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * The new wake word (trial), in three steps: is there any sound, could it be "Cortana" or "Chief" ([TinyEar]), and only
+ * The wake word, in three steps: is there any sound, could it be "Cortana" or "Chief" ([TinyEar]), and only
  * then the full speech check on the last two seconds. In a quiet room nothing but the first step runs. No Android code:
  * WakeStepsTest checks it on every build. The limits were chosen on 5,600 test recordings.
  */
