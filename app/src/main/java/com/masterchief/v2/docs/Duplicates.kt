@@ -8,11 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
-import android.os.Environment
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.masterchief.v2.MainActivity
 import com.masterchief.v2.R
+import com.masterchief.v2.auto.Cards
 import com.masterchief.v2.phone.Capability
 import com.masterchief.v2.phone.PhoneData
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +31,8 @@ import java.util.Locale
  * Finds files that are byte-for-byte identical and removes the extra copies, keeping the best one
  * (the original in Camera/Pictures/Documents rather than a "(1)" copy in Download or WhatsApp).
  * Only user content (photos, videos, audio, documents, archives, APKs) is touched — never app data,
- * hidden folders or system files. Deletion is permanent, as the user asked; every removal is logged.
+ * hidden folders or system files. A memory card is checked too, but by itself: the same file on the phone and on the
+ * card is the user's backup, and both are kept. Deletion is permanent, as the user asked; every removal is logged.
  */
 object Duplicates {
 
@@ -65,7 +66,7 @@ object Duplicates {
         "zip", "rar", "7z", "apk",
     )
 
-    private val root get() = Environment.getExternalStorageDirectory()
+    private val root get() = Cards.phone
 
     fun autoEnabled(context: Context) = context.getSharedPreferences(PREFS, 0).getBoolean("auto", true)
     fun setAuto(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, 0).edit().putBoolean("auto", on).apply()
@@ -86,10 +87,9 @@ object Duplicates {
 
     /** Every set of identical files under [folder] (or all storage), biggest wasted space first. */
     suspend fun scan(context: Context, folder: String? = null, minBytes: Long = 1024): List<Group> = withContext(Dispatchers.IO) {
-        val start = if (folder.isNullOrBlank()) root else resolveFolder(folder) ?: return@withContext emptyList()
-        val bySize = HashMap<Long, MutableList<File>>()
+        val starts = if (folder.isNullOrBlank()) Cards.roots() else resolveFolders(folder)
         var seen = 0
-        start.walkTopDown()
+        val found = starts.map { start -> mutableListOf<File>().also { out -> start.walkTopDown()
             .onEnter { d -> !d.name.startsWith(".") && !isPrivate(d) }
             .filter { it.isFile }
             .forEach { f ->
@@ -97,14 +97,18 @@ object Duplicates {
                 if (f.name.startsWith(".") || f.extension.lowercase() !in CONTENT) return@forEach
                 val len = f.length()
                 if (len < minBytes) return@forEach
-                bySize.getOrPut(len) { mutableListOf() } += f
+                out += f
                 seen++
                 if (seen % 500 == 0) _status.value = _status.value.copy(scanned = seen)
-            }
+            } } }
         _status.value = _status.value.copy(scanned = seen)
+        groups(found)
+    }
 
+    /** Identical files within each storage in [found]. Never across them: a copy on the memory card is a backup. */
+    internal fun groups(found: List<List<File>>): List<Group> {
         val groups = mutableListOf<Group>()
-        for ((size, files) in bySize) {
+        for (storage in found) for ((size, files) in storage.groupBy { it.length() }) {
             if (files.size < 2) continue
             // cheap check first (start + end of the file), then a full fingerprint to be certain
             val byQuick = files.groupBy { runCatching { quickHash(it) }.getOrNull() }.filterKeys { it != null }
@@ -118,17 +122,23 @@ object Duplicates {
                 }
             }
         }
-        groups.sortedByDescending { it.size * it.extra.size }
+        return groups.sortedByDescending { it.size * it.extra.size }
     }
 
     private fun isPrivate(d: File): Boolean {
-        val rel = d.path.removePrefix(root.path).trimStart('/').lowercase()
+        val rel = Cards.rel(d).lowercase()
         return rel == "android/data" || rel == "android/obb" || rel.startsWith("android/data/") || rel.startsWith("android/obb/") ||
             rel.contains("/cache") || rel.endsWith("thumbnails")
     }
 
-    private fun resolveFolder(name: String): File? {
-        File(name.trim()).takeIf { it.isAbsolute && it.isDirectory && it.path.startsWith(root.path) }?.let { return it }
+    /** The folder called [name], on the phone and on the memory card if both have one. */
+    private fun resolveFolders(name: String): List<File> {
+        val roots = Cards.roots()
+        File(name.trim()).takeIf { it.isAbsolute && it.isDirectory && Cards.rootOf(it.path, roots) != null }?.let { return listOf(it) }
+        return roots.mapNotNull { resolveIn(it, name) }
+    }
+
+    private fun resolveIn(root: File, name: String): File? {
         val n = name.trim().trim('/')
         File(root, n).takeIf { it.isDirectory }?.let { return it }
         // a bare folder name such as "Download" or "WhatsApp"
@@ -262,7 +272,7 @@ object Duplicates {
         else "Deleted ${gone.size} of ${files.size} file(s); the rest couldn't be removed."
     }
 
-    private fun rel(f: File) = f.path.removePrefix(root.path).trimStart('/')
+    private fun rel(f: File) = Cards.show(f)
 
     fun notifyCleaned(context: Context, title: String, text: String) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return

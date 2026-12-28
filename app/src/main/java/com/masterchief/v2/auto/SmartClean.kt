@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.BatteryManager
-import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -45,6 +44,9 @@ import kotlin.math.sqrt
  *    WhatsApp GIFs) go to the Spartan Bin and are only deleted after [KEEP_DAYS] days, so a mistake
  *    can always be undone. If the user restores 3 of one kind, that kind is switched off.
  *  - Never touched: documents, favourites, protected folders, anything the user restored.
+ *
+ * A memory card is cleaned the same way. Its files go to a bin on the card itself, protected folders are protected there
+ * too, and a photo on the card is never compared with one on the phone: it may be the user's backup.
  *
  * Everything is analysed on the phone (sharpness, a picture fingerprint, on-device text reading); no
  * photo leaves the phone.
@@ -91,9 +93,8 @@ object SmartClean {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
 
-    private val root get() = Environment.getExternalStorageDirectory()
     private fun p(c: Context) = c.getSharedPreferences(PREFS, 0)
-    private fun rel(f: File) = f.path.removePrefix(root.path).trimStart('/')
+    private fun rel(f: File) = Cards.rel(f)
 
     // ---------------------------------------------------------------- settings
 
@@ -112,7 +113,7 @@ object SmartClean {
 
     /** Adds (or removes) a folder Smart clean must never touch. */
     fun protect(c: Context, folder: String, on: Boolean = true): String {
-        val clean = folder.trim().removePrefix(root.path).trim('/')
+        val clean = Cards.rel(File(folder.trim().removePrefix("Memory card/")))
         if (clean.isBlank()) return "Which folder?"
         val set = p(c).getStringSet("protected", emptySet())!!.toMutableSet()
         if (!on) {
@@ -120,19 +121,18 @@ object SmartClean {
             set.remove(hit); p(c).edit().putStringSet("protected", set).apply()
             return "“$hit” is no longer protected."
         }
-        val dir = File(root, clean).takeIf { it.isDirectory }
-            ?: root.walkTopDown().maxDepth(4).onEnter { !it.name.startsWith(".") && rel(it).lowercase() != "android/data" }
-                .firstOrNull { it.isDirectory && it.name.equals(clean.substringAfterLast('/'), ignoreCase = true) }
+        val roots = Cards.roots()
+        val dir = roots.map { File(it, clean) }.firstOrNull { it.isDirectory }
+            ?: roots.firstNotNullOfOrNull { root ->
+                root.walkTopDown().maxDepth(4).onEnter { !it.name.startsWith(".") && rel(it).lowercase() != "android/data" }
+                    .firstOrNull { it != root && it.isDirectory && it.name.equals(clean.substringAfterLast('/'), ignoreCase = true) }
+            }
             ?: return "I couldn't find a folder called “$clean”."
         set.add(rel(dir)); p(c).edit().putStringSet("protected", set).apply()
-        return "Protected “${rel(dir)}” — Smart clean will never touch anything in it."
+        return "Protected “${rel(dir)}” — Smart clean will never touch anything in it, on the phone or on a memory card."
     }
 
-    private fun isProtected(c: Context, f: File, prot: List<String> = protectedFolders(c)): Boolean {
-        val r = rel(f).lowercase()
-        if (r.startsWith("documents") || r.contains("spartanos") || r.startsWith(".spartanbin")) return true
-        return prot.any { val x = it.lowercase(); r == x || r.startsWith("$x/") }
-    }
+    private fun isProtected(c: Context, f: File, prot: List<String> = protectedFolders(c)) = CardRules.isProtected(rel(f), prot)
 
     private fun kept(c: Context): Set<String> = p(c).getStringSet("kept", emptySet())!!
     private fun addKept(c: Context, paths: Collection<String>) {
@@ -143,7 +143,8 @@ object SmartClean {
 
     // ---------------------------------------------------------------- the bin
 
-    fun binDir(): File = File(root, ".SpartanBin").apply {
+    /** Each storage has its own bin, so nothing is copied from the card to the phone. */
+    private fun binDir(root: File): File = File(root, ".SpartanBin").apply {
         mkdirs()
         File(this, ".nomedia").let { if (!it.exists()) runCatching { it.createNewFile() } }
     }
@@ -173,8 +174,9 @@ object SmartClean {
 
     private fun moveToBin(f: File, kind: Kind, reason: String): BinItem? {
         if (!f.isFile) return null
+        val root = Cards.rootOf(f.path) ?: return null
         val id = UUID.randomUUID().toString().replace("-", "").take(12)
-        val dest = File(binDir(), "${id}_${f.name}")
+        val dest = File(binDir(root), "${id}_${f.name}")
         val size = f.length()
         val moved = f.renameTo(dest) || runCatching {
             f.copyTo(dest)
@@ -191,9 +193,12 @@ object SmartClean {
             if (chosen.isEmpty()) return "Nothing to restore."
             val back = mutableListOf<String>()
             var failed = 0
+            var away = 0
+            val roots = Cards.roots()
             val learned = mutableListOf<String>()
             for (item in chosen) {
                 val src = File(item.stored)
+                if (Cards.rootOf(item.stored, roots) == null) { away++; continue }     // on a card that isn't in: keep it listed
                 if (!src.isFile) { list.remove(item); failed++; continue }
                 var target = File(item.original)
                 target.parentFile?.mkdirs()
@@ -215,10 +220,11 @@ object SmartClean {
             }
             writeBin(c, list)
             if (back.isNotEmpty()) MediaScannerConnection.scanFile(c, back.toTypedArray(), null, null)
-            addKept(c, back + chosen.map { it.original })
+            addKept(c, back + chosen.filter { it !in list }.map { it.original })
             if (learned.isNotEmpty()) p(c).edit().putString("note", "Switched off “${learned.joinToString("”, “")}” because you restored $RESTORES_TO_LEARN of them.").apply()
             "Restored ${back.size} file(s) to where they were." +
                 (if (failed > 0) " $failed couldn't be restored." else "") +
+                (if (away > 0) " $away are on a memory card that isn't in the phone; put it back and try again." else "") +
                 (if (learned.isNotEmpty()) " I've stopped clearing: ${learned.joinToString(", ")} — you clearly want those." else "")
         }
         refresh(c)
@@ -230,15 +236,19 @@ object SmartClean {
         val r = synchronized(binLock) {
             val list = readBin(c)
             val cutoff = olderThanDays?.let { System.currentTimeMillis() - it * DAY }
-            val gone = list.filter { cutoff == null || it.time < cutoff }
+            val roots = Cards.roots()
+            // files on a card that isn't in the phone stay listed until it's back
+            val gone = list.filter { (cutoff == null || it.time < cutoff) && Cards.rootOf(it.stored, roots) != null }
             var freed = 0L
             gone.forEach { val f = File(it.stored); val len = f.length(); if (!f.exists() || f.delete()) freed += len }
             list.removeAll(gone.toSet())
             writeBin(c, list)
             // stray files nobody refers to any more
             val known = list.map { it.stored }.toSet()
-            binDir().listFiles()?.forEach { f ->
-                if (f.isFile && f.name != ".nomedia" && f.path !in known && (cutoff == null || f.lastModified() < cutoff)) f.delete()
+            roots.map { File(it, ".SpartanBin") }.forEach { dir ->
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name != ".nomedia" && f.path !in known && (cutoff == null || f.lastModified() < cutoff)) f.delete()
+                }
             }
             gone.size to freed
         }
@@ -295,7 +305,7 @@ object SmartClean {
                 if (f.delete()) {
                     deleted++; freed += len; gonePaths += f.path
                     junkCounts[what] = (junkCounts[what] ?: 0) + 1
-                    log.append("$stamp  deleted ${rel(f)}  ($what)\n")
+                    log.append("$stamp  deleted ${Cards.show(f)}  ($what)\n")
                 }
             }
             if (gonePaths.isNotEmpty()) MediaScannerConnection.scanFile(c, gonePaths.toTypedArray(), null, null)
@@ -308,7 +318,7 @@ object SmartClean {
                 step("Moving ${picks.size} file(s) to the Spartan Bin")
                 for ((f, kind, why) in picks) {
                     ensureActive()
-                    moveToBin(f, kind, why)?.let { binned += it; log.append("$stamp  to bin ${rel(f)}  ($why)\n") }
+                    moveToBin(f, kind, why)?.let { binned += it; log.append("$stamp  to bin ${Cards.show(f)}  ($why)\n") }
                 }
                 if (binned.isNotEmpty()) {
                     synchronized(binLock) { writeBin(c, readBin(c) + binned) }
@@ -359,7 +369,7 @@ object SmartClean {
         val out = mutableListOf<Pair<File, String>>()
         val dirs = mutableListOf<File>()
         val pm = c.packageManager
-        root.walkTopDown()
+        for (root in Cards.roots()) root.walkTopDown()
             .onEnter { d ->
                 if (d == root) return@onEnter true
                 val r = rel(d).lowercase()
@@ -408,6 +418,8 @@ object SmartClean {
         lastNote = ""
         val picks = mutableListOf<Pick>()
         val pics = mutableListOf<Pic>()
+        val roots = Cards.roots()
+        val keptRel = kept.mapTo(HashSet()) { rel(File(it)) }     // a restored file stays safe when its folder is moved to the card
         c.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             arrayOf(
@@ -418,13 +430,13 @@ object SmartClean {
         )?.use { cur ->
             while (cur.moveToNext()) {
                 val path = cur.getString(0) ?: continue
-                if (cur.getInt(6) == 1 || path in kept) continue          // favourites and restored files are never touched
+                if (cur.getInt(6) == 1 || rel(File(path)) in keptRel) continue          // favourites and restored files are never touched
                 val modified = cur.getLong(2) * 1000
                 val taken = cur.getLong(1).takeIf { it > 0 } ?: modified
                 pics += Pic(path, taken, cur.getLong(3), cur.getInt(4), cur.getInt(5))
             }
         }
-        val usable = pics.filter { val f = File(it.path); f.isFile && !isProtected(c, f, prot) }
+        val usable = pics.filter { val f = File(it.path); f.isFile && Cards.rootOf(it.path, roots) != null && !isProtected(c, f, prot) }
 
         val cache = loadCache(c)
         var analysed = 0
@@ -468,11 +480,14 @@ object SmartClean {
                 }
                 group = mutableListOf()
             }
-            for (p in camera) {
-                if (group.isNotEmpty() && p.taken - group.last().taken > BURST_GAP) flush()
-                group += p
+            // phone and card apart: the same photo on both is a backup, not a burst
+            for (here in camera.groupBy { Cards.rootOf(it.path, roots) }.values) {
+                for (p in here) {
+                    if (group.isNotEmpty() && p.taken - group.last().taken > BURST_GAP) flush()
+                    group += p
+                }
+                flush()
             }
-            flush()
         }
         val dark = kindOn(c, Kind.DARK)
         val blurry = kindOn(c, Kind.BLURRY)
@@ -538,9 +553,9 @@ object SmartClean {
 
         // --- old WhatsApp GIFs (stored as small videos)
         if (kindOn(c, Kind.GIF)) {
-            listOf("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Animated Gifs", "WhatsApp/Media/WhatsApp Animated Gifs").forEach { d ->
+            for (root in roots) listOf("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Animated Gifs", "WhatsApp/Media/WhatsApp Animated Gifs").forEach { d ->
                 File(root, d).listFiles()?.forEach { f ->
-                    if (f.isFile && !f.name.startsWith(".") && now - f.lastModified() > 30 * DAY && f.path !in kept && !isProtected(c, f, prot))
+                    if (f.isFile && !f.name.startsWith(".") && now - f.lastModified() > 30 * DAY && rel(f) !in keptRel && !isProtected(c, f, prot))
                         picks += Pick(f, Kind.GIF, "WhatsApp GIF received over a month ago")
                 }
             }

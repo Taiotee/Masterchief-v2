@@ -305,7 +305,7 @@ object PhoneTools {
         // ---- deleting files ----
         ToolSpec(
             "find_duplicates",
-            "Find duplicate files (byte-for-byte identical photos, videos, audio, documents, APKs) and how much space they waste. Reports only; deletes nothing.",
+            "Find duplicate files (byte-for-byte identical photos, videos, audio, documents, APKs) and how much space they waste. Reports only; deletes nothing. The same file on the phone and on the memory card is a backup, not a duplicate.",
             schema(
                 Triple("folder", "string", "Only look in this folder, e.g. Download, DCIM, WhatsApp (default: all storage)"),
                 Triple("min_kb", "integer", "Ignore files smaller than this many KB (default 1)"),
@@ -334,7 +334,7 @@ object PhoneTools {
         ToolSpec(
             "analyze_storage",
             "Work out where the phone's space has gone and what can be cleaned: duplicates, old APKs, old downloads, WhatsApp media, " +
-                "thumbnails, huge videos, empty folders, biggest folders, largest apps and app caches. Use when the user wants space or storage is low.",
+                "thumbnails, huge videos, empty folders, on the phone and on a memory card; biggest folders, largest apps and app caches. Use when the user wants space or storage is low.",
             schema(), "storage"
         ),
         ToolSpec(

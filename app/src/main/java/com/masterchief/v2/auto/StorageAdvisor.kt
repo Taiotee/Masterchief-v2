@@ -5,9 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.media.MediaScannerConnection
-import android.os.Environment
 import android.os.Process
-import android.os.StatFs
 import android.os.storage.StorageManager
 import com.masterchief.v2.actions.Approvals
 import com.masterchief.v2.docs.Duplicates
@@ -41,17 +39,17 @@ object StorageAdvisor {
     private class Analysis(val time: Long, val found: Map<Junk, List<File>>)
 
     @Volatile private var last: Analysis? = null
-    private val root get() = Environment.getExternalStorageDirectory()
     private const val DAY = 86_400_000L
     private val VIDEO = setOf("mp4", "mkv", "mov", "3gp", "avi", "webm", "m4v")
     private val ALLOWED_HIDDEN = setOf(".thumbnails", ".statuses")
 
-    fun freeBytes(): Long = StatFs(root.path).availableBytes
-    fun totalBytes(): Long = StatFs(root.path).totalBytes
+    fun freeBytes(): Long = Cards.free(Cards.phone)
+    fun totalBytes(): Long = Cards.total(Cards.phone)
 
     fun summaryLine(): String {
         val free = freeBytes(); val total = totalBytes()
-        return "${PhoneData.size(free)} free of ${PhoneData.size(total)} (${100 - (free * 100 / total.coerceAtLeast(1))}% used)"
+        return "${PhoneData.size(free)} free of ${PhoneData.size(total)} (${100 - (free * 100 / total.coerceAtLeast(1))}% used)" +
+            Cards.cards().joinToString("") { "; memory card ${PhoneData.size(Cards.free(it))} free of ${PhoneData.size(Cards.total(it))}" }
     }
 
     fun isLow(): Boolean { val f = freeBytes(); return f < 3L * (1L shl 30) || f * 10 < totalBytes() }
@@ -65,7 +63,7 @@ object StorageAdvisor {
         val topFolders = HashMap<String, Long>()
         val dirs = mutableListOf<File>()
 
-        root.walkTopDown()
+        for (root in Cards.roots()) root.walkTopDown()
             .onEnter { d ->
                 val name = d.name.lowercase()
                 val rel = rel(d).lowercase()
@@ -83,7 +81,8 @@ object StorageAdvisor {
                     lower.startsWith("android/media/") -> "Android/media/" + rel.split('/').getOrElse(2) { "" }
                     else -> rel.substringBefore('/', "(top level files)")
                 }
-                topFolders[top] = (topFolders[top] ?: 0L) + len
+                val place = if (Cards.onCard(f)) "Memory card/$top" else top
+                topFolders[place] = (topFolders[place] ?: 0L) + len
                 val age = now - f.lastModified()
                 val ext = f.extension.lowercase()
                 val inWhatsApp = "/whatsapp/media/" in "/$lower"
@@ -119,11 +118,13 @@ object StorageAdvisor {
             total += size
             sb.append("• ${j.key}: ${j.label} — ${list.size} ${if (j == Junk.EMPTY_FOLDERS) "folders" else "files"}, ${PhoneData.size(size)} (${j.note})")
             if (j == Junk.LARGE_VIDEOS || j == Junk.APKS) {
-                sb.append(": ").append(list.sortedByDescending { it.length() }.take(6).joinToString(", ") { "${rel(it)} ${PhoneData.size(it.length())}" })
+                sb.append(": ").append(list.sortedByDescending { it.length() }.take(6).joinToString(", ") { "${Cards.show(it)} ${PhoneData.size(it.length())}" })
             }
             sb.append('\n')
         }
         sb.append("Up to ${PhoneData.size(total)} could be freed in total.\n")
+        val onCard = found.values.flatten().filter { Cards.onCard(it) }.sumOf { it.length() } + dups.filter { Cards.onCard(it.keep) }.sumOf { it.size * it.extra.size }
+        if (onCard > 0) sb.append("${PhoneData.size(onCard)} of that is on the memory card, which makes no room on the phone itself.\n")
         runCatching {
             val sc = SmartClean.status.value
             sb.append("Smart clean is ${if (SmartClean.enabled(context)) "ON — it already clears junk and probably-useless files by itself (smart_clean)" else "OFF"}; " +
@@ -180,9 +181,10 @@ object StorageAdvisor {
         val total = chosen.values.flatten().sumOf { it.length() }
         val body = chosen.entries.joinToString("\n") { (j, l) ->
             "• ${j.label}: ${l.size} ${if (j == Junk.EMPTY_FOLDERS) "folders" else "files"}, ${PhoneData.size(l.sumOf { it.length() })}" +
-                if (j in setOf(Junk.LARGE_VIDEOS, Junk.APKS, Junk.OLD_DOWNLOADS)) "\n   " + l.sortedByDescending { it.length() }.take(5).joinToString("\n   ") { it.name } +
+                if (j in setOf(Junk.LARGE_VIDEOS, Junk.APKS, Junk.OLD_DOWNLOADS)) "\n   " + l.sortedByDescending { it.length() }.take(5).joinToString("\n   ") { it.name + if (Cards.onCard(it)) " (memory card)" else "" } +
                     (if (l.size > 5) "\n   …and ${l.size - 5} more" else "") else ""
-        } + "\n\nPermanent — frees about ${PhoneData.size(total)}."
+        } + "\n\nPermanent — frees about ${PhoneData.size(total)}" +
+            (chosen.values.flatten().filter { Cards.onCard(it) }.sumOf { it.length() }.takeIf { it > 0 }?.let { ", ${PhoneData.size(it)} of it on the memory card" } ?: "") + "."
         Approvals.request(context, "DELETE", "Free up ${PhoneData.size(total)}", body) { delete(context, chosen) }
         out.append("WAITING FOR APPROVAL — the clean-up plan (${PhoneData.size(total)}) is on an approval card; nothing is deleted until the user taps Delete.")
         return out.toString().trim()
@@ -227,5 +229,5 @@ object StorageAdvisor {
         )
     }
 
-    private fun rel(f: File) = f.path.removePrefix(root.path).trimStart('/')
+    private fun rel(f: File) = Cards.rel(f)
 }
