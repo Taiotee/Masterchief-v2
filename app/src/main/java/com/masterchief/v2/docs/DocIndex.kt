@@ -117,6 +117,7 @@ object DocIndex {
     suspend fun freshen(context: Context): Int = withContext(Dispatchers.IO) {
         if (!Capability.FILES.granted(context) || System.currentTimeMillis() - lastFresh < 60_000L || !lock.tryLock()) return@withContext 0
         val left = try {
+            skipStopped(context)
             val t0 = System.currentTimeMillis()
             val files = mutableListOf<File>().also { l -> roots(context).forEach { walk(it, l, ocrEnabled(context)) } }
             val known = HashMap<String, Long>()
@@ -127,6 +128,7 @@ object DocIndex {
                 ensureActive()
                 if (System.currentTimeMillis() - t0 > 9_000L) break
                 if (DocText.ext(f) in DocText.IMAGES && ++pictures > 6) continue
+                if (!roomy()) break
                 runCatching { indexOne(context, f) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 done++
             }
@@ -139,6 +141,49 @@ object DocIndex {
         left
     }
 
+    // ---------------- never bringing the app down ----------------
+
+    /** Notes which file is being read, so that if the app stops in the middle of it that file isn't tried again. */
+    private inline fun <T> noted(context: Context, f: File, block: () -> T): T {
+        val p = context.getSharedPreferences(PREFS, 0)
+        p.edit().putString("reading", "${f.path}|${f.lastModified()}").commit()
+        try { return block() } finally { p.edit().remove("reading").commit() }
+    }
+
+    /** The app stopped while reading a file: keep its name for the search and leave its text alone until the file changes. */
+    private fun skipStopped(context: Context) {
+        val p = context.getSharedPreferences(PREFS, 0)
+        val note = p.getString("reading", null) ?: return
+        p.edit().remove("reading").commit()
+        // an update, a restart or a swipe says nothing about the file
+        if (!com.masterchief.v2.update.CrashWatch.diedBadly(context)) return
+        val f = File(note.substringBeforeLast('|'))
+        if (!f.isFile || f.lastModified().toString() != note.substringAfterLast('|')) return
+        val d = db(context).writableDatabase
+        d.rawQuery("SELECT id FROM meta WHERE path = ?", arrayOf(f.path)).use { if (it.moveToFirst()) delete(d, it.getLong(0)) }
+        store(d, f, "")
+        com.masterchief.v2.update.CrashWatch.skipped(context, f.name)
+    }
+
+    /** Room for another document? Voice, pictures and the screen need theirs first. */
+    private suspend fun roomy(): Boolean {
+        repeat(4) {
+            val r = Runtime.getRuntime()
+            if (r.maxMemory() - (r.totalMemory() - r.freeMemory()) > 80L * 1024 * 1024) return true
+            r.gc(); kotlinx.coroutines.delay(1_500)
+        }
+        return false
+    }
+
+    private fun store(d: SQLiteDatabase, f: File, text: String) {
+        val id = d.insert("meta", null, ContentValues().apply {
+            put("path", f.path); put("modified", f.lastModified()); put("size", f.length()); put("chars", text.length)
+        })
+        if (id > 0) d.insert("doc", null, ContentValues().apply {
+            put("docid", id); put("name", f.nameWithoutExtension.replace(Regex("[_\\-.]+"), " ")); put("folder", folder(f)); put("body", text)
+        })
+    }
+
     // ---------------- indexing ----------------
 
     /** Brings the index up to date: new and changed files are read, deleted ones removed. */
@@ -149,6 +194,7 @@ object DocIndex {
         }
         if (!lock.tryLock()) return@withContext
         try {
+            skipStopped(context)
             val ocr = ocrEnabled(context)
             _status.value = Status(running = true, lastRun = lastRun(context))
             val files = mutableListOf<File>().also { l -> roots(context).forEach { walk(it, l, ocr) } }
@@ -164,26 +210,20 @@ object DocIndex {
             val todo = files.filter { f -> known[f.path]?.second != f.lastModified() }
                 .sortedByDescending { it.lastModified() }
             var ocrUsed = 0
-            todo.forEachIndexed { i, f ->
+            var stopped = false
+            for ((i, f) in todo.withIndex()) {
                 ensureActive()
+                if (!roomy()) { stopped = true; break }          // the rest comes with the next run
                 _status.value = _status.value.copy(scanned = i, total = todo.size, current = f.name)
                 val isImage = DocText.ext(f) in DocText.IMAGES
-                if (isImage && ocrUsed >= OCR_PER_RUN) return@forEachIndexed
+                if (isImage && ocrUsed >= OCR_PER_RUN) continue
                 if (isImage) ocrUsed++
-                val text = runCatching { DocText.extract(context, f, MAX_TEXT, ocr) }.getOrDefault("")
+                val text = noted(context, f) { runCatching { DocText.extract(context, f, MAX_TEXT, ocr) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault("") }
                 known[f.path]?.first?.let { delete(d, it) }
-                val id = d.insert("meta", null, ContentValues().apply {
-                    put("path", f.path); put("modified", f.lastModified()); put("size", f.length()); put("chars", text.length)
-                })
-                if (id > 0) d.insert("doc", null, ContentValues().apply {
-                    put("docid", id)
-                    put("name", f.nameWithoutExtension.replace(Regex("[_\\-.]+"), " "))
-                    put("folder", folder(f))
-                    put("body", text)
-                })
+                store(d, f, text)
             }
             val now = System.currentTimeMillis()
-            context.getSharedPreferences(PREFS, 0).edit().putLong("last", now).apply()
+            context.getSharedPreferences(PREFS, 0).edit().putLong("last", if (stopped) 0L else now).apply()
             _status.value = Status(indexed = count(context), lastRun = now)
         } catch (e: Exception) {
             _status.value = Status(indexed = count(context), lastRun = lastRun(context), error = e.message)
@@ -208,15 +248,10 @@ object DocIndex {
 
     /** Re-reads one file now (e.g. one the user just opened or shared). */
     suspend fun indexOne(context: Context, f: File) = withContext(Dispatchers.IO) {
-        val text = DocText.extract(context, f, MAX_TEXT, true)
+        val text = noted(context, f) { DocText.extract(context, f, MAX_TEXT, true) }
         val d = db(context).writableDatabase
         d.rawQuery("SELECT id FROM meta WHERE path = ?", arrayOf(f.path)).use { if (it.moveToFirst()) delete(d, it.getLong(0)) }
-        val id = d.insert("meta", null, ContentValues().apply {
-            put("path", f.path); put("modified", f.lastModified()); put("size", f.length()); put("chars", text.length)
-        })
-        if (id > 0) d.insert("doc", null, ContentValues().apply {
-            put("docid", id); put("name", f.nameWithoutExtension.replace(Regex("[_\\-.]+"), " ")); put("folder", folder(f)); put("body", text)
-        })
+        store(d, f, text)
     }
 
     // ---------------- searching ----------------

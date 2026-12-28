@@ -330,7 +330,7 @@ internal object Reflex {
         }
         return when (tool) {
             "get_notifications" -> lines("No new notifications.", "Your latest notifications:") { t, x ->
-                if (x.contains(" (dismissed)")) null else x.replace(Regex(" \\{ref [^}]*}$"), "") + " ($t)"
+                if (x.contains(" (dismissed)")) null else x.replace(Regex(" \\{ref [^}]*\\}$"), "") + " ($t)"
             }
             "get_text_messages" -> lines("No text messages.", "Your latest texts:") { t, x -> "${x.removePrefix("from ").replaceFirstChar { it.uppercase() }} ($t)" }
             "get_call_log" -> lines("No missed calls.", "Missed calls:") { t, x -> "${x.removePrefix("MISSED ")} ($t)" }

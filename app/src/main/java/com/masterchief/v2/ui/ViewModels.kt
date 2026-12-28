@@ -75,7 +75,11 @@ class ChatViewModel : ViewModel() {
             if (speakingNow) { tappedToInterrupt = true; com.masterchief.v2.voice.LiveEar.interrupt(); app.voice.stop() }
             return
         }
-        session = viewModelScope.launch {
+        session = viewModelScope.launch(com.masterchief.v2.update.CrashWatch.guard {
+            _listening.value = null; _partial.value = ""; speakingNow = false; liveNow = false
+            conv.setHolo(persona, HoloState.IDLE)
+            _notice.value = "Something went wrong, so the conversation ended. Tap Mic to start again."
+        }) {
             WakeWord.pausedWhile {
                 // Live conversation (Gemini Live): one continuous two-way voice stream, like a phone call.
                 val vs0 = app.settings.current().voice

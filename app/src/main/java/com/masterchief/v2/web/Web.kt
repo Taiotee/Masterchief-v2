@@ -87,7 +87,13 @@ object Web {
     /** Gemini + Google Search grounding. */
     private suspend fun grounded(c: Context, key: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
         val m = model(c, key) ?: throw AiException("no Gemini model found for your key")
-        val fileParts = files.flatMap { a -> listOfNotNull(filePart(c, a), figures(c, a)) }
+        // everything that goes along has to fit in one request, and in the phone's memory
+        var room = MOST_ALONG
+        val fileParts = files.flatMap { a ->
+            val part = filePart(c, a, room)
+            if (part.containsKey("inlineData")) room -= minOf(a.file.length(), room)
+            listOfNotNull(part, figures(c, a))
+        }
         val body = buildJsonObject {
             put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", systemText(brief)) }) }) })
             put("contents", buildJsonArray {
@@ -104,7 +110,8 @@ object Web {
             })
             put("tools", buildJsonArray { add(buildJsonObject { put("google_search", buildJsonObject { }) }) })
         }
-        val r = Http.post("$GEM/models/$m:generateContent", body, mapOf("x-goog-api-key" to key)).jsonObject
+        val url = "$GEM/models/$m:generateContent"; val auth = mapOf("x-goog-api-key" to key)
+        val r = (if (files.isEmpty()) Http.post(url, body, auth) else Http.postFiles(url, body, auth)).jsonObject
         val cand = (r["candidates"] as? JsonArray)?.firstOrNull()?.jsonObject ?: throw AiException("Gemini gave no answer")
         val text = (cand["content"] as? JsonObject)?.get("parts")?.jsonArray
             ?.mapNotNull { (it.jsonObject["text"] as? JsonPrimitive)?.contentOrNull }?.joinToString("")?.trim().orEmpty()
@@ -118,10 +125,23 @@ object Web {
     }
 
     /** Gemini reads images, PDFs, text and audio itself; other documents go in as their extracted text. */
-    private suspend fun filePart(c: Context, a: Attachment): JsonObject {
+    private const val MOST_ALONG = 12L * 1024 * 1024
+
+    /** A photo no bigger than an AI can use, turned the right way up, or null if it can't be opened. */
+    private fun photo(f: java.io.File, max: Int): ByteArray? = runCatching {
+        val b = com.masterchief.v2.docs.PhotoIndex.load(f.path, max) ?: return@runCatching null
+        java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it); b.recycle() }.toByteArray()
+    }.getOrNull()
+
+    private suspend fun filePart(c: Context, a: Attachment, room: Long): JsonObject {
         val m = a.mime.lowercase()
         val direct = m.startsWith("image/") || m == "application/pdf" || m.startsWith("text/") || m.startsWith("audio/")
-        if (direct && a.file.length() <= 14L * 1024 * 1024) {
+        if (m.startsWith("image/") && a.file.length() > 1_500_000) photo(a.file, 1500)?.let { small ->
+            if (small.size <= room) return buildJsonObject {
+                put("inlineData", buildJsonObject { put("mimeType", "image/jpeg"); put("data", android.util.Base64.encodeToString(small, android.util.Base64.NO_WRAP)) })
+            }
+        }
+        if (direct && a.file.length() <= room) {
             val b64 = withContext(Dispatchers.IO) { android.util.Base64.encodeToString(a.file.readBytes(), android.util.Base64.NO_WRAP) }
             return buildJsonObject {
                 put("inlineData", buildJsonObject { put("mimeType", if (m.startsWith("text/")) "text/plain" else m); put("data", b64) })
@@ -143,12 +163,8 @@ object Web {
         var seen = ""
         if (a.mime.startsWith("image/")) {
             seen = runCatching {
-                val bmp = android.graphics.BitmapFactory.decodeFile(a.file.path) ?: return@runCatching ""
-                val out = java.io.ByteArrayOutputStream()
-                val scale = minOf(1f, 1600f / maxOf(bmp.width, bmp.height))
-                android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
-                    .compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
-                SpartanApp.instance.router.vision("Describe this image in full detail, including all text in it.", out.toByteArray())
+                val jpeg = photo(a.file, 1600) ?: return@runCatching ""
+                SpartanApp.instance.router.vision("Describe this image in full detail, including all text in it.", jpeg)
             }.getOrDefault("")
         }
         return "ATTACHED FILE \"${a.name}\":\n" + listOf(seen, text).filter { it.isNotBlank() }.joinToString("\n\n")

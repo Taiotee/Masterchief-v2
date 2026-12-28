@@ -99,7 +99,11 @@ object DocText {
         } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
             Reading("", emptyList(), "It's locked with a password. Ask the user to open it in their PDF app and save or print it as a new PDF without the password; never ask for the password.")
         } catch (e: OutOfMemoryError) {
+            com.masterchief.v2.update.CrashWatch.caught(e)
             Reading("", emptyList(), "It's too big for this phone's memory.")
+        } catch (e: Error) {
+            com.masterchief.v2.update.CrashWatch.caught(e)
+            Reading("", emptyList(), "It couldn't be read: something in it is too much for this phone.")
         } catch (e: Exception) {
             Reading("", emptyList(), "It couldn't be read (${e.message ?: "damaged file"}).")
         }
@@ -259,7 +263,12 @@ object DocText {
             val sb = StringBuilder()
             z.entries().toList().filter { want(it.name) }.sortedWith(compareBy({ it.name.length }, { it.name })).forEach { e ->
                 if (sb.length >= maxChars) return@forEach
-                val xml = z.getInputStream(e).bufferedReader().use { it.readText() }
+                // a small file can unpack to hundreds of megabytes: only as much as the search can use
+                val xml = z.getInputStream(e).bufferedReader().use { r ->
+                    val most = maxOf(500_000, maxChars * 10); val b = StringBuilder(); val buf = CharArray(16_384)
+                    while (b.length < most) { val n = r.read(buf); if (n < 0) break; b.append(buf, 0, n) }
+                    b.toString()
+                }
                 sb.append(stripTags(xml.replace(Regex("</(w:p|a:p|text:p|text:h|p|div|h\\d|li|tr|row)>"), "\n").replace(Regex("<(w:tab|c |v>)"), " <$1"))).append('\n')
             }
             sb.toString()

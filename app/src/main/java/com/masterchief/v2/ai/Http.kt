@@ -80,6 +80,25 @@ internal object Http {
                 .build(), step
         )
 
+    /** Like [post], for a request with files in it: written out as it is sent, never held in memory a second and third time. */
+    suspend fun postFiles(url: String, body: JsonElement, headers: Map<String, String> = emptyMap()): JsonElement {
+        val stream = object : okhttp3.RequestBody() {
+            private val size by lazy { Count().also { write(it) }.n }
+            override fun contentType() = JSON_TYPE
+            override fun contentLength() = size
+            override fun writeTo(sink: okio.BufferedSink) { sink.outputStream().let { write(it); it.flush() } }
+            @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+            private fun write(o: java.io.OutputStream) = with(json) { encodeToStream(JsonElement.serializer(), body, o) }
+        }
+        return execute(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.post(stream).build())
+    }
+
+    private class Count : java.io.OutputStream() {
+        var n = 0L
+        override fun write(b: Int) { n++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { n += len }
+    }
+
     /** Plain text (RSS feeds, pages). */
     suspend fun text(url: String, headers: Map<String, String> = emptyMap()): String {
         val request = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android) SpartanOS")

@@ -245,8 +245,8 @@ object CrashWatch {
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {
                 c.getSharedPreferences(PREFS, 0).edit()
-                    .putString("trace", e.stackTraceToString().take(4000))
-                    .putInt("version", BuildConfig.VERSION_CODE)
+                    .putString("trace", "In ${t.name}: " + e.stackTraceToString().take(4000))
+                    .putInt("version", BuildConfig.VERSION_CODE).putString("name", BuildConfig.VERSION_NAME).putLong("at", System.currentTimeMillis())
                     .putInt("count_${BuildConfig.VERSION_CODE}", c.getSharedPreferences(PREFS, 0).getInt("count_${BuildConfig.VERSION_CODE}", 0) + 1)
                     .commit()
             }
@@ -258,8 +258,70 @@ object CrashWatch {
         p.getString("trace", null)?.takeIf { p.getInt("version", 0) == BuildConfig.VERSION_CODE }
     }
 
+    /** For work that must never take the whole app down: the error is kept for the crash report and [after] tidies up. */
+    fun guard(after: (Throwable) -> Unit = {}) = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        caught(e)
+        runCatching { after(e) }
+    }
+
+    /** Keeps an error that was dealt with, for the crash report. */
+    fun caught(e: Throwable) {
+        runCatching {
+            com.masterchief.v2.SpartanApp.instance.getSharedPreferences(PREFS, 0).edit()
+                .putString("caught", e.stackTraceToString().take(3000)).putString("caught_name", BuildConfig.VERSION_NAME)
+                .putLong("caught_at", System.currentTimeMillis()).apply()
+        }
+    }
+
+    /**
+     * What went wrong lately, from Spartan's own notes and from Android's record of why the app stopped, whichever version
+     * it happened in. "" when there is nothing. Only shown on the phone; the user decides whether to share it.
+     */
+    fun report(c: Context): String {
+        val p = c.getSharedPreferences(PREFS, 0)
+        val day = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.UK)
+        val out = StringBuilder()
+        val stops = runCatching {
+            c.getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(c.packageName, 0, 12)
+        }.getOrDefault(emptyList()).mapNotNull { x ->
+            val why = when (x.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH -> "Crashed"
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Crashed (in a built-in part)"
+                android.app.ApplicationExitInfo.REASON_ANR -> "Stopped answering"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Closed by Android: the phone was out of memory"
+                android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Closed by Android: using too much"
+                android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "Couldn't start"
+                android.app.ApplicationExitInfo.REASON_SIGNALED -> "Closed by the phone (signal ${x.status})"
+                android.app.ApplicationExitInfo.REASON_OTHER -> "Closed by the phone"
+                else -> return@mapNotNull null          // swiped away, updated, a permission changed
+            }
+            "${day.format(java.util.Date(x.timestamp))}  $why · ${x.pss / 1024} MB" + (x.description?.takeIf { it.isNotBlank() }?.let { " · ${it.take(200)}" } ?: "") +
+                (if (x.reason == android.app.ApplicationExitInfo.REASON_ANR) runCatching {
+                    x.traceInputStream?.bufferedReader()?.use { r -> r.lineSequence().dropWhile { !it.startsWith("\"main\"") }.take(18).joinToString("\n") }
+                }.getOrNull()?.let { "\n$it" }.orEmpty() else "")
+        }
+        if (stops.isNotEmpty()) out.append("WHEN SPARTAN STOPPED\n").append(stops.take(6).joinToString("\n"))
+        fun part(title: String, key: String, name: String, at: String) = p.getString(key, null)?.let {
+            if (out.isNotEmpty()) out.append("\n\n")
+            out.append(title).append(" (v").append(p.getString(name, "?")).append(p.getLong(at, 0).let { t -> if (t > 0) ", " + day.format(java.util.Date(t)) else "" }).append(")\n").append(it.take(2500))
+        }
+        part("LAST CRASH", "trace", "name", "at")
+        part("LAST ERROR SPARTAN RECOVERED FROM", "caught", "caught_name", "caught_at")
+        p.getString("skipped", null)?.let { if (out.isNotEmpty()) out.append("\n\n"); out.append("SKIPPED: Spartan stopped while reading ").append(it) }
+        return out.toString()
+    }
+
+    /** Did the app come down by itself last time, rather than being closed, updated or restarted? */
+    fun diedBadly(c: Context): Boolean = runCatching {
+        c.getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(c.packageName, 0, 1).firstOrNull()?.reason in setOf(
+            android.app.ApplicationExitInfo.REASON_CRASH, android.app.ApplicationExitInfo.REASON_CRASH_NATIVE,
+            android.app.ApplicationExitInfo.REASON_LOW_MEMORY, android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE)
+    }.getOrDefault(false)
+
+    fun skipped(c: Context, file: String) = c.getSharedPreferences(PREFS, 0).edit().putString("skipped", file).apply()
+
     fun count(c: Context) = c.getSharedPreferences(PREFS, 0).getInt("count_${BuildConfig.VERSION_CODE}", 0)
-    fun clear(c: Context) = c.getSharedPreferences(PREFS, 0).edit().remove("trace").apply()
+    fun clear(c: Context) = c.getSharedPreferences(PREFS, 0).edit().remove("trace").remove("caught").remove("skipped").apply()
 
     /** On start: if this version has crashed twice, offer the fix. */
     fun checkOnStart(c: Context) {

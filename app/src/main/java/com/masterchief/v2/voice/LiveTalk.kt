@@ -1118,6 +1118,7 @@ object LiveTalk {
             while (running) {
                 val (b, r) = q.poll(100, TimeUnit.MILLISECONDS) ?: continue
                 val my = gen
+                try {
                 val t = trackFor(r) ?: continue
                 var off = 0
                 val piece = r / 50 * 2                       // 20 ms
@@ -1128,6 +1129,9 @@ object LiveTalk {
                     off += w
                     val now = System.currentTimeMillis()
                     endAt = maxOf(endAt, now) + w * 1000L / (2L * r)
+                }
+                } catch (_: IllegalStateException) {     // closed or silenced in the middle of a piece
+                    if (track?.state != AudioTrack.STATE_INITIALIZED) track = null
                 }
             }
         }.apply { isDaemon = true; start() }

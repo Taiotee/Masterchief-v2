@@ -52,12 +52,15 @@ object WebAsk {
         runCatching { SpartanApp.instance.sounds.play(com.masterchief.v2.sound.Sfx.TICK, 0.4f) }
         job = scope.launch {
             val done = try {
-                val a = Web.ask(ctx(), q, history, files = files)
+                val a = withContext(Dispatchers.IO) { Web.ask(ctx(), q, history, files = files) }   // reading files must not hold up the screen
                 WebEntry(q, files.map { it.name }, a.text, a.sources, a.via)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 WebEntry(q, files.map { it.name }, error = "Stopped.")
             } catch (e: Exception) {
                 WebEntry(q, files.map { it.name }, error = e.message ?: "Couldn't get an answer")
+            } catch (e: Error) {
+                com.masterchief.v2.update.CrashWatch.caught(e)
+                WebEntry(q, files.map { it.name }, error = if (files.isEmpty()) "Something went wrong. Please try again." else "That was too much for the phone's memory. Try one file at a time, or a smaller one.")
             }
             _thread.value = _thread.value.dropLast(1) + done
             _busy.value = false

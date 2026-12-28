@@ -256,7 +256,21 @@ fun UpdatesPanel() {
             Readout("BRAIN", remember(change) { Brain.version(context) }, Modifier.weight(1f))
             HoloButton("UPDATE BRAIN", Modifier.weight(1f), accent = accent) { scope.launch { msg = Brain.refresh(context, force = true); change++ } }
         }
-        val crash = remember(tick) { CrashWatch.last(context) }
+        var report by remember { mutableStateOf<String?>(null) }
+        HoloButton(if (report == null) "CRASH REPORT" else "HIDE CRASH REPORT", Modifier.fillMaxWidth().padding(top = 6.dp), accent = Spartan.TextDim) {
+            report = if (report == null) CrashWatch.report(context).ifBlank { "Nothing recorded: Spartan hasn't crashed lately." } else null
+        }
+        report?.let { r ->
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(r, style = MaterialTheme.typography.bodySmall, color = Spartan.Text, modifier = Modifier.padding(top = 6.dp))
+            }
+            HoloButton("COPY", Modifier.fillMaxWidth().padding(top = 4.dp), accent = accent) {
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Spartan OS crash report", "Spartan OS v${BuildConfig.VERSION_NAME}\n$r"))
+                msg = "Copied"
+            }
+        }
+        val crash = remember(tick, change) { CrashWatch.last(context) }
         if (crash != null) {
             Text("⚠ This version has crashed ${CrashWatch.count(context)} time(s).", style = MaterialTheme.typography.bodySmall, color = Spartan.Danger,
                 modifier = Modifier.padding(top = 6.dp))

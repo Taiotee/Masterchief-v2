@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
@@ -76,6 +77,8 @@ fun ChatScreen(
         if (draft != null) { input = draft; reviewing = true; onDraftTaken() }
     }
     val list = rememberLazyListState()
+    var sure by remember(persona) { mutableStateOf(false) }
+    LaunchedEffect(sure) { if (sure) { kotlinx.coroutines.delay(3000); sure = false } }
     val talking by com.masterchief.v2.voice.Talking.who.collectAsState()
     val micNow by com.masterchief.v2.voice.MicRoute.now.collectAsState()
     val pendingApprovals by com.masterchief.v2.actions.Approvals.items.collectAsState()
@@ -109,7 +112,10 @@ fun ChatScreen(
             }
             if (ui.busy) HoloButton("■ Stop", accent = Spartan.Danger) { com.masterchief.v2.screen.Mission.stop() }
             else if (talking != null && input.isNotBlank()) HoloButton("■ Voice", accent = Spartan.Danger) { com.masterchief.v2.voice.Talking.hush() }
-            else if (ui.messages.isNotEmpty()) HoloButton("Clear", accent = Spartan.TextDim, onClick = onClear)
+            // never while one of them talks: a tap meant to silence them must not empty the chat
+            else if (ui.messages.isNotEmpty() && talking == null) HoloButton(if (sure) "Clear all?" else "Clear", accent = if (sure) Spartan.Danger else Spartan.TextDim) {
+                if (sure) { sure = false; onClear() } else sure = true
+            }
         }
 
         LazyColumn(
@@ -120,6 +126,7 @@ fun ChatScreen(
             item {
                 Intro(isCortana, accent)
             }
+            if (ui.messages.isEmpty()) item { Earlier(persona) }
             items(ui.messages) { m -> Bubble(m, accent, name) }
             if (ui.busy) item { Thinking(accent) }
             item { ApprovalCards() }
@@ -181,6 +188,16 @@ fun ChatScreen(
             }
         }
     }
+}
+
+/** An empty chat: what was said before is still saved on the phone. */
+@Composable
+private fun Earlier(persona: Persona) {
+    val conv = com.masterchief.v2.SpartanApp.instance.conversation
+    var there by remember(persona) { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(persona) { there = conv.hasPast(persona) }
+    if (there) HoloButton("Show earlier messages", Modifier.fillMaxWidth(), accent = Spartan.TextDim) { scope.launch { conv.bringBack(persona) } }
 }
 
 @Composable

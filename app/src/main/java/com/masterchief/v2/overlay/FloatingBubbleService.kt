@@ -51,7 +51,9 @@ class FloatingBubbleService : Service() {
 
     private lateinit var wm: WindowManager
     private val app get() = SpartanApp.instance
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + com.masterchief.v2.update.CrashWatch.guard {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { app.voice.stop(); hideCaption() } }
+    })
 
     private val bubbles = mutableMapOf<Persona, BubbleView>()
     private var closeTarget: CloseTargetView? = null

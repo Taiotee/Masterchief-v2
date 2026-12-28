@@ -63,18 +63,33 @@ class Conversation(
     private val speakReplies: suspend () -> Boolean,
     private val tools: (() -> Pair<List<ToolSpec>, ToolExecutor>)? = null,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val flows = Persona.entries.associateWith { MutableStateFlow(ChatUi()) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + com.masterchief.v2.update.CrashWatch.guard {
+        flows.values.forEach { f -> f.update { it.copy(busy = false, holo = HoloState.IDLE) } }
+    })
 
     init {
         // Bring back the recent conversation from long-term memory.
         scope.launch {
             Persona.entries.forEach { p ->
-                val past = kotlinx.coroutines.withContext(Dispatchers.IO) { MemoryStore.recentMessages(appContext, p.name, 40) }
-                if (past.isNotEmpty()) flows.getValue(p).update { if (it.messages.isEmpty()) it.copy(messages = past) else it }
+                bringBack(p)
             }
         }
     }
+
+    /** Puts the saved messages back above whatever is in the chat now. False if there are none. */
+    suspend fun bringBack(p: Persona): Boolean {
+        val past = kotlinx.coroutines.withContext(Dispatchers.IO) { MemoryStore.recentMessages(appContext, p.name, 40) }
+        if (past.isEmpty()) return false
+        flows.getValue(p).update { ui ->
+            val first = ui.messages.firstOrNull()?.time ?: Long.MAX_VALUE
+            ui.copy(messages = past.filter { it.time < first } + ui.messages)
+        }
+        return true
+    }
+
+    /** Is there anything saved to bring back? */
+    suspend fun hasPast(p: Persona): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) { MemoryStore.recentMessages(appContext, p.name, 1).isNotEmpty() }
 
     private fun persist(p: Persona, m: ChatMessage) {
         scope.launch(Dispatchers.IO) { MemoryStore.saveMessage(appContext, p.name, m) }
@@ -375,7 +390,9 @@ class Conversation(
         val kit = tools?.invoke()?.let { (specs, exec) ->
             val run: ToolExecutor = { name, args ->
                 if (Mission.stopped) com.masterchief.v2.screen.SendFlow.STOPPED
-                else exec(name, args).also { r -> if (teach) calls += LearnRules.Call(name, args.mapValues { (it.value as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }, r.take(300)) }
+                else (try { exec(name, args) } catch (e: Error) {     // out of memory, for one: this step fails, the app doesn't
+                    com.masterchief.v2.update.CrashWatch.caught(e); "FAILED: that was too much for the phone (${e.javaClass.simpleName}). Tell the user it couldn't be done this way."
+                }).also { r -> if (teach) calls += LearnRules.Call(name, args.mapValues { (it.value as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }, r.take(300)) }
             }
             AiRouter.ToolKit(specs, run) { name ->
                 used += PhoneTools.labelFor(name)

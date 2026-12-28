@@ -138,7 +138,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         micGrantedState.value = hasMic()
         WakeWord.refresh(this)
         systems.loadVoices()
-        handleOpen(intent)
+        // brought back after Android closed it: that request was already dealt with
+        if (savedInstanceState == null) handleOpen(intent)
 
         setContent {
             SpartanTheme {
@@ -322,6 +323,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     private fun handleOpen(intent: Intent?) {
+        // reopened from the recent apps: Android hands over the old request again (a shared file, a question already asked)
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         when (intent?.getStringExtra(EXTRA_OPEN)) {
             OPEN_CORTANA -> { tab.value = Tab.CORTANA; booted.value = true }
             OPEN_CHIEF -> { tab.value = Tab.CHIEF; booted.value = true }
