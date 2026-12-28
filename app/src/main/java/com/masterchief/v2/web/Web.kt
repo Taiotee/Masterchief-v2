@@ -87,7 +87,7 @@ object Web {
     /** Gemini + Google Search grounding. */
     private suspend fun grounded(c: Context, key: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
         val m = model(c, key) ?: throw AiException("no Gemini model found for your key")
-        val fileParts = files.map { filePart(c, it) }
+        val fileParts = files.flatMap { a -> listOfNotNull(filePart(c, a), figures(c, a)) }
         val body = buildJsonObject {
             put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", systemText(brief)) }) }) })
             put("contents", buildJsonArray {
@@ -130,9 +130,16 @@ object Web {
         return buildJsonObject { put("text", fileText(c, a)) }
     }
 
+    /** What the phone worked out from the tables in a file that Gemini opens itself. */
+    private suspend fun figures(c: Context, a: Attachment): JsonObject? {
+        if (a.mime.lowercase().let { it != "application/pdf" && it != "text/csv" }) return null
+        val t = com.masterchief.v2.docs.Docs.facts(c, a.file).take(9_000)
+        return if (t.isBlank()) null else buildJsonObject { put("text", "About \"${a.name}\":\n$t") }
+    }
+
     /** A file as text for a model that can't open it directly. */
     private suspend fun fileText(c: Context, a: Attachment): String {
-        val text = runCatching { com.masterchief.v2.docs.DocText.extract(c, a.file, 30_000, ocr = true) }.getOrDefault("")
+        val text = runCatching { com.masterchief.v2.docs.Docs.forModel(c, a.file, 60_000) }.getOrDefault("")
         var seen = ""
         if (a.mime.startsWith("image/")) {
             seen = runCatching {

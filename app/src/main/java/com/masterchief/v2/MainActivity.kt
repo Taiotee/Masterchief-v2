@@ -378,7 +378,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     Toast.makeText(this@MainActivity, "Couldn't read that file", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                chat.send(Persona.CORTANA, "I've shared a file with you: \"${f.name}\" (path: ${f.path}). Read it and give me a short summary of what matters" +
+                chat.send(Persona.CORTANA, "I've shared a file with you: \"${f.name}\" (path: ${f.path}). Read all of it and give me a proper analysis: what it is, the key facts and figures, and anything I should know or check" +
                     (if (text.isNullOrBlank()) "." else ". Note: $text"))
             } else if (!text.isNullOrBlank()) {
                 chat.send(Persona.CORTANA, "I've shared this with you — tell me what matters:\n\n${text.take(6000)}")

@@ -125,16 +125,16 @@ object Ledger {
     )
 
     private val rules = listOf(
-        "Bank charges" to "charge|fee\\b|vat\\b|stamp duty|sms alert|maintenance|commission|levy|\\bcot\\b|card maint|alert fee",
+        "Bank charges" to "charge|\\bfees?\\b|vat\\b|stamp duty|sms alert|maintenance|commission|levy|\\bcot\\b|card maint|alert fee",
         "Betting" to "bet9ja|sportybet|betking|nairabet|1xbet|bet365|merrybet|msport|betway|bangbet|paripesa|betano",
         "Crypto & investing" to "binance|bybit|quidax|luno|roqqu|bitget|kucoin|coinbase|kraken|risevest|bamboo|trove|chaka|cowrywise|piggyvest|invest|stock|crypto|usdt",
         "Airtime & data" to "airtime|\\bdata\\b|\\bmtn\\b|airtel|\\bglo\\b|9mobile|vtu|recharge|bundle|top ?up",
-        "Bills & utilities" to "electric|ikedc|ekedc|aedc|phed|kedco|eedc|ibedc|disco|prepaid meter|dstv|gotv|startimes|multichoice|water|internet|spectranet|smile|starlink|rent\\b|lawma|waste|council|utility",
+        "Bills & utilities" to "council tax|british gas|octopus|\\bedf\\b|e\\.?on\\b|ovo energy|scottish ?power|vodafone|\\bo2\\b|\\bee ?(?:ltd|limited|mobile)\\b|h3g|three mobile|giffgaff|virgin media|\\bsky\\b|talktalk|tv licen|insurance|electric|ikedc|ekedc|aedc|phed|kedco|eedc|ibedc|disco|prepaid meter|dstv|gotv|startimes|multichoice|water|internet|spectranet|smile|starlink|\\brent\\b|lawma|waste|council|utility",
         "Subscriptions" to "netflix|spotify|apple\\.com|itunes|google|youtube|prime video|amazon prime|showmax|openrouter|chatgpt|openai|anthropic|claude|icloud|microsoft|adobe|canva|patreon|subscription|audible|deezer|boomplay|x premium|linkedin",
-        "Food & drink" to "restaurant|eatery|kitchen|chicken|kfc|domino|pizza|burger|cafe|coffee|starbucks|pret\\b|chowdeck|glovo|bolt food|jumia food|mr biggs|tantalizers|cold stone|bakery|suya|grill|lounge|bar\\b|food",
-        "Groceries" to "shoprite|spar\\b|supermarket|grocer|tesco|sainsbury|aldi|lidl|walmart|justrite|hubmart|ebeano|foodco|market",
-        "Transport" to "uber|bolt|indrive|lyft|fuel|petrol|filling|\\btotal\\b|mobil|oando|conoil|ardova|nnpc|\\bbus\\b|brt|train|flight|air peace|arik|ibom air|airline|toll|parking|lcc\\b|ride",
-        "Shopping" to "jumia|konga|amazon|aliexpress|temu|shein|ebay|store|mall|boutique|fashion|electronics|slot\\b",
+        "Food & drink" to "mcdonald|greggs|nando|\\bcosta\\b|subway|deliveroo|just ?eat|ubereats|uber ?\\*? ?eats|wetherspoon|burger|restaurant|eatery|kitchen|chicken|kfc|domino|pizza|burger|cafe|coffee|starbucks|pret\\b|chowdeck|glovo|bolt food|jumia food|mr biggs|tantalizers|cold stone|bakery|suya|grill|lounge|bar\\b|food",
+        "Groceries" to "morrison|\\basda\\b|co-?op\\b|waitrose|iceland|ocado|farmfoods|\\bm&s\\b|marks ?(?:&|and) ?spencer|costco|shoprite|spar\\b|supermarket|grocer|tesco|sainsbury|aldi|lidl|walmart|justrite|hubmart|ebeano|foodco|market",
+        "Transport" to "\\btfl\\b|trainline|arriva|stagecoach|national express|\\bshell\\b|\\besso\\b|\\bbp\\b|texaco|ringgo|paybyphone|dvla|halfords|kwik|uber|bolt|indrive|lyft|fuel|petrol|filling|\\btotal\\b|mobil|oando|conoil|ardova|nnpc|\\bbus\\b|brt|train|flight|air peace|arik|ibom air|airline|toll|parking|lcc\\b|ride",
+        "Shopping" to "amzn|argos|primark|\\bboots\\b|b&m|home bargains|ikea|curry|screwfix|\\bb&q\\b|superdrug|\\bnext\\b|jd sports|vinted|jumia|konga|amazon|aliexpress|temu|shein|ebay|store|mall|boutique|fashion|electronics|slot\\b",
         "Health" to "pharma|hospital|clinic|medplus|health|hmo|\\blab\\b|dental|optic",
         "Education" to "school|tuition|university|college|course|udemy|coursera|exam|waec|jamb",
         "Cash" to "\\batm\\b|withdrawal|cash",
@@ -213,6 +213,9 @@ object Ledger {
         save(c, list)
         return "Done — $n payment(s) to “$merchant” are now $cat, and future ones will be too."
     }
+
+    /** The kind of a payment from a statement, the way the user has corrected it before. */
+    fun kindOf(c: Context, payee: String, what: String, out: Boolean): String = (if (out) learnedCategory(c, payee) else null) ?: categorize(what, out)
 
     private fun learnedCategory(c: Context, merchant: String): String? = runCatching {
         JSONObject(c.getSharedPreferences(PREFS, 0).getString("learned", "{}") ?: "{}").optString(merchant.lowercase()).takeIf { it.isNotBlank() }

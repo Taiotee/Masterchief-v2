@@ -113,13 +113,48 @@ object PhoneTools {
         ),
         ToolSpec(
             "read_document",
-            "Read the text of a document or picture of a document (PDF, Word, Excel, PowerPoint, text, image) so you can " +
-                "summarise it or answer questions about it. Long files come in parts.",
+            "Read any document or picture of a document (PDF, Word, Excel, PowerPoint, CSV, text, scan, photo, chart) so you can " +
+                "analyse it or answer questions about it. Tables come with their columns kept apart by | and with totals already worked out by the phone; " +
+                "a bank or card statement comes as a full, checked breakdown. Long files come in parts.",
             schema(
                 Triple("path", "string", "The file path from find_files"),
                 Triple("part", "integer", "Which part to read for long files (default 1)"),
+                Triple("full", "boolean", "Bank statements only: the statement's own text instead of the breakdown"),
                 required = listOf("path"),
             ), "documents"
+        ),
+        ToolSpec(
+            "study_document",
+            "Go through ALL of a long document (contract, policy, report, book) from start to end for one question and get the findings from every part. " +
+                "Use for summaries, checks and questions about a document with more than 3 parts. Takes up to a few minutes.",
+            schema(
+                Triple("path", "string", "The file path from find_files"),
+                Triple("question", "string", "What to look for, in full"),
+                required = listOf("path", "question"),
+            ), "documents"
+        ),
+        ToolSpec(
+            "document_figures",
+            "Exact sums, counts, averages, groups and lists from a table, spreadsheet, CSV or bank statement, worked out by the phone. ALWAYS use this for a figure that isn't already given; " +
+                "never add up rows yourself. Statements have the columns Date, Description, Payee, Kind, Money out, Money in, Balance.",
+            schema(
+                Triple("path", "string", "The file path from find_files"),
+                Triple("table", "string", "Which table or sheet (default: the statement's payments, or the biggest table)"),
+                Triple("contains", "string", "Only rows with this text; several with commas, e.g. 'tesco, asda'"),
+                Triple("column", "string", "The column to add up (default: every column of numbers)"),
+                Triple("group_by", "string", "A column name, or day, week, month, year"),
+                Triple("from", "string", "From this date, YYYY-MM-DD"),
+                Triple("to", "string", "Up to this date, YYYY-MM-DD"),
+                Triple("min", "number", "Only rows of at least this much"),
+                Triple("max", "number", "Only rows of at most this much"),
+                Triple("list", "integer", "Also list this many rows (up to 150)"),
+                required = listOf("path"),
+            ), "documents"
+        ),
+        ToolSpec(
+            "calculate",
+            "Works out a sum exactly, e.g. '(1200 - 350.50) * 12', '15% of 80', '80 + 20%'. Use it for any arithmetic beyond the simplest.",
+            schema(Triple("sum", "string", "The sum"), required = listOf("sum")), "sums"
         ),
         ToolSpec(
             "find_photos",
@@ -557,6 +592,9 @@ object PhoneTools {
         }
     }
 
+    /** How much of a tool's answer reaches the AI. Documents get more, so that a whole part fits. */
+    fun room(name: String) = if (name in setOf("read_document", "study_document", "document_figures")) Docs.TOOL_ROOM else 12_000
+
     fun labelFor(name: String) = specs.firstOrNull { it.name == name }?.label ?: name
 
     fun executor(context: Context): ToolExecutor = executor@{ name, args ->
@@ -663,7 +701,14 @@ object PhoneTools {
                     }
                 }
                 "find_files" -> withContext(Dispatchers.IO) { Docs.find(context, str("query") ?: "", int("limit", 10)) }
-                "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1)) }
+                "read_document" -> withContext(Dispatchers.IO) { Docs.read(context, str("path") ?: "", int("part", 1), bool("full")) }
+                "study_document" -> withContext(Dispatchers.IO) { Docs.study(context, str("path") ?: "", str("question").orEmpty()) }
+                "document_figures" -> withContext(Dispatchers.IO) {
+                    fun num(k: String) = (args[k] as? JsonPrimitive)?.contentOrNull?.replace(",", "")?.toDoubleOrNull()
+                    Docs.figures(context, str("path") ?: "", com.masterchief.v2.docs.Figures.Ask(
+                        str("table").orEmpty(), str("contains").orEmpty(), str("column").orEmpty(), str("group_by").orEmpty(), str("from").orEmpty(), str("to").orEmpty(), num("min"), num("max"), int("list", 0)))
+                }
+                "calculate" -> str("sum")?.let { q -> com.masterchief.v2.docs.Figures.work(q)?.let { "$q = $it" } } ?: "That isn't a sum I can work out. Use numbers with + - * / ^ % and brackets."
                 "open_file" -> withContext(Dispatchers.IO) { Docs.open(context, str("path") ?: "") }
                 "find_photos" -> withContext(Dispatchers.IO) {
                     if (!com.masterchief.v2.phone.Capability.FILES.granted(context)) return@withContext "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
