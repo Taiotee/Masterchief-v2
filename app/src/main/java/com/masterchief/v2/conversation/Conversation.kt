@@ -308,16 +308,17 @@ class Conversation(
      * [corrects]: whether it puts right something that was misheard just before; null = nobody has judged that yet.
      */
     fun order(p: Persona, said: String, understood: String, sure: Boolean = true, corrects: Boolean? = null): Deferred<String> {
-        val item = Waiting(said.ifBlank { understood }.trim())
-        if (Orders.isStop(item.text) && working()) {
+        val heard = said.ifBlank { understood }.trim()                                    // approvals and stopping go by the user's own words
+        val item = Waiting(Orders.best(said, understood))
+        if ((Orders.isStop(heard) || Orders.isStop(item.text)) && working()) {
             Mission.stop()
             say(p, item.text, STOPPED)
             return CompletableDeferred(STOPPED)
         }
         if (queue.any { !it.calledOff && OrderQueue.repeats(it.text, item.text) }) return CompletableDeferred("I'm still on that one.")
         // an answer to Spartan's own question corrects nothing
-        val answers = MessageGate.answeredBy(item.text) || com.masterchief.v2.skills.SkillApproval.answeredBy(appContext, item.text)
-        val fixes = corrects == true || Corrections.marked(item.text)
+        val answers = MessageGate.answeredBy(heard) || com.masterchief.v2.skills.SkillApproval.answeredBy(appContext, heard)
+        val fixes = corrects == true || Corrections.marked(heard)
         if (!answers && (fixes || corrects == null)) {
             correct(p, item.text, sure = fixes)
             if (corrected.isNotEmpty() && given.lastOrNull()?.cut == true && Corrections.nothingNew(item.text)) {
@@ -367,7 +368,8 @@ class Conversation(
         if (!online()) return giveUp(p, item, offline = true)
         if (item.calledOff) return ""
         item.began = true
-        val out = answer(p, own?.instead ?: heard.ifBlank { understood }, if (own == null) understood else "", teach = own == null && heard.isNotBlank() && item.fixes.isEmpty(), fixes = item.fixes)
+        val out = answer(p, own?.instead ?: item.text, if (own == null) Orders.otherHearing(heard, understood, item.text) else "",
+            teach = own == null && item.fixes.isEmpty() && (understood.isBlank() || Orders.agree(heard, understood)), fixes = item.fixes)
         // the connection let it down before it did anything: nothing is half done, so it can simply be offered again
         if (out.neverStarted && !item.calledOff) return giveUp(p, item, offline = !online(), shown = true)
         return out.text
@@ -469,10 +471,11 @@ class Conversation(
 
     /**
      * Puts [text] in the chat, has the right model answer it (and act), and adds the answer. Second = it worked.
+     * [otherHearing]: not null for a spoken order; how else the same words were heard, if that differs.
      * [teach]: these are the user's own words, so Spartan may remember a simple action that worked.
      */
-    private suspend fun answer(p: Persona, text: String, understood: String?, teach: Boolean = false, alone: Boolean = false, fixes: List<String> = emptyList()): Outcome {
-        val spoken = understood != null
+    private suspend fun answer(p: Persona, text: String, otherHearing: String?, teach: Boolean = false, alone: Boolean = false, fixes: List<String> = emptyList()): Outcome {
+        val spoken = otherHearing != null
         val control = JobControl(if (spoken) FIRST_ANSWER_MS else null)
         val f = flows.getValue(p)
         f.update { it.copy(messages = it.messages + ChatMessage(true, text), busy = true, holo = if (spoken) it.holo else HoloState.THINKING) }
@@ -509,7 +512,7 @@ class Conversation(
             val shared = if (alone) "" else shared(p)
             needsNet = router.needsInternet(if (p == Persona.CORTANA && !spoken) Role.CORTANA else Role.CHIEF)
             val reply = kotlinx.coroutines.withContext(control) { when {
-                understood != null -> router.chat(Role.CHIEF, Personas.chief(memory) + shared + Personas.spokenOrder(p, understood) + Corrections.note(fixes), history, kit)
+                otherHearing != null -> router.chat(Role.CHIEF, Personas.chief(memory) + shared + Personas.spokenOrder(p, otherHearing) + Corrections.note(fixes), history, kit)
                 p == Persona.CORTANA -> router.chat(Role.CORTANA, Personas.cortana(memory) + shared + Corrections.note(fixes), history, kit)
                 else -> router.chat(Role.CHIEF, Personas.chief(memory) + shared + Corrections.note(fixes), history, kit)
             }.let { r ->

@@ -79,7 +79,8 @@ object LiveTalk {
             put("properties", buildJsonObject {
                 put("order", buildJsonObject {
                     put("type", "string")
-                    put("description", "What the user wants, complete and in their words, with names and details from the conversation")
+                    put("description", "What you heard the user ask for, written the way they would type it themselves: complete, in the first person, in their words, with every name and number " +
+                        "and the full wording of any message. Don't shorten it and don't write \"the user\". Put right only what they plainly meant")
                 })
                 put("corrects", buildJsonObject {
                     put("type", "boolean")
@@ -293,7 +294,10 @@ object LiveTalk {
         return conn
     }
 
-    internal fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean) = buildJsonObject {
+    /** Names an English listener gets wrong. The same for everyone: nothing from this phone. */
+    private val WORDS = listOf("Cortana", "Master Chief", "Chief", "Spartan OS", "WhatsApp", "YouTube", "Gmail", "Yahoo Mail", "Chrome", "Bitcoin", "Solana", "Ethereum")
+
+    internal fun setupJson(model: String, system: String, voiceName: String?, tools: List<com.masterchief.v2.ai.ToolSpec>?, lite: Boolean, tuned: Boolean = false) = buildJsonObject {
         put("setup", buildJsonObject {
             put("model", "models/$model")
             put("generationConfig", buildJsonObject {
@@ -316,7 +320,20 @@ object LiveTalk {
                     })
                 })
             })
-            put("inputAudioTranscription", buildJsonObject { })
+            put("inputAudioTranscription", buildJsonObject {
+                if (tuned) {
+                    put("languageCodes", buildJsonArray { add(JsonPrimitive("en-GB")) })               // otherwise it guesses the language every time
+                    put("customVocabulary", buildJsonArray { WORDS.forEach { add(JsonPrimitive(it)) } })
+                }
+            })
+            // a pause for breath isn't the end, and the first syllable counts
+            if (tuned) put("realtimeInputConfig", buildJsonObject {
+                put("automaticActivityDetection", buildJsonObject {
+                    put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                    put("silenceDurationMs", 600)
+                    put("prefixPaddingMs", 200)
+                })
+            })
             put("outputAudioTranscription", buildJsonObject { })
             if (!lite) put("contextWindowCompression", buildJsonObject { put("slidingWindow", buildJsonObject { }) })
         })
@@ -356,10 +373,13 @@ object LiveTalk {
         // Every way of getting a live conversation going, best first: each model with the tool for passing orders on,
         // then without it (Spartan passes them on by itself), then with the model's own default voice (in case the
         // chosen voice isn't one this model has). Nothing is remembered between calls: each one starts from the best.
-        data class Try(val model: String, val lite: Boolean, val voice: String?)
+        data class Try(val model: String, val lite: Boolean, val voice: String?, val tuned: Boolean = false)
+        val kept = context.getSharedPreferences(PREFS, 0)
         val plan = ArrayDeque<Try>()
         val models = if (settings.liveModel.isNotBlank()) listOf(settings.liveModel) else candidates(context, key).take(2)
         for (m in models) {
+            // with the settings that help it hear, unless this model refused them today
+            if (System.currentTimeMillis() - kept.getLong("plain_$m", 0) > 86_400_000L) plan += Try(m, false, voiceName, tuned = true)
             plan += Try(m, false, voiceName)
             plan += Try(m, true, voiceName)
             plan += Try(m, true, null)
@@ -375,13 +395,13 @@ object LiveTalk {
         var why = ""
         while (plan.isNotEmpty() && !endRequested) {
             val t = plan.removeFirst()
-            note("Model: ${t.model}" + (if (t.lite) " · Spartan passes orders on by itself" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
+            note("Model: ${t.model}" + (if (t.lite) " · Spartan passes orders on by itself" else "") + (if (t.tuned) " · set to English" else "") + (if (t.voice == null) " · default voice" else " · voice ${t.voice}"))
             val net = NetHealth.now.value
             val light = NetRules.light(net.level, net.age) &&
                 System.currentTimeMillis() - context.getSharedPreferences(PREFS, 0).getLong("light_bad", 0) > 86_400_000L
             if (light) note("Bad connection: sending lighter sound")
             val began = System.currentTimeMillis()
-            val out = session(context, persona, settings, ui, key, setupJson(t.model, prompts.getValue(t.lite), t.voice, listOf(GIVE_ORDER), t.lite), light, back)
+            val out = session(context, persona, settings, ui, key, setupJson(t.model, prompts.getValue(t.lite), t.voice, listOf(GIVE_ORDER), t.lite, t.tuned), light, back)
             when (out) {
                 Outcome.RAN -> {
                     markGood(context, t.model)
@@ -438,6 +458,10 @@ object LiveTalk {
                         return weak(if (back) "The internet connection dropped and I couldn't get back." else "I couldn't connect.")
                     }
                     why = lastError.ifBlank { "Gemini Live didn't accept the connection" }
+                    if (t.tuned && Regex("1007|invalid|unsupported|not supported|unknown name|HTTP 400", RegexOption.IGNORE_CASE).containsMatchIn(why)) {
+                        note("This model doesn't take the settings for better hearing — carrying on without them")
+                        kept.edit().putLong("plain_${t.model}", System.currentTimeMillis()).apply()
+                    }
                     // this model's limit is used up: another setup won't help, another model might
                     if (isLimit(why)) plan.removeAll { it.model == t.model }
                 }
@@ -591,13 +615,14 @@ object LiveTalk {
         fun give(said: String, understood: String, corrects: Boolean? = null) {
             val order = said.ifBlank { understood }.trim()
             if (order.isBlank()) return
-            note("Order to the operator: “${order.take(120)}”")
+            val asked = Orders.best(said, understood)
+            note("Order to the operator: “${asked.take(120)}”" + (if (said.isNotBlank() && understood.isNotBlank() && !Orders.agree(said, understood)) " (the caption said “${said.take(120)}”)" else ""))
             lastOrder = order
             lastSpoken = said.isNotBlank()
             lastOrderAt = System.currentTimeMillis()
             answering = false
             heardAnything = true
-            val item = order to app.conversation.order(persona, said, understood, sure(), corrects)
+            val item = asked to app.conversation.order(persona, said, understood, sure(), corrects)
             orders += item
             tellers += launch {
                 val report = item.second.await()
@@ -608,7 +633,7 @@ object LiveTalk {
                 if (dropped()) note("That was corrected, so its report isn't read out")
                 else if (report.isNotBlank() && report != com.masterchief.v2.conversation.Conversation.STOPPED) {
                     answering = Orders.asksBack(report) || com.masterchief.v2.skills.SkillApproval.awaits(report)
-                    tell(order, report, dropped)
+                    tell(asked, report, dropped)
                 }
                 orders -= item
                 lastActivity = System.currentTimeMillis()
@@ -719,6 +744,7 @@ object LiveTalk {
                     passed = true
                     taking = true
                     wanted = understood
+                    Orders.best(heard, understood).let { if (it.isNotBlank()) ui.user(it) }           // what it really heard, in place of the rough caption
                     if (corrects == true) app.conversation.correct(persona, understood, sure = true).let { if (it.isNotEmpty()) note("Corrected, so dropped: ${it.joinToString("; ").take(160)}") }
                     toolReply(calls, "The operator has it and is starting now. Say only a few words such as \"On it.\" You don't know the result yet: its report will follow.")
                     launch {

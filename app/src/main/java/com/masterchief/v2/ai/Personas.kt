@@ -234,14 +234,14 @@ object Personas {
     """.trimIndent() + operatorProtocol + com.masterchief.v2.conversation.Corrections.RULE + memoryBlock(memory)
 
     /** Added to the operator's instructions when the order was spoken in a live conversation. */
-    fun spokenOrder(p: com.masterchief.v2.conversation.Persona, understood: String): String = """
+    fun spokenOrder(p: com.masterchief.v2.conversation.Persona, otherHearing: String): String = """
 
 
         THIS ORDER WAS SPOKEN in a live voice conversation${if (p == com.masterchief.v2.conversation.Persona.CORTANA) " with Cortana, who will read your report out" else ""}.
-        ${if (understood.isBlank()) "" else "The live voice understood it as: \"" + understood.take(600).replace('\n', ' ') + "\"."}
-        - The latest user message is the transcript. A word or name may be misheard: use the conversation and what's
-          on the phone (contacts, apps) to work out what was meant. If it is in another language it was misheard: go by what the
-          live voice understood or, if that doesn't help, ask them to say it again.
+        $otherHearing
+        - The latest user message is what was heard. A word or name may be misheard: use the conversation and what's
+          on the phone (contacts, apps) to work out what was meant. If it is in another language it was misheard: go by the
+          other hearing if there is one or, if that doesn't help, ask them to say it again.
         - Carry it out now, right to the end, with your tools. Earlier replies in this chat may say it can't be done or
           is already done; ignore them and check for yourself.
         - Don't ask permission for ordinary steps. Ask only if you can't tell who or what is meant, or if a payment

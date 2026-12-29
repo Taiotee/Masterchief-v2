@@ -68,6 +68,31 @@ internal object Orders {
 
     private fun clean(t: String) = t.replace('\u2019', '\'').trim()
 
+    private fun list(t: String) = Regex("[\\p{L}\\p{N}]+").findAll(clean(t).lowercase()).map { it.value }.filter { it !in FILLERS }.toList()
+    private val FILLERS = setOf("um", "uh", "er", "erm", "hmm", "please", "hey", "ok", "okay", "cortana", "chief")
+
+    /**
+     * What was really asked. The live voice listens to the sound itself; the caption is written separately, more roughly, and is where most
+     * misheard words come from. So the order is what the live voice heard ([understood]), unless it's only a summary of a longer [caption].
+     * Not for approvals: those need the user's own words.
+     */
+    fun best(caption: String, understood: String): String {
+        val c = caption.trim(); val u = understood.trim()
+        if (u.isEmpty() || c.isEmpty()) return u.ifEmpty { c }
+        if (Regex("\\b(?:the user|user wants|user asks)\\b", RegexOption.IGNORE_CASE).containsMatchIn(u)) return c
+        return if (list(u).size * 2 < list(c).size) c else u
+    }
+
+    /** Both hearings agree, so the words are certain. */
+    fun agree(a: String, b: String) = list(a).isNotEmpty() && list(a) == list(b)
+
+    /** The other hearing of the same words, for the model that does the job. [order] is the one it was given; "" when they agree. */
+    fun otherHearing(caption: String, understood: String, order: String): String = when {
+        caption.isBlank() || understood.isBlank() || agree(caption, understood) -> ""
+        order == understood.trim() -> "A rough automatic caption of the same words reads: \"${caption.trim().take(600).replace('\n', ' ')}\". It is often wrong; use it only for a detail the message leaves out, such as the wording of a text they dictated."
+        else -> "The live voice understood it as: \"${understood.trim().take(600).replace('\n', ' ')}\". It hears names and words better than the message, which is an automatic caption."
+    }
+
     fun isOrder(said: String) = clean(said).let { ORDER.containsMatchIn(it) || GO_AHEAD.matches(it) }
 
     fun isStop(said: String) = STOP.matches(clean(said))

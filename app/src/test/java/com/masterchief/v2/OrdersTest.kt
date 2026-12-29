@@ -1,6 +1,7 @@
 package com.masterchief.v2
 
 import com.masterchief.v2.voice.Orders
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,6 +47,24 @@ class OrdersTest {
         assertTrue(Orders.same("open chrome and go to bbc", "Open Chrome and go to bbc.com"))
         assertFalse(Orders.same("send Ada a message", "Open Chrome and go to bbc.com"))
         assertFalse("more detail is a new order", Orders.same("message Ada that I'm running late", "message Ada"))
+    }
+
+    @Test fun whatTheVoiceHeardBeatsTheRoughCaption() {
+        assertEquals("Open the Barclays app", Orders.best("open the barkley's up", "Open the Barclays app"))
+        assertEquals("nothing understood", "open chrome", Orders.best(" open chrome ", ""))
+        assertEquals("no caption", "Open Chrome", Orders.best("", "Open Chrome"))
+        val long = "message Ade that I'm running late because the train is stuck outside the station and I'll call when I get in"
+        assertEquals("a summary loses the wording", long, Orders.best(long, "Message Ade about being late"))
+        assertEquals("open chrome", Orders.best("open chrome", "The user wants to open Chrome"))
+        assertEquals("fillers aren't detail", "Open Chrome", Orders.best("um hey Cortana okay please open chrome", "Open Chrome"))
+    }
+
+    @Test fun theOtherHearingIsPassedOnOnlyWhenItDiffers() {
+        assertEquals("", Orders.otherHearing("open chrome", "Open Chrome.", "Open Chrome."))
+        assertEquals("", Orders.otherHearing("open chrome", "", "open chrome"))
+        assertTrue(Orders.otherHearing("message ada", "Message Ade", "Message Ade").contains("caption of the same words reads: \"message ada\""))
+        assertTrue(Orders.otherHearing("a b c d e", "Message Ade", "a b c d e").contains("understood it as: \"Message Ade\""))
+        assertTrue(Orders.agree("Open Chrome, please", "open chrome")); assertFalse(Orders.agree("", "")); assertFalse(Orders.agree("message ada", "message ade"))
     }
 
     @Test fun emptyTalkIsKeptFromTheOperator() {
