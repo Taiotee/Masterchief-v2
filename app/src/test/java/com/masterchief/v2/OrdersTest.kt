@@ -67,6 +67,15 @@ class OrdersTest {
         assertTrue(Orders.agree("Open Chrome, please", "open chrome")); assertFalse(Orders.agree("", "")); assertFalse(Orders.agree("message ada", "message ade"))
     }
 
+    @Test fun sheGoesQuietWhenTheUserTalksOverHer() {
+        val t = com.masterchief.v2.voice.TalkOver()
+        assertFalse("a click", (1..3).any { t.feed(true) }); assertFalse((1..5).any { t.feed(false) })
+        assertTrue("0.2 s of talking", (1..4).map { t.feed(true) }.last())
+        assertTrue("a short pause", (1..10).all { t.feed(false) }); assertFalse("they stopped", (1..8).map { t.feed(false) }.last())
+        assertFalse("a TV that never stops doesn't keep her quiet", (1..100).map { t.feed(true) }.last())
+        (1..16).forEach { t.feed(false) }; assertTrue((1..4).map { t.feed(true) }.last())
+    }
+
     @Test fun emptyTalkIsKeptFromTheOperator() {
         assertTrue(Orders.isEmptyTalk("I can’t operate banking apps."))
         assertFalse(Orders.isEmptyTalk("Mars is the fourth planet."))

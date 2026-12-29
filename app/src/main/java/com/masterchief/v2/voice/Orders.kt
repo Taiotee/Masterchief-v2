@@ -132,3 +132,17 @@ internal object Orders {
         return isOrder(s) || ABOUT_PHONE.containsMatchIn(s) || CLAIM.containsMatchIn(clean(reply))
     }
 }
+
+/**
+ * Is the user talking over her? True from 0.2 s of sound louder than her own echo until 0.8 s after it, one 50 ms piece at a time. Noise that
+ * simply goes on, like a TV, stops counting after 3 s, until there has been a moment of quiet.
+ */
+internal class TalkOver {
+    private var loud = 0; private var rest = 0; private var on = 0
+    fun feed(heard: Boolean): Boolean {
+        if (heard) { loud++; rest = 0 } else { rest++; if (rest > 2) loud = 0; if (rest >= 16) on = 0 }
+        if (on > 0) on++ else if (loud >= 4) on = 1
+        return on in 1..60
+    }
+    fun reset() { loud = 0; rest = 0; on = 0 }
+}
