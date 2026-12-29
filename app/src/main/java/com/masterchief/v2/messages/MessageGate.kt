@@ -48,7 +48,7 @@ object MessageGate {
         c: Context, icon: String, title: String, kind: String, who: String, text: String, key: String,
         why: String? = null, inApp: String? = null, then: String? = null, send: suspend () -> String,
     ): String {
-        val old = waiting().filter { it.key == key || (inApp != null && it.inApp != null) }
+        val old = waiting().filter { it.key == key || (inApp != null && it.inApp != null) || (correcting && it.id !in fresh) }
         old.forEach { Approvals.cancel(c, it.id); drafts.remove(it); fresh.remove(it.id) }
         val id = Approvals.request(c, icon, title, text, send)
         drafts += Draft(id, kind, who, text, why ?: MessageRules.sensitive(text), key, inApp, then?.takeIf { it.isNotBlank() })
@@ -57,7 +57,12 @@ object MessageGate {
     }
 
     /** A new request begins: drafts from one that was cut short are only on their cards now. */
-    fun begin() = fresh.clear()
+    fun begin(correcting: Boolean = false) { fresh.clear(); this.correcting = correcting }
+    /** The request being answered corrects a misheard one: a message drafted now takes the place of the wrong one, whoever that was for. */
+    @Volatile private var correcting = false
+
+    /** The request that was drafting was misheard: what it drafted goes. */
+    fun dropFresh(c: Context) { waiting().filter { it.id in fresh }.forEach { Approvals.cancel(c, it.id); drafts.remove(it) }; fresh.clear() }
 
     /** The read-out for what this answer drafted, or "". */
     fun takeReadOut(): String {

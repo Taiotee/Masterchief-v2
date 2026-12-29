@@ -65,6 +65,18 @@ object Mission {
         if (active) ScreenControl.overlay?.showStep("Stopped — standing down.") {}
     }
 
+    /** Ends only the job that's running, because it was started by misheard words. The orders behind it still count. */
+    fun halt() {
+        stopped = true
+        running.forEach { it.stop() }
+        pending?.complete(false)
+        bio?.complete(false)
+        ScreenControl.overlay?.hide()
+    }
+
+    /** What the job really did that can't be taken back, or "". */
+    fun done(): String = did.joinToString("; ")
+
     private var steps = 0
 
     fun step(text: String) {

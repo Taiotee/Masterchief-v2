@@ -81,6 +81,17 @@ internal object Orders {
         return x.isNotEmpty() && x.intersect(words(order)).size >= 0.7 * x.size
     }
 
+    /**
+     * [u] is only the late transcript of [order], not something new. [spoken]: the order was already in the user's own words, so a
+     * word that isn't in it makes [u] something else, such as the same request with the right name.
+     */
+    fun late(u: String, order: String, spoken: Boolean): Boolean {
+        if (com.masterchief.v2.conversation.Corrections.marked(u)) return false
+        if (!spoken) return same(u, order)
+        fun words(t: String) = Regex("[\\p{L}\\p{N}]+").findAll(t.lowercase()).map { it.value }.toSet()
+        return words(u).let { it.isNotEmpty() && words(order).containsAll(it) }
+    }
+
     /** A live answer that shouldn't influence the model doing the job: "I can't do that", or a "done" that wasn't. */
     fun isEmptyTalk(reply: String) = clean(reply).let { REFUSAL.containsMatchIn(it) || CLAIM.containsMatchIn(it) }
 

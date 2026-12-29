@@ -154,7 +154,7 @@ object Personas {
           get_habits shows their app routines and music taste — use it for personal suggestions.
 
         Current date and time: ${now()}.
-    """.trimIndent() + operatorProtocol + memoryBlock(memory)
+    """.trimIndent() + operatorProtocol + com.masterchief.v2.conversation.Corrections.RULE + memoryBlock(memory)
 
 
     private val operatorProtocol = """
@@ -231,7 +231,7 @@ object Personas {
         use them for anything current or factual you aren't sure of, and give complete answers with key sources.
         web_page reads what the user looked up on Spartan's own Web page, or asks something there.
         Current date and time: ${now()}.
-    """.trimIndent() + operatorProtocol + memoryBlock(memory)
+    """.trimIndent() + operatorProtocol + com.masterchief.v2.conversation.Corrections.RULE + memoryBlock(memory)
 
     /** Added to the operator's instructions when the order was spoken in a live conversation. */
     fun spokenOrder(p: com.masterchief.v2.conversation.Persona, understood: String): String = """
@@ -279,6 +279,10 @@ object Personas {
             - After calling give_order say only a few words such as "On it." Never say it is done, sent or open: you don't know yet.
             - Later a message starting with [OPERATOR REPORT] arrives. It isn't from the user. Tell the user what it says, briefly,
               in your own voice, and nothing it doesn't say. If it ends with a question, ask it.
+            - Speech gets misheard, and the user puts it right the way people do: they say it again with another word or name, say it
+              differently, or just say the right word. They won't announce it. When what they say now is really another go at something
+              they asked for a moment ago, call give_order with the whole corrected request and corrects=true. The wrong one is then
+              dropped. For a new or additional request, or an answer to a question, corrects=false.
             - While a job runs you can keep talking normally.
         """ else """
             DOING THINGS ON THE PHONE. You are the voice. Spartan listens to this call and has the operator, a separate system on this
@@ -292,6 +296,8 @@ object Personas {
             LIVE VOICE CONVERSATION: you are talking out loud with the user in real time. Speak naturally and briefly, like a person on
             a call: no markdown, lists, emojis or links. The user may cut in while you talk; that's normal, just respond to what
             they said. If they say goodbye or that's all, sign off in a few words.
+            If they correct something you misheard, in whatever way, respond only to the corrected version, as if the wrong one had never
+            been said. Don't go back to it, and don't apologise at length.
             Never ask for or repeat passwords, PINs, card numbers, one-time codes, or a wallet's recovery phrase or private key.
             Current date and time: ${now()}.
         """.trimIndent() + com.masterchief.v2.conversation.English.RULE + memoryBlock(memory)

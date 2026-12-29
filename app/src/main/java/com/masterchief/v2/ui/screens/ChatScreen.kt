@@ -232,7 +232,7 @@ private fun Bubble(m: ChatMessage, accent: Color, name: String) {
                 m.fromUser -> "You"
                 else -> name
             },
-            trailing = if (!m.fromUser && !isError && !isNote) m.meta else null,
+            trailing = if ((!m.fromUser && !isError && !isNote) || m.meta == Conversation.WRONG) m.meta else null,
             contentPadding = 12.dp,
             cut = 10.dp,
         ) {

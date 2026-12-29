@@ -81,8 +81,13 @@ object LiveTalk {
                     put("type", "string")
                     put("description", "What the user wants, complete and in their words, with names and details from the conversation")
                 })
+                put("corrects", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "true if this replaces something they asked for a moment ago that was misheard or that they have changed: said again with another word " +
+                        "or name, said differently, or only the right word given. People rarely announce it: judge by the sense. false for a new or additional request, or an answer")
+                })
             })
-            put("required", buildJsonArray { add(JsonPrimitive("order")) })
+            put("required", buildJsonArray { add(JsonPrimitive("order")); add(JsonPrimitive("corrects")) })
         },
         "operator"
     )
@@ -534,8 +539,10 @@ object LiveTalk {
         var passed = false                // this turn's words went to the operator
         var taking = false                // …but their transcript is still arriving
         var takenAt = 0L
+        var wanted = ""                   // how Gemini understood the order being passed on
         var lastOrder = ""
         var lastOrderAt = 0L
+        var lastSpoken = false            // it was in the user's own words, not only Gemini's
         var relaying = false              // the answer being spoken is an operator's report
         var gotVoice = false
         var answering = false             // the user's next words answer a question about an order
@@ -558,7 +565,7 @@ object LiveTalk {
         )
 
         /** Has her tell the user how an order went, once she and the user have finished what they're saying. */
-        suspend fun tell(order: String, report: String): Unit = telling.withLock {
+        suspend fun tell(order: String, report: String, dropped: () -> Boolean): Unit = telling.withLock {
             val text = "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
                 (if (com.masterchief.v2.skills.SkillApproval.isReadBack(report) || com.masterchief.v2.messages.MessageGate.isReadOut(report)) "Read all of it to the user now, WORD FOR WORD, leaving nothing out, and end with its question if it has one: they must hear all of it before approving."
                 else "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it.")
@@ -566,6 +573,7 @@ object LiveTalk {
                 withTimeoutOrNull(12_000) {
                     while (out.playing || replyStarted > 0 || System.currentTimeMillis() - lastWords < 700) delay(100)
                 }
+                if (dropped()) return@withLock           // put right while it waited its turn: nobody wants to hear it any more
                 gotVoice = false
                 relaying = true
                 if (!say(text, asTurn)) { relaying = false; return@withLock }
@@ -580,23 +588,27 @@ object LiveTalk {
         }
 
         /** Sends the user's words to the operator's model, exactly like a typed message, and reports back when it's done. */
-        fun give(said: String, understood: String) {
+        fun give(said: String, understood: String, corrects: Boolean? = null) {
             val order = said.ifBlank { understood }.trim()
             if (order.isBlank()) return
             note("Order to the operator: “${order.take(120)}”")
             lastOrder = order
+            lastSpoken = said.isNotBlank()
             lastOrderAt = System.currentTimeMillis()
             answering = false
             heardAnything = true
-            val item = order to app.conversation.order(persona, said, understood, sure())
+            val item = order to app.conversation.order(persona, said, understood, sure(), corrects)
             orders += item
             tellers += launch {
                 val report = item.second.await()
                 note("Operator: ${report.replace('\n', ' ').take(160)}")
                 // nothing to say: it was stopped, or a later report covers it
-                if (report.isNotBlank() && report != com.masterchief.v2.conversation.Conversation.STOPPED) {
+                val late = report.startsWith(com.masterchief.v2.conversation.Conversation.TOO_LATE)
+                val dropped = { !late && app.conversation.wrong(item.second) }
+                if (dropped()) note("That was corrected, so its report isn't read out")
+                else if (report.isNotBlank() && report != com.masterchief.v2.conversation.Conversation.STOPPED) {
                     answering = Orders.asksBack(report) || com.masterchief.v2.skills.SkillApproval.awaits(report)
-                    tell(order, report)
+                    tell(order, report, dropped)
                 }
                 orders -= item
                 lastActivity = System.currentTimeMillis()
@@ -636,12 +648,15 @@ object LiveTalk {
                 }
                 val bye = BargeIn.isGoodbye(u)
                 // the transcript of an order can turn up late, after it was passed on: not a second order
-                if (orders.isNotEmpty() && !answering && System.currentTimeMillis() - lastOrderAt < 15_000 && Orders.same(u, lastOrder) &&
+                if (orders.isNotEmpty() && !answering && System.currentTimeMillis() - lastOrderAt < 15_000 && Orders.late(u, lastOrder, lastSpoken) &&
                     !com.masterchief.v2.skills.SkillRules.soundsLikeApproval(u)) return
                 // "yes", "no" or "read it again" to a message that was read out is Spartan's to deal with, never Gemini's
                 val aboutMessage = (answering || Orders.isStop(u)) && com.masterchief.v2.messages.MessageGate.answeredBy(u)
+                val fixing = !aboutMessage && !bye && !Orders.isStop(u) &&
+                    (app.conversation.owed || (app.conversation.unfinished > 0 && com.masterchief.v2.conversation.Corrections.marked(u)))
+                if (fixing) app.conversation.correct(persona, u, sure = true)
                 val aboutSkill = com.masterchief.v2.skills.SkillApproval.answeredBy(app, u)
-                if (aboutMessage || aboutSkill || (finished && !bye && Orders.missed(u, r, answering))) {
+                if (aboutMessage || aboutSkill || (finished && !bye && (Orders.missed(u, r, answering) || (fixing && !Orders.asksBack(r))))) {
                     note("Gemini didn't pass that on (it said “${r.take(80)}”), so Spartan did")
                     give(u, "")
                     return
@@ -674,6 +689,9 @@ object LiveTalk {
         fun onOrder(calls: List<JsonObject>) {
             val understood = calls.mapNotNull { c -> (c["args"] as? JsonObject)?.let { it.str("order") ?: it.values.firstNotNullOfOrNull { v -> (v as? JsonPrimitive)?.contentOrNull } } }
                 .joinToString("; then ")
+            // the live voice heard that this puts right something misheard: the wrong job stops now, not when its turn is over
+            val verdict = calls.mapNotNull { c -> ((c["args"] as? JsonObject)?.get("corrects") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() }
+            val corrects = if (verdict.isEmpty()) null else verdict.any { it }
             val now = System.currentTimeMillis()
             val heard = userBuf.toString().trim()
             when {
@@ -686,14 +704,22 @@ object LiveTalk {
                     stopJob()
                     toolReply(calls, "The job is being stopped. Say so in a few words.")
                 }
+                // put right before the first version had even been passed on
+                taking && corrects == true -> {
+                    passed = true
+                    wanted = understood
+                    toolReply(calls, "The operator has the corrected request. Say only a few words such as \"On it.\" Don't mention the wrong one.")
+                }
                 // a second call for the same words: the operator already has all of them
-                taking || (heard.isBlank() && orders.isNotEmpty() && now - lastOrderAt < 10_000) -> {
+                taking || (corrects != true && heard.isBlank() && orders.isNotEmpty() && now - lastOrderAt < 10_000) -> {
                     passed = true
                     toolReply(calls, "The operator already has the user's full request. Say nothing more about it until the report arrives.")
                 }
                 else -> {
                     passed = true
                     taking = true
+                    wanted = understood
+                    if (corrects == true) app.conversation.correct(persona, understood, sure = true).let { if (it.isNotEmpty()) note("Corrected, so dropped: ${it.joinToString("; ").take(160)}") }
                     toolReply(calls, "The operator has it and is starting now. Say only a few words such as \"On it.\" You don't know the result yet: its report will follow.")
                     launch {
                         // the last words of the transcript can arrive just after the call
@@ -705,7 +731,7 @@ object LiveTalk {
                         userBuf.append(nextUser); nextUser.setLength(0)
                         taking = false
                         takenAt = System.currentTimeMillis()
-                        give(said, understood)
+                        give(said, wanted, corrects)
                     }
                 }
             }
@@ -780,6 +806,10 @@ object LiveTalk {
                             else -> { userBuf.append(it); ui.user(userBuf.toString().trim()) }
                         }
                         lastWords = now
+                        // "No, I said…": the wrong job stops while they're still talking
+                        if (!taking && app.conversation.unfinished == 1) (if (nextUser.isNotBlank()) nextUser else userBuf).toString().let { w ->
+                            if (com.masterchief.v2.conversation.Corrections.marked(w) && app.conversation.correct(persona, w, sure = true).isNotEmpty()) note("Corrected while talking, so the job was dropped")
+                        }
                         if (English.asked(userBuf.toString()) || English.asked(nextUser.toString())) otherUntil = now + 120_000
                     }
                     (sc["outputTranscription"] as? JsonObject)?.str("text")?.let {
