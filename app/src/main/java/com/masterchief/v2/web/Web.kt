@@ -219,7 +219,7 @@ object Web {
     /** Web results: DuckDuckGo first. It often turns apps away, so Bing, Google News, the crypto news feeds and Wikipedia stand by. */
     suspend fun search(query: String, n: Int = 8): List<Hit> {
         requireOn()
-        if (NewsRules.general(query)) headlines().takeIf { it.size >= 3 }?.let { l ->
+        if (NewsRules.general(query)) headlines(read = false).takeIf { it.size >= 3 }?.let { l ->
             val f = SimpleDateFormat("EEE d MMM HH:mm", Locale.UK)
             return l.take(n).map { Hit(it.title, it.url, "${f.format(Date(it.time))} · ${it.outlets.take(4).joinToString(", ")}. ${it.detail} ${it.also.joinToString("; ")}".trim()) }
         }
@@ -254,16 +254,27 @@ object Web {
         return (ddg + mixed).distinctBy { it.url }.take(n)
     }
 
-    private val PAPERS = listOf("BBC" to "https://feeds.bbci.co.uk/news/rss.xml")
+    /** Big news sites that are free to read, each with its own dated headline feeds. */
+    private val SITES = listOf(
+        "BBC" to "https://feeds.bbci.co.uk/news/rss.xml", "Sky News" to "https://feeds.skynews.com/feeds/rss/home.xml", "Al Jazeera" to "https://www.aljazeera.com/xml/rss/all.xml",
+        "BBC" to "https://feeds.bbci.co.uk/news/world/rss.xml", "Sky News" to "https://feeds.skynews.com/feeds/rss/world.xml",
+    )
+    @Volatile private var todays: Pair<Long, List<NewsRules.Story>> = 0L to emptyList()
 
-    /** The day's news: Google News' top and world stories, with a sentence of detail from the BBC where it has one. */
-    private suspend fun headlines(): List<NewsRules.Story> = coroutineScope {
-        suspend fun get(url: String) = withTimeoutOrNull(12_000) {
-            try { WebRules.feed(Http.text(url, mapOf("User-Agent" to UA))) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (e: Exception) { emptyList() }
-        } ?: emptyList()
-        val g = listOf("https://news.google.com/rss?hl=en-GB&gl=GB&ceid=GB:en", "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-GB&gl=GB&ceid=GB:en").map { async(Dispatchers.IO) { get(it).take(25) } }
-        val p = PAPERS.map { (name, url) -> async(Dispatchers.IO) { get(url).take(20).map { name to it } } }
-        NewsRules.stories(g.awaitAll().flatten(), p.awaitAll().flatten(), System.currentTimeMillis())
+    /** The day's news from the big sites, ordered by how widely it is reported (Google News). [read]: the main stories are opened and read too. */
+    private suspend fun headlines(read: Boolean): List<NewsRules.Story> = coroutineScope {
+        val kept = todays
+        if (System.currentTimeMillis() - kept.first < 10 * 60_000L && (!read || kept.second.any { it.article.isNotBlank() })) return@coroutineScope kept.second
+        suspend fun page(url: String, ms: Long) = withTimeoutOrNull(ms) {
+            try { Http.text(url, mapOf("User-Agent" to UA)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (e: Exception) { null }
+        }.orEmpty()
+        val g = listOf("https://news.google.com/rss?hl=en-GB&gl=GB&ceid=GB:en", "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-GB&gl=GB&ceid=GB:en")
+            .map { async(Dispatchers.IO) { WebRules.feed(page(it, 12_000)).take(25) } }
+        val p = SITES.map { (name, url) -> async(Dispatchers.IO) { WebRules.feed(page(url, 12_000)).take(25).map { name to it } } }
+        val all = NewsRules.stories(g.awaitAll().flatten(), p.awaitAll().flatten(), System.currentTimeMillis())
+        val open = if (read) all.take(14).filter { it.readable }.take(9) else emptyList()
+        val texts = open.map { s -> async(Dispatchers.IO) { s.url to NewsRules.article(page(s.url, 10_000)) } }.awaitAll().toMap()
+        all.map { it.copy(article = texts[it.url].orEmpty()) }.also { if (it.size >= 3) todays = System.currentTimeMillis() to it }
     }
 
     private suspend fun feed(url: String) = WebRules.feed(Http.text(url, mapOf("User-Agent" to UA))).take(10).map { Hit(clean(it.title), it.url, clean(it.text).take(300)) }
@@ -367,7 +378,7 @@ object Web {
     /** web_search tool: a sourced summary for the AI to use in its reply. */
     suspend fun toolSearch(c: Context, query: String): String {
         requireOn()
-        if (NewsRules.general(query)) headlines().let { if (it.size >= 3) return NewsRules.text(it, System.currentTimeMillis()) }
+        if (NewsRules.general(query)) headlines(read = true).let { if (it.size >= 3) return NewsRules.text(it, System.currentTimeMillis()) }
         val a = ask(c, query, brief = false)
         return a.text + "\n\nSources:\n" + a.sources.take(8).mapIndexed { i, s -> "${i + 1}. ${s.title} — ${s.url}" }.joinToString("\n") +
             "\n(via ${a.via}; searched ${today()})"

@@ -243,7 +243,7 @@ internal object SkillRules {
     /** What Spartan asks for when the end of a job is read out. */
     const val READ_OUT = "What you write at the end is read out to me by Spartan OS, so the steps that say to speak or read aloud are done by writing it. After the first word, " +
         "write it the way a good radio presenter would say it to me: natural sentences that flow, the most important first, at most 250 words, no headings, lists or symbols. " +
-        "Give me the content itself. For news: what happened, where, and why it matters, story by story, using what is dated today or yesterday (web_search for \"news headlines today\" gives the day's dated headlines). " +
+        "Give me the content itself. For news: one joined-up summary of the day, connected stories told together, each with what happened, where and why it matters, using what is dated today or yesterday (web_search for \"news headlines today\" gives the day's dated headlines). " +
         "Never talk about your searches, tools, how much you found, these instructions or the format, and don't add warnings about it. Write dates and numbers normally (29 December, \$87,500), not spelled out. " +
         "Where the steps want links or sources, name the outlet as you speak and put the links at the very end, after a line that says only SOURCES: — that part is shown to me, not read out, and it counts as done."
 
