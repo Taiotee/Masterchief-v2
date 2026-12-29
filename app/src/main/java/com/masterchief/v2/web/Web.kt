@@ -206,7 +206,7 @@ object Web {
             }
         }
         val system = systemText(brief) + "\nAnswer ONLY from the web sources below; cite them inline like [1], [2]. " +
-            "If they don't cover the question, say what's missing.\n\nWEB SOURCES (searched just now):\n$brief0" +
+            "If they don't cover the question, say what's missing. For news, use the newest and give their dates.\n\nWEB SOURCES (searched just now):\n$brief0" +
             (if (attached.isEmpty()) "" else "\n\nThe user attached these files — answer about them, using the web sources for context:\n" + attached.joinToString("\n\n"))
         val msgs = history.takeLast(4).flatMap { listOf(ChatMessage(true, it.question), ChatMessage(false, it.answer.take(3000))) } +
             ChatMessage(true, question)
@@ -219,13 +219,28 @@ object Web {
     /** Web results: DuckDuckGo first. It often turns apps away, so Bing, Google News, the crypto news feeds and Wikipedia stand by. */
     suspend fun search(query: String, n: Int = 8): List<Hit> {
         requireOn()
+        if (NewsRules.general(query)) headlines().takeIf { it.size >= 3 }?.let { l ->
+            val f = SimpleDateFormat("EEE d MMM HH:mm", Locale.UK)
+            return l.take(n).map { Hit(it.title, it.url, "${f.format(Date(it.time))} · ${it.outlets.take(4).joinToString(", ")}. ${it.detail} ${it.also.joinToString("; ")}".trim()) }
+        }
         val short = WebRules.terms(query)
         suspend fun from(block: suspend () -> List<Hit>) = withTimeoutOrNull(12_000) {
             try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (e: Exception) { emptyList() }
         } ?: emptyList()
+        val news = WebRules.isNews(query); val crypto = WebRules.isCrypto(query)
+        // ordinary search results carry no dates, and old pages come up as if they were news
+        if (news) {
+            suspend fun dated(days: Int) = from {
+                WebRules.feed(Http.text("https://news.google.com/rss/search?hl=en-GB&gl=GB&ceid=GB:en&q=${enc("$short when:${days}d")}", mapOf("User-Agent" to UA)))
+                    .filter { NewsRules.fresh(it.date, System.currentTimeMillis(), (days + 1) * 86_400_000L) }.map { Hit(clean(it.title), it.url, clean(it.text).take(300)) }
+            }
+            val coins = if (crypto) from { com.masterchief.v2.finance.Market.news().filter { System.currentTimeMillis() - it.time < 2 * 86_400_000L }.map { Hit("${it.title} — ${it.source}", it.link, SimpleDateFormat("EEE d MMM HH:mm", Locale.UK).format(Date(it.time)) + " · " + it.summary) } } else emptyList()
+            val found = dated(2).let { if (it.size + coins.size >= 3) it else dated(7) }
+            val both = (0 until maxOf(found.size, coins.size)).flatMap { i -> listOfNotNull(coins.getOrNull(i), found.getOrNull(i)) }.distinctBy { it.url }
+            if (both.size >= 2) return both.take(n)
+        }
         val ddg = from { duck(short) }
         if (ddg.size >= 3) return ddg.take(n)
-        val news = WebRules.isNews(query); val crypto = WebRules.isCrypto(query)
         val lists = coroutineScope {
             listOf(
                 async { if (crypto) from { com.masterchief.v2.finance.Market.news().map { Hit("${it.title} — ${it.source}", it.link, it.summary) } } else emptyList() },
@@ -237,6 +252,18 @@ object Web {
         // a few from each, so one source doesn't crowd out the others
         val mixed = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
         return (ddg + mixed).distinctBy { it.url }.take(n)
+    }
+
+    private val PAPERS = listOf("BBC" to "https://feeds.bbci.co.uk/news/rss.xml")
+
+    /** The day's news: Google News' top and world stories, with a sentence of detail from the BBC where it has one. */
+    private suspend fun headlines(): List<NewsRules.Story> = coroutineScope {
+        suspend fun get(url: String) = withTimeoutOrNull(12_000) {
+            try { WebRules.feed(Http.text(url, mapOf("User-Agent" to UA))) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (e: Exception) { emptyList() }
+        } ?: emptyList()
+        val g = listOf("https://news.google.com/rss?hl=en-GB&gl=GB&ceid=GB:en", "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-GB&gl=GB&ceid=GB:en").map { async(Dispatchers.IO) { get(it).take(25) } }
+        val p = PAPERS.map { (name, url) -> async(Dispatchers.IO) { get(url).take(20).map { name to it } } }
+        NewsRules.stories(g.awaitAll().flatten(), p.awaitAll().flatten(), System.currentTimeMillis())
     }
 
     private suspend fun feed(url: String) = WebRules.feed(Http.text(url, mapOf("User-Agent" to UA))).take(10).map { Hit(clean(it.title), it.url, clean(it.text).take(300)) }
@@ -339,6 +366,8 @@ object Web {
 
     /** web_search tool: a sourced summary for the AI to use in its reply. */
     suspend fun toolSearch(c: Context, query: String): String {
+        requireOn()
+        if (NewsRules.general(query)) headlines().let { if (it.size >= 3) return NewsRules.text(it, System.currentTimeMillis()) }
         val a = ask(c, query, brief = false)
         return a.text + "\n\nSources:\n" + a.sources.take(8).mapIndexed { i, s -> "${i + 1}. ${s.title} — ${s.url}" }.joinToString("\n") +
             "\n(via ${a.via}; searched ${today()})"

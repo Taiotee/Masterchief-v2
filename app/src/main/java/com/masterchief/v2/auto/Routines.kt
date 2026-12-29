@@ -102,7 +102,11 @@ object Routines {
         val why = try {
             val am = app.getSystemService(android.media.AudioManager::class.java)
             val nm = app.getSystemService(NotificationManager::class.java)
-            if (!Pocket.maySpeak(app, asked = true)) "the phone seemed to be in a pocket or bag, so it vibrated instead."
+            // never over a phone call, or a conversation with Cortana or Chief
+            fun talking() = am.mode != android.media.AudioManager.MODE_NORMAL
+            if (talking()) kotlinx.coroutines.withTimeoutOrNull(90_000) { while (talking()) kotlinx.coroutines.delay(2_000) }
+            if (talking()) "you were on a call."
+            else if (!Pocket.maySpeak(app, asked = true)) "the phone seemed to be in a pocket or bag, so it vibrated instead."
             else {
                 val before = app.voice.played
                 WakeWord.pausedWhile { app.voice.speak(p, text, app.settings.current().voice) }

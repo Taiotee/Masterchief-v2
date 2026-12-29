@@ -52,13 +52,13 @@ internal object WebRules {
     /** The service says this key has had its share for now. */
     fun usedUp(error: String?) = error != null && Regex("\\b429\\b|quota|exhausted|rate.?limit", RegexOption.IGNORE_CASE).containsMatchIn(error)
 
-    data class Item(val title: String, val url: String, val text: String)
+    data class Item(val title: String, val url: String, val text: String, val date: String = "", val body: String = "")
     /** The entries of a news or search feed. */
     fun feed(xml: String): List<Item> = Regex("<item\\b[^>]*>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
         fun tag(n: String) = Regex("<$n\\b[^>]*>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(m.groupValues[1])?.groupValues?.get(1)
             ?.replace("<![CDATA[", "")?.replace("]]>", "")?.trim().orEmpty()
         val url = tag("link").replace("&amp;", "&")
         if (tag("title").isBlank() || !url.startsWith("http")) null
-        else Item(tag("title"), url, listOf(tag("pubDate"), tag("description").replace("&lt;", "<").replace("&gt;", ">")).filter { it.isNotBlank() }.joinToString(" · "))
+        else Item(tag("title"), url, listOf(tag("pubDate"), tag("description").replace("&lt;", "<").replace("&gt;", ">")).filter { it.isNotBlank() }.joinToString(" · "), tag("pubDate"), tag("description"))
     }.toList()
 }
