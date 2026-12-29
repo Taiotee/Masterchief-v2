@@ -382,18 +382,29 @@ object VoicePrint {
      * Records one phrase: waits for speech, keeps going until you stop talking (or [maxMs]), then
      * works out its voice vector from the whole clip. The caller must pause the wake word first.
      */
-    @SuppressLint("MissingPermission")
     suspend fun capture(context: Context, maxMs: Long = 6000, onLevel: (Float) -> Unit = {}): Capture = withContext(Dispatchers.IO) {
+        val (clip, problem) = record(context, maxMs, onLevel = onLevel)
+        if (clip == null) return@withContext Capture.Failed(problem)
+        val vec = embed(context, clip, clip.size) ?: return@withContext Capture.Failed("Too short or too quiet — say the whole phrase clearly")
+        val text = runCatching { phrase(context, clip) }.getOrDefault("")
+        Capture.Ok(text, vec, WakeWord.personaIn(text))
+    }
+
+    /** The sound of one phrase, or null and why not. [quiet]: how many tenths of a second of silence end it. */
+    @SuppressLint("MissingPermission")
+    suspend fun record(
+        context: Context, maxMs: Long, quiet: Int = 8, source: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION, onLevel: (Float) -> Unit = {},
+    ): Pair<ShortArray?, String> = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-            return@withContext Capture.Failed("Microphone permission is off")
+            return@withContext null to ("Microphone permission is off")
         val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 8192))
+        val ar = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 8192))
         val chunks = mutableListOf<ShortArray>()
         var startChunk = -1
         var lastLoud = -1
         var loudCount = 0
         try {
-            if (ar.state != AudioRecord.STATE_INITIALIZED) return@withContext Capture.Failed("Microphone is busy — close other apps using it")
+            if (ar.state != AudioRecord.STATE_INITIALIZED) return@withContext null to ("Microphone is busy — close other apps using it")
             ar.startRecording()
             val end = System.currentTimeMillis() + maxMs
             var noise = 0.0
@@ -414,26 +425,24 @@ object VoicePrint {
                 if (rms > threshold) {
                     if (startChunk < 0) startChunk = idx
                     lastLoud = idx; loudCount++
-                } else if (startChunk >= 0 && idx - lastLoud >= 8) break   // 0.8 s of quiet after speaking
+                } else if (startChunk >= 0 && idx - lastLoud >= quiet) break   // quiet after speaking
             }
         } catch (e: Exception) {
-            return@withContext Capture.Failed(e.message ?: "Recording failed")
+            return@withContext null to (e.message ?: "Recording failed")
         } finally {
             runCatching { ar.stop() }
             ar.release()
         }
         onLevel(0f)
-        if (startChunk < 0) return@withContext Capture.Failed("Didn't hear you — speak a little louder, about a hand's length from the phone")
-        if (loudCount < 3) return@withContext Capture.Failed("Too short — say the whole phrase, a bit slower")
+        if (startChunk < 0) return@withContext null to ("Didn't hear you — speak a little louder, about a hand's length from the phone")
+        if (loudCount < 3) return@withContext null to ("Too short — say the whole phrase, a bit slower")
         val from = maxOf(0, startChunk - 3)
         val to = minOf(chunks.size, lastLoud + 4)
         val parts = chunks.subList(from, to)
         val clip = ShortArray(parts.sumOf { it.size })
         var o = 0
         parts.forEach { c -> c.copyInto(clip, o); o += c.size }
-        val vec = embed(context, clip, clip.size) ?: return@withContext Capture.Failed("Too short or too quiet — say the whole phrase clearly")
-        val text = runCatching { phrase(context, clip) }.getOrDefault("")
-        Capture.Ok(text, vec, WakeWord.personaIn(text))
+        clip to ""
     }
 
     /** Cuts a clip down to the stretch with speech in it (as enrolment does), so room noise doesn't count. */

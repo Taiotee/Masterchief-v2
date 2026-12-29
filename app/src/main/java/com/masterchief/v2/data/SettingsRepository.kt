@@ -54,6 +54,8 @@ data class SecuritySettings(
     val voiceLock: Boolean = false,
     /** 0 = relaxed … 1 = strict. */
     val voiceStrictness: Float = 0.5f,
+    /** After waking, only the user's voice is listened to (once it has been recorded for this). */
+    val voiceTalk: Boolean = true,
 )
 
 data class VoiceSettings(
@@ -143,6 +145,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         val secApprove = booleanPreferencesKey("sec_approve_bio")
         val secVoiceLock = booleanPreferencesKey("sec_voice_lock")
         val secVoiceStrict = floatPreferencesKey("sec_voice_strict")
+        val secVoiceTalk = booleanPreferencesKey("sec_voice_talk")
     }
 
     val settings: Flow<SpartanSettings> = context.dataStore.data.map { it.toSettings() }
@@ -175,6 +178,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
             approveWithBiometric = this[Keys.secApprove] ?: true,
             voiceLock = this[Keys.secVoiceLock] ?: false,
             voiceStrictness = this[Keys.secVoiceStrict] ?: 0.5f,
+            voiceTalk = this[Keys.secVoiceTalk] ?: true,
         ),
         voice = VoiceSettings().let { d ->
             VoiceSettings(
@@ -285,6 +289,7 @@ class SettingsRepository(private val context: Context, private val secure: Secur
         it[Keys.secApprove] = sec.approveWithBiometric
         it[Keys.secVoiceLock] = sec.voiceLock
         it[Keys.secVoiceStrict] = sec.voiceStrictness
+        it[Keys.secVoiceTalk] = sec.voiceTalk
     }
 
     suspend fun setImportantEmailAlerts(on: Boolean) = context.dataStore.edit { it[Keys.mailAlerts] = on }

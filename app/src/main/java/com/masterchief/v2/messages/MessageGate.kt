@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import com.masterchief.v2.actions.Approvals
 import com.masterchief.v2.messages.MessageRules.Decision
+import com.masterchief.v2.voice.VoiceRules
 
 /**
  * Nothing is sent in the user's name until they've heard it and said so. The AI can only draft: Spartan reads the real
@@ -94,7 +95,7 @@ object MessageGate {
     class Answer(val reply: String, val then: String?)
 
     /** Spartan's answer if [said] is about the waiting message, or null to carry on as normal. */
-    suspend fun handle(c: Context, said: String, lastSaid: String): Answer? {
+    suspend fun handle(c: Context, said: String, lastSaid: String, sure: Boolean = true): Answer? {
         val all = waiting()
         val d = all.firstOrNull { it.id == current } ?: all.firstOrNull() ?: return null
         val justAsked = d.id == current && isReadOut(lastSaid) && System.currentTimeMillis() - askedAt < FRESH_MS
@@ -103,6 +104,11 @@ object MessageGate {
         if (what == Decision.SEND && c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
             askedAt = System.currentTimeMillis()
             prompt = "Unlock your phone first, then tell me again. I don't send messages while it's locked."
+            return Answer(prompt, null)
+        }
+        if (what == Decision.SEND && !sure) {
+            askedAt = System.currentTimeMillis()
+            prompt = "I need to be sure it's you before I send that. Say a full sentence, like: ${VoiceRules.SURE_SEND} Or tap Send in the chat."
             return Answer(prompt, null)
         }
         val rest = all - d

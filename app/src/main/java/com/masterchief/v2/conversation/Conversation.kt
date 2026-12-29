@@ -146,9 +146,10 @@ class Conversation(
      * false = never (the caller speaks it), null = follow the "Speak replies" setting.
      * [byUser]: the user typed or said exactly this. Only then can it approve a skill; anything prepared by the app,
      * another app or a notification can't.
+     * [sure]: false if it was spoken and may not have been the user: it can ask, but not approve.
      * Returns the reply text, or the error message.
      */
-    suspend fun ask(p: Persona, text: String, speak: Boolean?, byUser: Boolean = false): String {
+    suspend fun ask(p: Persona, text: String, speak: Boolean?, byUser: Boolean = false, sure: Boolean = true): String {
         val clean = text.trim()
         val f = flows.getValue(p)
         if (byUser && Orders.isStop(clean) && working()) {
@@ -158,7 +159,7 @@ class Conversation(
         }
         if (clean.isEmpty() || f.value.busy) return ""
         if (byUser && p == Persona.CORTANA) com.masterchief.v2.memory.Care.heard(appContext, recent(p, 1).lastOrNull())
-        val own = own(p, clean, byUser) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Own(talk(p, clean) ?: Offline.refuse(clean).also { say(p, clean, it) }) else null
+        val own = own(p, clean, byUser, sure) ?: if (byUser && !NetHealth.online(appContext) && noAi(p)) Own(talk(p, clean) ?: Offline.refuse(clean).also { say(p, clean, it) }) else null
         val (reply, ok) = own?.reply?.let { r -> Outcome(own?.then?.let { "$r " + carryOn(p, it, null).text } ?: r, true) }
             ?: answer(p, own?.instead ?: clean, null, teach = byUser && own == null)
         if (!ok) return reply
@@ -235,7 +236,7 @@ class Conversation(
      *
      * An order is wanted now: one that can't start soon is dropped and the user asked, never run later by surprise.
      */
-    fun order(p: Persona, said: String, understood: String): Deferred<String> {
+    fun order(p: Persona, said: String, understood: String, sure: Boolean = true): Deferred<String> {
         val item = Waiting(said.ifBlank { understood }.trim())
         if (Orders.isStop(item.text) && working()) {
             Mission.stop()
@@ -246,7 +247,7 @@ class Conversation(
         queue += item
         return scope.async {
             try {
-                orders.withLock { runOrder(p, item, said.trim(), understood.trim()) }
+                orders.withLock { runOrder(p, item, said.trim(), understood.trim(), sure) }
             } finally {
                 queue -= item
                 if (queue.isEmpty()) askMissed()
@@ -254,14 +255,14 @@ class Conversation(
         }
     }
 
-    private suspend fun runOrder(p: Persona, item: Waiting, heard: String, understood: String): String {
+    private suspend fun runOrder(p: Persona, item: Waiting, heard: String, understood: String, sure: Boolean): String {
         if (item.calledOff) return ""
         val free = withTimeoutOrNull(OrderQueue.MOST_MS) { flows.getValue(p).first { !it.busy } } != null
         if (item.calledOff) return ""
         if (!free || !OrderQueue.stillWanted(System.currentTimeMillis() - item.since, troubleAt > item.since)) return giveUp(p, item, offline = !online())
         // no transcript: only Gemini's rewording, which is good enough for an order but not for an approval
         if (heard.isBlank()) (MessageGate.unheard(understood)?.also { say(p, "", it) } ?: com.masterchief.v2.skills.SkillApproval.unheard(understood))?.let { return it }
-        val own = own(p, heard, byUser = heard.isNotBlank())
+        val own = own(p, heard, byUser = heard.isNotBlank(), sure)
         own?.reply?.let { r -> return own?.then?.let { "$r " + carryOn(p, it, "").text } ?: r }
         own?.instead?.let { item.text = it }
         if (!online()) return giveUp(p, item, offline = true)
@@ -336,7 +337,7 @@ class Conversation(
     }
 
     /** The user's own words answering Spartan itself (approving a skill, dropped orders) are dealt with here, before any AI sees them. */
-    private suspend fun own(p: Persona, text: String, byUser: Boolean): Own? {
+    private suspend fun own(p: Persona, text: String, byUser: Boolean, sure: Boolean): Own? {
         if (!byUser) return null
         val last = flows.getValue(p).value.messages.lastOrNull { !it.fromUser && it.meta != NOTE && it.meta != ERROR }?.text.orEmpty()
         if (asked.isNotEmpty() && last == asked) when (OrderQueue.answer(text)) {
@@ -344,14 +345,14 @@ class Conversation(
             false -> { missed.clear(); asked = ""; MissedNotice.clear(appContext); return "Okay, I've dropped it.".let { say(p, text, it); Own(it) } }
             null -> Unit
         }
-        MessageGate.handle(appContext, text, last)?.let { a ->
+        MessageGate.handle(appContext, text, last, sure)?.let { a ->
             say(p, text, a.reply)
             return Own(a.reply, then = a.then)
         }
         // answered here, because the AI can't be reached when it matters
         if (NetRules.asks(text)) return NetHealth.report(NetHealth.test()).let { say(p, text, it); Own(it) }
         val since = flows.getValue(p).value.messages.takeLastWhile { !it.fromUser }.filter { it.meta != NOTE && it.meta != ERROR }.map { it.text }
-        com.masterchief.v2.skills.SkillApproval.handle(appContext, text, since)?.let { reply ->
+        com.masterchief.v2.skills.SkillApproval.handle(appContext, text, since, sure)?.let { reply ->
             say(p, text, reply, "Spartan OS · skill approval")
             return Own(reply)
         }

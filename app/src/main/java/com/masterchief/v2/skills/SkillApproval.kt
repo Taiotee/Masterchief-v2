@@ -38,7 +38,7 @@ object SkillApproval {
     }
 
     /** Spartan's answer if [said] is about approving a skill, or null to carry on as normal. [since]: what Spartan said since the user last spoke. */
-    fun handle(c: Context, said: String, since: List<String>): String? {
+    fun handle(c: Context, said: String, since: List<String>, sure: Boolean = true): String? {
         val skills = Skills.all(c)
         if (skills.isEmpty()) return null
         val fresh = readId.takeIf { System.currentTimeMillis() - readAt < FRESH_MS }
@@ -47,6 +47,7 @@ object SkillApproval {
         if (d == SkillRules.Decision.None) return null
         if (d !is SkillRules.Decision.AlreadyOn && c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true)
             return LOCKED
+        if (d is SkillRules.Decision.Approve && !sure) return UNSURE
         return when (d) {
             is SkillRules.Decision.Approve -> {
                 Skills.approve(c, d.id, true)
@@ -68,7 +69,7 @@ object SkillApproval {
     }
 
     /** Was [text] Spartan waiting for an approval? The microphone then stays open for the answer. */
-    fun awaits(text: String) = isReadBack(text) || text == ASK || text == LOCKED
+    fun awaits(text: String) = isReadBack(text) || text == ASK || text == LOCKED || text == UNSURE
 
     /** These words may be about a skill that is waiting: they are Spartan's to deal with, never the live voice's. */
     fun answeredBy(c: Context, said: String) = SkillRules.soundsLikeApproval(said) && Skills.all(c).any { !it.approved }
@@ -78,5 +79,6 @@ object SkillApproval {
         if (SkillRules.soundsLikeApproval(understood) && readId > 0 && System.currentTimeMillis() - readAt < FRESH_MS) ASK else null
 
     private const val LOCKED = "Unlock your phone first, then tell me again. I don't switch skills on while it's locked."
+    private const val UNSURE = "I need to be sure it's you before I switch that on. Tell me again in a full sentence, with the skill's name, that it has your approval. Or tap Approve."
     private const val ASK = SkillRules.ASK
 }

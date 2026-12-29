@@ -318,7 +318,7 @@ class FloatingBubbleService : Service() {
                     )
                 } else {
                     delay(if (following) 150 else 300) // let the chime finish before the mic opens
-                    VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) })
+                    VoiceIn.listen(this, onPartial = { showCaption(p, "LISTENING", it) }).let { if (it is VoiceIn.Result.Heard && com.masterchief.v2.voice.VoiceId.check(this) != null) it.copy(sure = false) else it }
                 }
                 when (r) {
                     VoiceIn.Result.Nothing -> {
@@ -368,7 +368,7 @@ class FloatingBubbleService : Service() {
                             val say = when (cmd) {
                                 is com.masterchief.v2.voice.Listening.Command.Stop -> com.masterchief.v2.voice.Listening.stop(this, cmd.minutes)
                                 com.masterchief.v2.voice.Listening.Command.Start -> com.masterchief.v2.voice.Listening.start(this)
-                                is com.masterchief.v2.voice.Listening.Command.VoiceMatch -> com.masterchief.v2.voice.Listening.setVoiceMatch(this, cmd.on)
+                                is com.masterchief.v2.voice.Listening.Command.VoiceMatch -> { if (!r.sure && !cmd.on) "I need to be sure it's you before I do that. Say it in a longer sentence, or switch it off in Systems, Security and privacy." else com.masterchief.v2.voice.Listening.setVoiceMatch(this, cmd.on) }
                                 com.masterchief.v2.voice.Listening.Command.NotMe -> com.masterchief.v2.voice.VoicePrint.markNotMe(this)
                             }
                             app.conversation.note(p, say)
@@ -380,7 +380,7 @@ class FloatingBubbleService : Service() {
                             break@session
                         }
                         showCaption(p, "PROCESSING", "“${r.text}”")
-                        val reply = app.conversation.ask(p, r.text, speak = false, byUser = true)
+                        val reply = app.conversation.ask(p, r.text, speak = false, byUser = true, sure = r.sure)
                         if (reply.isBlank()) break@session
                         // a message was read out: always wait for the answer
                         val follow = com.masterchief.v2.local.Offline.followUp(reply, com.masterchief.v2.messages.MessageGate.followUp(reply, settings.voice.followUpSeconds))

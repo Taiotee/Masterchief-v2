@@ -68,6 +68,7 @@ android {
         buildConfig = true
     }
     packaging {
+        jniLibs.useLegacyPackaging = true      // native libraries compressed: a smaller download for each update
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             pickFirsts += listOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
@@ -111,6 +112,8 @@ dependencies {
     implementation("com.sun.mail:android-activation:1.6.7")
     implementation("com.alphacephei:vosk-android:0.3.75")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
+    // knows the user's voice during a conversation (VoiceId)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

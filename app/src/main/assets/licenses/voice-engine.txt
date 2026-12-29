@@ -1,0 +1,4 @@
+The voice engine used after waking ("Listen only to my voice") is CAM++ from 3D-Speaker
+(https://github.com/modelscope/3D-Speaker), downloaded on request from the sherpa-onnx project, run with
+ONNX Runtime (Microsoft, MIT licence). CAM++ and sherpa-onnx: Apache License 2.0,
+https://www.apache.org/licenses/LICENSE-2.0

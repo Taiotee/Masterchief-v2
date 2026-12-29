@@ -154,7 +154,7 @@ class ChatViewModel : ViewModel() {
                             )
                         } else {
                             kotlinx.coroutines.delay(250)
-                            VoiceIn.listen(app, onPartial = { _partial.value = it })
+                            VoiceIn.listen(app, onPartial = { _partial.value = it }).let { if (it is VoiceIn.Result.Heard && com.masterchief.v2.voice.VoiceId.check(app) != null) it.copy(sure = false) else it }
                         }
                     }
                     next = null
@@ -165,7 +165,7 @@ class ChatViewModel : ViewModel() {
                         is VoiceIn.Result.Heard -> {
                             if (turn > 0 && com.masterchief.v2.voice.BargeIn.isGoodbye(result.text) && !com.masterchief.v2.messages.MessageGate.answeredBy(result.text) && !com.masterchief.v2.local.Offline.answeredBy(result.text)) { app.sounds.play(Sfx.SESSION_END, 0.6f); break }
                             // the live transcript was shown while speaking; send straight away
-                            val reply = conv.ask(persona, result.text, speak = false, byUser = true)
+                            val reply = conv.ask(persona, result.text, speak = false, byUser = true, sure = result.sure)
                             if (reply.isBlank()) break
                             val vs = app.settings.current().voice
                             // a message was read out: always wait for the answer

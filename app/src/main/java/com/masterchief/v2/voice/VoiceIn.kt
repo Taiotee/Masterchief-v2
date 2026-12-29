@@ -15,7 +15,8 @@ import kotlin.coroutines.resume
 object VoiceIn {
 
     sealed interface Result {
-        data class Heard(val text: String) : Result
+        /** [sure]: false when the voice was checked and it wasn't certain that it was the user. */
+        data class Heard(val text: String, val sure: Boolean = true) : Result
         data object Nothing : Result
         data class Failed(val reason: String) : Result
     }

@@ -455,6 +455,9 @@ object LiveTalk {
         val out = Player()
         player = out
         val pending = ArrayList<Pair<String, Boolean>>()        // sound said while connecting, and whether it's speech
+        val gate = VoiceId.check(context)?.let { c -> launch(Dispatchers.IO) { c.warm() }; c.gate() }     // only the user's own voice is sent
+        if (gate != null) note("Listening only to your voice")
+        fun sure() = gate == null || gate.who == VoiceRules.Who.YOU
         var pieces = 0L
         var skipped = 0
         var lastVoice = 0L
@@ -466,11 +469,10 @@ object LiveTalk {
         var firstVoice = 0L
         var micPeak = 0f
         val mic = launch(Dispatchers.IO) {
-            try { micLoop(out, micState, source = micSource(context), light = light, onChunk = { msg ->
+            try { micLoop(out, micState, source = micSource(context), light = light, gate = gate, onChunk = { msg ->
                 if (!connected.get()) synchronized(pending) { if (!connected.get() && pending.size < 400) pending += msg to loudNow }
                 else if (NetRules.send((ws.queueSize() / msg.length).toInt(), loudNow, pieces++)) ws.send(msg) else skipped++
-            }, onLevel = { level ->
-                micPeak = maxOf(micPeak, level)
+            }, onRaw = { micPeak = maxOf(micPeak, it) }, onLevel = { level ->
                 loudNow = level > 0.012f
                 if (level > 0.02f) lastVoice = System.currentTimeMillis()
                 if (level > 0.012f) lastActivity = System.currentTimeMillis()
@@ -586,7 +588,7 @@ object LiveTalk {
             lastOrderAt = System.currentTimeMillis()
             answering = false
             heardAnything = true
-            val item = order to app.conversation.order(persona, said, understood)
+            val item = order to app.conversation.order(persona, said, understood, sure())
             orders += item
             tellers += launch {
                 val report = item.second.await()
@@ -711,6 +713,7 @@ object LiveTalk {
 
         var behindSince = 0L
         var weakShown = false
+        var turnedAt = 0L
         val watchdog = launch {
             while (isActive) {
                 delay(200)
@@ -752,7 +755,11 @@ object LiveTalk {
                 // they've spoken and nothing has come back yet: on a poor connection the answer may still be on its way
                 val owed = voicedMs >= 300 && lastVoice > conn.heardAt - 500
                 val idle = now - lastActivity > NetRules.patience(if (heardAnything) idleMs else 9_000L, owed, if (weakShown) NetRules.Level.WEAK else NetHealth.now.value.level)
-                val done = endRequested || idle || now - started > 14 * 60_000L ||
+                gate?.turnedAway?.let { s ->
+                    gate.turnedAway = null
+                    if (now - turnedAt > 4_000) { turnedAt = now; note("Another voice was ignored (${VoiceRules.percent(s)}% you)"); if (p == Phase.LISTENING) ui.status(VoiceId.IGNORED) }
+                }
+                val done = endRequested || (idle && gate?.state != VoiceRules.Gate.State.HOLD) || now - started > 14 * 60_000L ||
                     ((goodbye || goAway) && !out.playing && !working)
                 if (done) { weClosed = true; ws.close(1000, "done"); incoming.close(); break }
             }
@@ -1045,9 +1052,10 @@ object LiveTalk {
     private suspend fun micLoop(
         out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit,
         source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION, light: Boolean = false,
+        gate: VoiceRules.Gate? = null, onRaw: (Float) -> Unit = {},
     ) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        var ar = AudioRecord(source, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
+        var ar = AudioRecord(source, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, if (gate == null) IN_RATE else IN_RATE * 4))   // checking a voice takes a moment
         if (ar.state != AudioRecord.STATE_INITIALIZED) {
             ar.release()
             ar = AudioRecord(MediaRecorder.AudioSource.MIC, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, IN_RATE))
@@ -1073,13 +1081,27 @@ object LiveTalk {
                 var s = 0.0
                 for (i in 0 until n) { val v = buf[i] / 32768.0; s += v * v }
                 val level = sqrt(s / n).toFloat()
-                onLevel(level)
+                onRaw(level)
+                if (gate == null) onLevel(level)
                 val now = System.currentTimeMillis()
                 val send = if (out.playing) {
                     val gate = maxOf(0.01f, echo * 2.2f)
                     if (level > gate) openUntil = now + 1200 else echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
                     now < openUntil
                 } else true
+                if (gate != null) {
+                    // what is held back is sent all at once when the voice turns out to be the user's
+                    for (piece in gate.feed(if (n == CHUNK) buf else buf.copyOf(n), level, send)) {
+                        onLevel(if (piece == null) 0f else VoiceRules.rms(piece))
+                        if (piece == null || !send) { onChunk(msg(silence, rate)); continue }
+                        val x = if (light) NetRules.halve(piece, piece.size, tail) else piece
+                        tail = piece[piece.size - 1]
+                        val b = ByteArray(x.size * 2)
+                        for (i in x.indices) { b[2 * i] = (x[i].toInt() and 255).toByte(); b[2 * i + 1] = (x[i].toInt() shr 8 and 255).toByte() }
+                        onChunk(msg(Base64.encodeToString(b, Base64.NO_WRAP), rate))
+                    }
+                    continue
+                }
                 val pcm = if (light) NetRules.halve(buf, n, tail) else buf
                 val m = if (light) pcm.size else n
                 tail = buf[n - 1]
@@ -1096,7 +1118,7 @@ object LiveTalk {
     }
 
     /** The microphone input that gives sound on this phone (the self-test switches it if the first is silent). */
-    private fun micSource(c: Context) = c.getSharedPreferences(PREFS, 0).getInt("mic", MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+    internal fun micSource(c: Context) = c.getSharedPreferences(PREFS, 0).getInt("mic", MediaRecorder.AudioSource.VOICE_COMMUNICATION)
 
     private fun msg(b64: String, rate: Int) = """{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=$rate"}}}"""
 

@@ -78,10 +78,11 @@ object Listening {
         val sec = repo.current().security
         if (on) {
             VoicePrint.refresh(context)
-            if (VoicePrint.print.value == null)
+            VoiceId.refresh(context)
+            if (VoicePrint.print.value == null && VoiceId.print.value == null)
                 return "I don't have your voiceprint yet — record it in Systems → Security & privacy (Record my voice), then I can match it."
         }
-        repo.setSecurity(sec.copy(voiceLock = on))
+        repo.setSecurity(sec.copy(voiceLock = on && VoicePrint.print.value != null, voiceTalk = on))
         return if (on) "Voice matching on — I'll only answer your voice." else "Voice matching off — I'll answer anyone who says my name."
     }
 

@@ -42,11 +42,15 @@ import com.masterchief.v2.ui.components.HudPanel
 import com.masterchief.v2.ui.components.Readout
 import com.masterchief.v2.ui.components.SegmentBar
 import com.masterchief.v2.ui.theme.Spartan
+import com.masterchief.v2.voice.VoiceId
 import com.masterchief.v2.voice.VoicePrint
+import com.masterchief.v2.voice.VoiceRules
 import com.masterchief.v2.voice.WakeWord
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SecurityPanel(sec: SecuritySettings) {
@@ -231,6 +235,7 @@ fun SecurityPanel(sec: SecuritySettings) {
                 }
             }
         }
+        TalkCheck(sec, { save(it) }, { g, a -> guarded(g, a) }, { hasMic() }) { mic.launch(Manifest.permission.RECORD_AUDIO) }
         testResult?.let { (d, lim) ->
             Spacer(Modifier.height(8.dp))
             val ok = d <= lim
@@ -246,6 +251,132 @@ fun SecurityPanel(sec: SecuritySettings) {
             Text(it, style = MaterialTheme.typography.labelMedium, color = if (it.startsWith("⚠")) Spartan.Danger else Spartan.Ok)
         }
     }
+}
+
+/** After waking: whose voice is listened to in the conversation itself. */
+@Composable
+private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, guarded: (String, () -> Unit) -> Unit, hasMic: () -> Boolean, askMic: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { VoiceId.refresh(context) }
+    val model by VoiceId.model.collectAsState()
+    val print by VoiceId.print.collectAsState()
+    val last by VoiceId.last.collectAsState()
+    var job by remember { mutableStateOf<Job?>(null) }
+    var step by remember { mutableStateOf(-1) }          // sentence being recorded; -2 = testing
+    var level by remember { mutableFloatStateOf(0f) }
+    var note by remember { mutableStateOf("") }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { job?.cancel() } }
+
+    fun record() {
+        if (!hasMic()) { askMic(); return }
+        note = ""
+        job = scope.launch {
+            try {
+                val got = ArrayList<FloatArray>()
+                WakeWord.pausedWhile {
+                    var tries = 0
+                    while (got.size < VoiceId.PROMPTS.size) {
+                        step = got.size
+                        delay(600)
+                        // the last two through the microphone setting that live conversation uses, which sounds a little different
+                        val source = if (step >= 3) com.masterchief.v2.voice.LiveTalk.micSource(context) else android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        val (clip, why) = VoicePrint.record(context, 14_000, quiet = 13, source = source) { level = it }
+                        val v = clip?.takeIf { it.size >= 32_000 }?.let { withContext(Dispatchers.Default) { VoiceId.embed(context, it) } }
+                        val odd = v != null && got.isNotEmpty() && VoiceRules.dot(v, VoiceRules.mean(got)) < 0.4f
+                        if (v != null && !odd) { got += v; tries = 0; note = "✓ Got it" }
+                        else {
+                            note = "⚠ " + (if (clip == null) why else if (odd) "That sounded different from the others. Read it again, with nobody else talking" else "Read the whole sentence, please")
+                            if (++tries >= 4) return@pausedWhile
+                        }
+                        level = 0f
+                    }
+                }
+                if (got.size == VoiceId.PROMPTS.size) {
+                    VoiceId.save(context, got)
+                    save(sec.copy(voiceTalk = true))
+                    note = "✓ Done. After waking, only your voice is listened to."
+                } else if (note.isBlank()) note = "⚠ It wasn't finished, so nothing was changed"
+            } finally { step = -1; level = 0f }
+        }
+    }
+
+    fun test() {
+        if (!hasMic()) { askMic(); return }
+        note = ""
+        job = scope.launch {
+            try {
+                step = -2
+                val check = VoiceId.check(context) ?: run { note = "⚠ Switch it on first"; return@launch }
+                val (clip, why) = WakeWord.pausedWhile { VoicePrint.record(context, 8_000) { level = it } }
+                val s = clip?.let { withContext(Dispatchers.Default) { check.score(it) } }
+                note = when {
+                    clip == null -> "⚠ $why"
+                    s == null -> "⚠ The voice engine didn't work. Install it again"
+                    else -> {
+                        val who = VoiceRules.judge(s, clip.size / 16_000f, sec.voiceStrictness, null)
+                        val pct = VoiceRules.percent(s)
+                        when (who) {
+                            VoiceRules.Who.YOU -> "✓ That's you ($pct%). Listened to, and may approve things."
+                            VoiceRules.Who.MAYBE -> "✓ Probably you ($pct%). Listened to, but asked again before anything is sent."
+                            VoiceRules.Who.OTHER -> "⚠ Not you ($pct%). This would be ignored."
+                        }
+                    }
+                }
+            } finally { step = -1; level = 0f }
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    Text("AFTER WAKING", style = MaterialTheme.typography.titleSmall, color = Spartan.Holo)
+    Text(
+        "In a conversation Cortana and Chief listen only to you. Other people, the TV and videos are ignored, and only a voice that is clearly yours " +
+            "can approve a message or a skill. Checked on the phone. It needs its own recording: five sentences, read aloud.",
+        style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+    )
+    Spacer(Modifier.height(8.dp))
+    val m = model
+    when {
+        m is WakeWord.ModelState.Downloading -> {
+            Readout("Downloading voice engine", "${(m.progress * 100).toInt()}%")
+            Spacer(Modifier.height(6.dp))
+            SegmentBar(m.progress, Modifier.fillMaxWidth(), Spartan.Holo)
+        }
+        m != WakeWord.ModelState.Ready -> {
+            (m as? WakeWord.ModelState.Failed)?.let { Text("⚠ ${it.reason}", style = MaterialTheme.typography.labelMedium, color = Spartan.Danger); Spacer(Modifier.height(6.dp)) }
+            HoloButton("Install the new voice engine (28 MB)", Modifier.fillMaxWidth(), filled = true) { scope.launch { VoiceId.download(context.applicationContext) } }
+        }
+        step != -1 -> {
+            if (step >= 0) Readout("Sentence ${step + 1} of ${VoiceId.PROMPTS.size}", "")
+            Text(if (step >= 0) "Read aloud: “${VoiceId.PROMPTS[step.coerceAtMost(VoiceId.PROMPTS.size - 1)]}”" else "Say anything, a full sentence", style = MaterialTheme.typography.headlineSmall, color = Spartan.Holo)
+            Spacer(Modifier.height(8.dp))
+            SegmentBar(level, Modifier.fillMaxWidth(), Spartan.Ok)
+            Spacer(Modifier.height(8.dp))
+            HoloButton("Stop", Modifier.fillMaxWidth(), accent = Spartan.TextDim) { job?.cancel() }
+        }
+        print == null -> HoloButton("Record my voice for conversations", Modifier.fillMaxWidth(), filled = true) { record() }
+        else -> {
+            SecToggle("Listen only to my voice", "After waking, in both ways of talking", sec.voiceTalk) { on ->
+                if (on) save(sec.copy(voiceTalk = true)) else guarded("Listen to anyone") { save(sec.copy(voiceTalk = false)) }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HoloButton("Test", Modifier.weight(1f)) { test() }
+                HoloButton("Re-record", Modifier.weight(1f), accent = Spartan.TextDim) { record() }
+            }
+            Spacer(Modifier.height(6.dp))
+            Readout("Strictness", when { sec.voiceStrictness < 0.34f -> "RELAXED"; sec.voiceStrictness < 0.67f -> "BALANCED"; else -> "STRICT" })
+            var strict by remember(sec.voiceStrictness) { mutableFloatStateOf(sec.voiceStrictness) }
+            Slider(
+                value = strict, onValueChange = { strict = it }, onValueChangeFinished = { save(sec.copy(voiceStrictness = strict)) },
+                colors = SliderDefaults.colors(thumbColor = Spartan.Holo, activeTrackColor = Spartan.Holo)
+            )
+            Text("The same setting as the wake word's. If they ignore you, go more relaxed.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+            if (last.isNotBlank()) Text(last, style = MaterialTheme.typography.labelMedium, color = Spartan.TextDim)
+        }
+    }
+    if (note.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(note, style = MaterialTheme.typography.labelMedium, color = if (note.startsWith("⚠")) Spartan.Danger else Spartan.Ok) }
+    Spacer(Modifier.height(8.dp))
 }
 
 @Composable

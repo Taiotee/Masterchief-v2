@@ -47,7 +47,7 @@ object LiveEar {
     private const val MAX_FRAMES = 3 * 60 * 1000 / FRAME_MS
 
     /** What the user said: the audio from its very start, the offline engine's rough guess, and whether they cut in. */
-    class Captured(val audio: ShortArray, val rough: String, val interrupted: Boolean)
+    class Captured(val audio: ShortArray, val rough: String, val interrupted: Boolean, val sure: Boolean = true)
 
     @Volatile private var tap = false
 
@@ -90,12 +90,14 @@ object LiveEar {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return VoiceIn.listen(context, onPartial = onPartial)   // mic couldn't open this way: the phone's recogniser
+            // mic couldn't open this way: the phone's recogniser, which gives no sound to check the voice in
+            val r = VoiceIn.listen(context, onPartial = onPartial)
+            return if (r is VoiceIn.Result.Heard && VoiceId.check(context) != null) r.copy(sure = false) else r
         }
         if (cap == null) return VoiceIn.Result.Nothing
         onProcessing(cap.rough)
         val text = transcribe(context, cap, lastReply)
-        return if (text.isBlank()) VoiceIn.Result.Nothing else VoiceIn.Result.Heard(text)
+        return if (text.isBlank()) VoiceIn.Result.Nothing else VoiceIn.Result.Heard(text, cap.sure)
     }
 
     /**
@@ -127,7 +129,7 @@ object LiveEar {
         if (cap == null) return@coroutineScope VoiceIn.Result.Nothing to false
         onProcessing(cap.rough)
         val text = transcribe(context, cap, reply)
-        (if (text.isBlank()) VoiceIn.Result.Nothing else VoiceIn.Result.Heard(text)) to cap.interrupted
+        (if (text.isBlank()) VoiceIn.Result.Nothing else VoiceIn.Result.Heard(text, cap.sure)) to cap.interrupted
     }
 
     // ---------------------------------------------------------------- the open microphone
@@ -180,6 +182,13 @@ object LiveEar {
     ): Captured? = withContext(Dispatchers.IO) {
         val model = WakeWord.loadModel(context) ?: throw IllegalStateException("speech engine not ready")
         tap = false
+        val check = VoiceId.check(context)
+        if (check != null) launch { check.warm() }
+        var mine = false                 // the user was recognised in what is being said
+        var strikes = 0
+        var checkAt = 0
+        var lastMine = 0
+        var cutChecked = -100
         val startSpeaking = speaking?.isActive == true
         var mic = Mic.open(context, echoCancel = startSpeaking)
         val rec = Recognizer(model, RATE.toFloat())
@@ -213,6 +222,7 @@ object LiveEar {
             phase = Phase.UTTER
             lastVoiced = now
             voicedFrames = 0
+            mine = false; strikes = 0; checkAt = 1600 / FRAME_MS
             finals.setLength(0); partial = ""
             rec.reset()
             // let the offline engine hear the user's words from their start (for the live caption and as a fallback)
@@ -226,6 +236,14 @@ object LiveEar {
             }
             partial = runCatching { JSONObject(rec.partialResult).optString("partial") }.getOrDefault("")
             ui(onListening)
+        }
+        fun sound(from: Int, to: Int) = audio.a.copyOfRange((from * FRAME).coerceIn(0, audio.size), (to * FRAME).coerceIn(0, audio.size))
+        /** Somebody else was talking: forget it and go on waiting for the user. False when the time for that is up. */
+        fun ignore(t: Int): Boolean {
+            phase = Phase.WAIT; onset = -1; voicedRun = 0; limit = t + 1; interrupted = false
+            rec.reset(); finals.setLength(0); partial = ""; shown = ""
+            ui { onPartial(VoiceId.IGNORED) }
+            return (t - waitFrom).toLong() * FRAME_MS <= waitMs
         }
 
         try {
@@ -252,9 +270,14 @@ object LiveEar {
                         if (fresh.isEmpty()) echo = if (echo == 0f) level else echo * 0.9f + level * 0.1f
                         loudRun = if (level > maxOf(thr, echo * 2.5f)) loudRun + 1 else 0
                         val settled = t * FRAME_MS >= 300
-                        val cut = tap || (allowBargeIn && settled &&
+                        var cut = tap || (allowBargeIn && settled &&
                             (fresh.any { it in CUT_WORDS } || meaningful.size >= 2 || (meaningful.isNotEmpty() && loudRun >= 8)))
                         val finished = speaking?.isActive != true
+                        // another voice doesn't stop her, unless it says "stop"; if her own voice blurs it, the user counts
+                        if (cut && !tap && check != null && fresh.none { it in CUT_WORDS }) {
+                            if (t - cutChecked < 400 / FRAME_MS) cut = false
+                            else { cutChecked = t; if (check.score(sound(t - 1500 / FRAME_MS, t + 1))?.let { VoiceRules.left(it) } == true) cut = false }
+                        }
                         when {
                             cut -> {
                                 stop()                       // she stops mid-word, like a person would
@@ -296,6 +319,17 @@ object LiveEar {
                         if (level > thr) { lastVoiced = t; voicedFrames++ }
                         val so = (finals.toString() + " " + partial).trim()
                         if (so != shown) { shown = so; ui { onPartial(so) } }
+                        if (check != null && voicedFrames >= checkAt) {
+                            checkAt = voicedFrames + 1200 / FRAME_MS
+                            val s = check.score(sound(t - 2000 / FRAME_MS, t + 1))
+                            when {
+                                s == null -> Unit
+                                check.judge(s, 2f) == VoiceRules.Who.YOU -> { mine = true; strikes = 0; lastMine = t }
+                                mine && !VoiceRules.left(s) -> strikes = 0
+                                mine && ++strikes >= 2 -> { lastVoiced = lastMine; break }                     // the TV carried on after the user
+                                !mine && check.judge(s, 2f) == VoiceRules.Who.OTHER && ++strikes >= 2 -> { if (ignore(t)) continue else { quiet = true; break } }
+                            }
+                        }
                         val trailing = words(so).lastOrNull()?.let { it in TRAILING } == true
                         val pause = if (trailing) 1800 else 1000
                         if ((t - lastVoiced) * FRAME_MS >= pause) {
@@ -306,6 +340,14 @@ object LiveEar {
                                 if (so != shown) { shown = ""; ui { onPartial("") } }
                                 if ((t - waitFrom).toLong() * FRAME_MS > waitMs) { quiet = true; break }
                                 continue
+                            }
+                            if (check != null && !mine && !(interrupted && BargeIn.isJustStop(so))) {
+                                val s = check.score(sound(onset, minOf(lastVoiced + 3, onset + 8000 / FRAME_MS)))
+                                if (s != null) when (check.judge(s, voicedFrames * FRAME_MS / 1000f)) {
+                                    VoiceRules.Who.YOU -> mine = true
+                                    VoiceRules.Who.OTHER -> { if (ignore(t)) continue else { quiet = true; break } }
+                                    VoiceRules.Who.MAYBE -> Unit
+                                }
                             }
                             break
                         }
@@ -319,7 +361,7 @@ object LiveEar {
                 runCatching { JSONObject(rec.finalResult).optString("text") }.getOrDefault("")).replace(Regex("\\s+"), " ").trim()
             val from = onset * FRAME
             val to = minOf(audio.size, (lastVoiced + 8) * FRAME).coerceAtLeast(from)
-            Captured(audio.a.copyOfRange(from, to), rough, interrupted)
+            Captured(audio.a.copyOfRange(from, to), rough, interrupted, check == null || mine)
         } finally {
             runCatching { mic.close() }
             rec.close()
