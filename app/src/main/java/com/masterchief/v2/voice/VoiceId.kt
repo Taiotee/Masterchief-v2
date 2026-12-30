@@ -49,6 +49,11 @@ object VoiceId {
     private val _print = MutableStateFlow<List<FloatArray>?>(null)
     val print: StateFlow<List<FloatArray>?> = _print.asStateFlow()
 
+    /** The user's voice through their earbuds, by the earbuds' name. */
+    private val _buds = MutableStateFlow<Map<String, List<FloatArray>>>(emptyMap())
+    val buds: StateFlow<Map<String, List<FloatArray>>> = _buds.asStateFlow()
+    private fun savedBuds(c: Context) = File(c.filesDir, "voiceid_buds.json")
+
     /** The last voice checked in a conversation, for the settings page. */
     private val _last = MutableStateFlow("")
     val last: StateFlow<String> = _last.asStateFlow()
@@ -56,11 +61,18 @@ object VoiceId {
     fun refresh(c: Context) {
         if (_model.value !is WakeWord.ModelState.Downloading)
             _model.value = if (file(c).length() == SIZE) WakeWord.ModelState.Ready else WakeWord.ModelState.Missing
+        if (_buds.value.isEmpty()) runCatching {
+            val o = JSONObject(savedBuds(c).takeIf { it.exists() }?.readText() ?: "{}")
+            _buds.value = o.keys().asSequence().associateWith { k -> vectors(o.getJSONArray(k)) }.filterValues { it.size >= 3 }
+        }
         if (_print.value == null) _print.value = runCatching {
             val a = JSONObject(saved(c).takeIf { it.exists() }?.readText() ?: return).getJSONArray("v")
-            (0 until a.length()).map { i -> a.getJSONArray(i).let { v -> FloatArray(v.length()) { v.getDouble(it).toFloat() } } }
+            vectors(a)
         }.getOrNull()?.takeIf { it.size >= 3 }
     }
+
+    private fun vectors(a: JSONArray) = (0 until a.length()).map { i -> a.getJSONArray(i).let { v -> FloatArray(v.length()) { v.getDouble(it).toFloat() } } }
+    private fun json(l: List<FloatArray>) = JSONArray().apply { l.forEach { v -> put(JSONArray(v.map { it.toDouble() })) } }
 
     suspend fun download(c: Context) = withContext(Dispatchers.IO) {
         if (_model.value is WakeWord.ModelState.Downloading) return@withContext
@@ -116,11 +128,18 @@ object VoiceId {
     }
 
     fun save(c: Context, samples: List<FloatArray>) {
-        saved(c).writeText(JSONObject().put("v", JSONArray().apply { samples.forEach { v -> put(JSONArray(v.map { it.toDouble() })) } }).toString())
+        saved(c).writeText(JSONObject().put("v", json(samples)).toString())
         _print.value = samples
     }
 
-    fun delete(c: Context) { saved(c).delete(); _print.value = null }
+    /** Their voice through the earbuds called [name], added to the recording made with the phone. */
+    fun saveBuds(c: Context, name: String, samples: List<FloatArray>) {
+        val all = _buds.value + (name to samples)
+        savedBuds(c).writeText(JSONObject().apply { all.forEach { (k, v) -> put(k, json(v)) } }.toString())
+        _buds.value = all
+    }
+
+    fun delete(c: Context) { saved(c).delete(); savedBuds(c).delete(); _print.value = null; _buds.value = emptyMap() }
 
     /** Checks one conversation. [score] is null when it can't tell (then nobody is locked out, but nothing can be approved). */
     class Check(private val c: Context, print: List<FloatArray>, val strict: Float) {
@@ -128,8 +147,18 @@ object VoiceId {
         /** When the user was last recognised for certain. Starts at the wake word, if that was checked. */
         @Volatile var knownAt: Long? = VoicePrint.lastWakeAt.takeIf { System.currentTimeMillis() - it < 30_000L }
 
-        fun score(pcm: ShortArray): Float? = embed(c, pcm)?.let { VoiceRules.dot(me, it) }?.also { s ->
-            _last.value = "Last voice heard: ${VoiceRules.percent(s)}% you" + (if (VoiceRules.judge(s, 2f, strict, null) == Who.OTHER) " (not enough)" else "")
+        /** While true, what's heard was recorded with the phone although the earbuds are on by now. */
+        @Volatile var byPhone = false
+
+        fun score(pcm: ShortArray): Float? = score(pcm, byPhone)
+        fun score(pcm: ShortArray, phone: Boolean): Float? = through(pcm, if (phone) null else MicRoute.earbuds())
+        private fun through(pcm: ShortArray, ears: String?): Float? = embed(c, pcm)?.let { v ->
+            val s = VoiceRules.dot(me, v)
+            if (ears == null) return@let s
+            val own = _buds.value[ears]?.let { VoiceRules.mean(it) }
+            VoiceRules.viaEarbuds(s, own?.let { VoiceRules.dot(it, v) }, own?.let { VoiceRules.dot(it, me) } ?: 1f, VoiceRules.narrow(pcm))
+        }?.also { s ->
+            _last.value = "Last voice heard: ${VoiceRules.percent(s)}% you" + (if (ears != null) ", through $ears" else "") + (if (VoiceRules.judge(s, 2f, strict, null) == Who.OTHER) " (not enough)" else "")
         }
 
         fun judge(score: Float, seconds: Float): Who {

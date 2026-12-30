@@ -266,11 +266,15 @@ private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, g
     var step by remember { mutableStateOf(-1) }          // sentence being recorded; -2 = testing
     var level by remember { mutableFloatStateOf(0f) }
     var note by remember { mutableStateOf("") }
+    val buds by VoiceId.buds.collectAsState()
+    var ears by remember { mutableStateOf(com.masterchief.v2.voice.MicRoute.connected(context).firstOrNull()) }
+    LaunchedEffect(Unit) { while (true) { delay(3_000); ears = com.masterchief.v2.voice.MicRoute.connected(context).firstOrNull() } }
+    var total by remember { mutableStateOf(VoiceId.PROMPTS.size) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { job?.cancel() } }
 
     fun record() {
         if (!hasMic()) { askMic(); return }
-        note = ""
+        note = ""; total = VoiceId.PROMPTS.size
         job = scope.launch {
             try {
                 val got = ArrayList<FloatArray>()
@@ -301,6 +305,47 @@ private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, g
         }
     }
 
+    /** The same voice through the earbuds, added to the recording made with the phone; it has to sound like that one. */
+    fun recordEars() {
+        if (!hasMic()) { askMic(); return }
+        val me = print?.let { VoiceRules.mean(it) } ?: return
+        note = "Connecting to the earbuds…"; total = 3
+        job = scope.launch {
+            val mics = com.masterchief.v2.voice.MicRoute
+            try {
+                val got = ArrayList<FloatArray>()
+                WakeWord.pausedWhile {
+                    var lost = false
+                    val wrong = mics.start(context, com.masterchief.v2.voice.MicRoute.BLUETOOTH) { lost = true }
+                    if (wrong != null) { note = "⚠ $wrong"; return@pausedWhile }
+                    note = ""
+                    var name = ""
+                    var tries = 0
+                    while (got.size < total) {
+                        step = got.size
+                        delay(600)
+                        val source = if (step >= 1) com.masterchief.v2.voice.LiveTalk.micSource(context) else android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        val (clip, why) = VoicePrint.record(context, 14_000, quiet = 13, source = source, route = true) { level = it }
+                        val now = mics.earbuds()
+                        if (lost || now == null) { note = "⚠ The phone used its own mic instead of the earbuds. Try again"; return@pausedWhile }
+                        name = now
+                        val long = clip?.takeIf { it.size >= 32_000 }
+                        val v = long?.let { withContext(Dispatchers.Default) { VoiceId.embed(context, it) } }
+                        val mine = v != null && long != null && VoiceRules.judge(VoiceRules.viaEarbuds(VoiceRules.dot(me, v), null, 1f, VoiceRules.narrow(long)), 3f, 0.5f, null) != VoiceRules.Who.OTHER
+                        if (v != null && mine) { got += v; tries = 0; note = "✓ Got it" }
+                        else {
+                            note = "⚠ " + (if (clip == null) why else if (v != null) "That didn't sound like your first recording. Read it again, somewhere quiet" else "Read the whole sentence, please")
+                            if (++tries >= 4) return@pausedWhile
+                        }
+                        level = 0f
+                    }
+                    VoiceId.saveBuds(context, name, got)
+                    note = "✓ Done. She knows your voice through $name too."
+                }
+            } finally { mics.stop(context); step = -1; level = 0f }
+        }
+    }
+
     fun test() {
         if (!hasMic()) { askMic(); return }
         note = ""
@@ -308,8 +353,15 @@ private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, g
             try {
                 step = -2
                 val check = VoiceId.check(context) ?: run { note = "⚠ Switch it on first"; return@launch }
-                val (clip, why) = WakeWord.pausedWhile { VoicePrint.record(context, 8_000) { level = it } }
+                // through the mic that conversations use
+                val mic = com.masterchief.v2.SpartanApp.instance.settings.current().voice.mic
+                var by: String? = null
+                val (clip, why) = WakeWord.pausedWhile {
+                    com.masterchief.v2.voice.MicRoute.start(context, mic) {}
+                    VoicePrint.record(context, 8_000, route = true) { level = it }.also { by = com.masterchief.v2.voice.MicRoute.earbuds() }
+                }
                 val s = clip?.let { withContext(Dispatchers.Default) { check.score(it) } }
+                val via = by?.let { " Heard through $it." } ?: " Heard through the phone."
                 note = when {
                     clip == null -> "⚠ $why"
                     s == null -> "⚠ The voice engine didn't work. Install it again"
@@ -317,13 +369,13 @@ private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, g
                         val who = VoiceRules.judge(s, clip.size / 16_000f, sec.voiceStrictness, null)
                         val pct = VoiceRules.percent(s)
                         when (who) {
-                            VoiceRules.Who.YOU -> "✓ That's you ($pct%). Listened to, and may approve things."
-                            VoiceRules.Who.MAYBE -> "✓ Probably you ($pct%). Listened to, but asked again before anything is sent."
-                            VoiceRules.Who.OTHER -> "⚠ Not you ($pct%). This would be ignored."
+                            VoiceRules.Who.YOU -> "✓ That's you ($pct%). Listened to, and may approve things.$via"
+                            VoiceRules.Who.MAYBE -> "✓ Probably you ($pct%). Listened to, but asked again before anything is sent.$via"
+                            VoiceRules.Who.OTHER -> "⚠ Not you ($pct%). This would be ignored.$via"
                         }
                     }
                 }
-            } finally { step = -1; level = 0f }
+            } finally { com.masterchief.v2.voice.MicRoute.stop(context); step = -1; level = 0f }
         }
     }
 
@@ -347,7 +399,7 @@ private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, g
             HoloButton("Install the new voice engine (28 MB)", Modifier.fillMaxWidth(), filled = true) { scope.launch { VoiceId.download(context.applicationContext) } }
         }
         step != -1 -> {
-            if (step >= 0) Readout("Sentence ${step + 1} of ${VoiceId.PROMPTS.size}", "")
+            if (step >= 0) Readout("Sentence ${step + 1} of $total", "")
             Text(if (step >= 0) "Read aloud: “${VoiceId.PROMPTS[step.coerceAtMost(VoiceId.PROMPTS.size - 1)]}”" else "Say anything, a full sentence", style = MaterialTheme.typography.headlineSmall, color = Spartan.Holo)
             Spacer(Modifier.height(8.dp))
             SegmentBar(level, Modifier.fillMaxWidth(), Spartan.Ok)
@@ -363,6 +415,16 @@ private fun TalkCheck(sec: SecuritySettings, save: (SecuritySettings) -> Unit, g
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HoloButton("Test", Modifier.weight(1f)) { test() }
                 HoloButton("Re-record", Modifier.weight(1f), accent = Spartan.TextDim) { record() }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                ears?.let { e -> if (e in buds) "She knows your voice through $e." else "A voice sounds different through earbuds. She allows for that, and does it better once she has heard you through $e: three sentences." }
+                    ?: ("To record your voice through earbuds too, connect them first." + (if (buds.isEmpty()) "" else " Known: ${buds.keys.joinToString()}.")),
+                style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
+            )
+            ears?.let { e ->
+                Spacer(Modifier.height(4.dp))
+                HoloButton(if (e in buds) "Re-record through the earbuds" else "Record through the earbuds", Modifier.fillMaxWidth(), filled = e !in buds, accent = if (e in buds) Spartan.TextDim else Spartan.Holo) { recordEars() }
             }
             Spacer(Modifier.height(6.dp))
             Readout("Strictness", when { sec.voiceStrictness < 0.34f -> "RELAXED"; sec.voiceStrictness < 0.67f -> "BALANCED"; else -> "STRICT" })

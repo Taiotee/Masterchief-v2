@@ -86,11 +86,11 @@ class ChatViewModel : ViewModel() {
                 // earbuds' mic first (if chosen), so the chime means it's ready
                 try {
                 if (vs0.mic != com.masterchief.v2.voice.MicRoute.PHONE) { _listening.value = persona; _partial.value = "Connecting the Bluetooth mic…" }
-                com.masterchief.v2.voice.MicRoute.start(app, vs0.mic) { _notice.value = it }?.let { _notice.value = it }
+                com.masterchief.v2.voice.MicRoute.start(app, vs0.mic, keep = true) { _notice.value = it }?.let { _notice.value = it }
                 _partial.value = ""
                 _listening.value = null
                 if (com.masterchief.v2.voice.LiveTalk.usable(app, vs0)) {
-                    app.sounds.play(Sfx.WAKE)
+                    if (com.masterchief.v2.voice.MicRoute.chimeNow()) app.sounds.play(Sfx.WAKE)
                     _listening.value = persona
                     conv.setHolo(persona, HoloState.LISTENING)
                     liveNow = true
@@ -143,7 +143,7 @@ class ChatViewModel : ViewModel() {
                     _listening.value = persona
                     conv.setHolo(persona, HoloState.LISTENING)
                     val result = next ?: run {
-                        if (turn == 0) app.sounds.play(Sfx.WAKE)
+                        if (turn == 0 && com.masterchief.v2.voice.MicRoute.chimeNow()) app.sounds.play(Sfx.WAKE)
                         if (live) {
                             com.masterchief.v2.voice.LiveEar.listen(
                                 app,

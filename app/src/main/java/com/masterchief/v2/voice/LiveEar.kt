@@ -191,6 +191,10 @@ object LiveEar {
         var lastMine = 0
         var cutChecked = -100
         val startSpeaking = speaking?.isActive == true
+        // what was already said while the earbuds were connecting comes first
+        val lead = if (startSpeaking) null else MicRoute.takeLead()
+        var leadAt = 0
+        val leadFrames = (lead?.size ?: 0) / FRAME
         var mic = Mic.open(context, echoCancel = startSpeaking)
         val rec = Recognizer(model, RATE.toFloat())
         val replyWords = words(VoiceOut.cleanForSpeech(reply)).toSet()
@@ -249,7 +253,7 @@ object LiveEar {
 
         try {
             while (isActive) {
-                val n = mic.ar.read(buf, 0, FRAME)
+                val n = if (lead != null && leadAt + FRAME <= lead.size) { lead.copyInto(buf, 0, leadAt, leadAt + FRAME); leadAt += FRAME; FRAME } else mic.ar.read(buf, 0, FRAME)
                 if (n < 0) break
                 if (n == 0) continue
                 audio.add(buf, n)
@@ -300,7 +304,7 @@ object LiveEar {
                     }
                     Phase.WAIT -> {
                         noise = if (level < thr) noise * 0.95f + level * 0.05f else noise * 0.998f + level * 0.002f
-                        if (t * FRAME_MS < ignoreMs) continue
+                        if (lead == null && t * FRAME_MS < ignoreMs) continue
                         voicedRun = if (level > thr) voicedRun + 1 else 0
                         if (voicedRun >= 3 || words(text).isNotEmpty()) {
                             startUtterance(onsetOf(levels, t, thr, limit), t)
@@ -322,7 +326,7 @@ object LiveEar {
                         if (so != shown) { shown = so; ui { onPartial(so) } }
                         if (check != null && voicedFrames >= checkAt) {
                             checkAt = voicedFrames + 1200 / FRAME_MS
-                            val s = check.score(sound(t - 2000 / FRAME_MS, t + 1))
+                            val s = check.score(sound(t - 2000 / FRAME_MS, t + 1), t - 2000 / FRAME_MS < leadFrames)
                             when {
                                 s == null -> Unit
                                 check.judge(s, 2f) == VoiceRules.Who.YOU -> { mine = true; strikes = 0; lastMine = t }
@@ -343,7 +347,7 @@ object LiveEar {
                                 continue
                             }
                             if (check != null && !mine && !(interrupted && BargeIn.isJustStop(so))) {
-                                val s = check.score(sound(onset, minOf(lastVoiced + 3, onset + 8000 / FRAME_MS)))
+                                val s = check.score(sound(onset, minOf(lastVoiced + 3, onset + 8000 / FRAME_MS)), onset < leadFrames)
                                 if (s != null) when (check.judge(s, voicedFrames * FRAME_MS / 1000f)) {
                                     VoiceRules.Who.YOU -> mine = true
                                     VoiceRules.Who.OTHER -> { if (ignore(t)) continue else { quiet = true; break } }

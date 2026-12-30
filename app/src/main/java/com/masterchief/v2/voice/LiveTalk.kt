@@ -518,7 +518,8 @@ object LiveTalk {
         val out = Player()
         player = out
         val pending = ArrayList<Pair<String, Boolean>>()        // sound said while connecting, and whether it's speech
-        val gate = VoiceId.check(context)?.let { c -> launch(Dispatchers.IO) { c.warm() }; c.gate() }     // only the user's own voice is sent
+        val check = VoiceId.check(context)?.also { c -> launch(Dispatchers.IO) { c.warm() } }
+        val gate = check?.gate()     // only the user's own voice is sent
         if (gate != null) note("Listening only to your voice")
         fun sure() = gate == null || gate.who == VoiceRules.Who.YOU
         var known = false                 // the user's voice was recognised in this conversation
@@ -534,7 +535,7 @@ object LiveTalk {
         var firstVoice = 0L
         var micPeak = 0f
         val mic = launch(Dispatchers.IO) {
-            try { micLoop(out, micState, source = micSource(context), light = light, gate = gate, onChunk = { msg ->
+            try { micLoop(out, micState, source = micSource(context), light = light, gate = gate, lead = if (back) null else MicRoute.takeLead(), onLead = { check?.byPhone = it }, onChunk = { msg ->
                 if (!connected.get()) synchronized(pending) { if (!connected.get() && pending.size < 400) pending += msg to loudNow }
                 else if (NetRules.send((ws.queueSize() / msg.length).toInt(), loudNow, pieces++)) ws.send(msg) else skipped++
             }, onRaw = { micPeak = maxOf(micPeak, it) }, onLevel = { level ->
@@ -1160,6 +1161,7 @@ object LiveTalk {
     private suspend fun micLoop(
         out: Player, started: CompletableDeferred<Boolean>, onChunk: (String) -> Unit, onLevel: (Float) -> Unit,
         source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION, light: Boolean = false,
+        lead: ShortArray? = null, onLead: (Boolean) -> Unit = {},
         gate: VoiceRules.Gate? = null, onRaw: (Float) -> Unit = {},
     ) = coroutineScope {
         val minBuf = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -1177,7 +1179,8 @@ object LiveTalk {
         var tail: Short = 0
         var echo = 0f
         var openUntil = 0L
-        val lead = ArrayDeque<ShortArray>()          // the moment before the user is heard over her: their first syllable
+        var leadAt = 0
+        val first = ArrayDeque<ShortArray>()          // the moment before the user is heard over her: their first syllable
         val over = TalkOver()
         try {
             MicRoute.attach(SpartanApp.instance, ar)
@@ -1185,7 +1188,9 @@ object LiveTalk {
             MicRoute.started(ar)
             started.complete(ar.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             while (isActive) {
-                val n = ar.read(buf, 0, CHUNK)
+                // what was already said while the earbuds were connecting comes first
+                val earlier = lead != null && leadAt + CHUNK <= lead.size
+                val n = if (earlier && lead != null) { onLead(true); lead.copyInto(buf, 0, leadAt, leadAt + CHUNK); leadAt += CHUNK; CHUNK } else { if (leadAt > 0) onLead(false); ar.read(buf, 0, CHUNK) }
                 if (n < 0) break
                 if (n == 0) continue
                 var s = 0.0
@@ -1217,16 +1222,16 @@ object LiveTalk {
                 val m = if (light) pcm.size else n
                 tail = buf[n - 1]
                 if (!send) {
-                    lead.addLast(pcm.copyOf(m)); if (lead.size > 4) lead.removeFirst()
+                    first.addLast(pcm.copyOf(m)); if (first.size > 4) first.removeFirst()
                     onChunk(msg(silence, rate)); continue
                 }
-                if (lead.isNotEmpty()) {
-                    if (out.playing) for (x in lead) {
+                if (first.isNotEmpty()) {
+                    if (out.playing) for (x in first) {
                         val b = ByteArray(x.size * 2)
                         for (i in x.indices) { b[2 * i] = (x[i].toInt() and 255).toByte(); b[2 * i + 1] = (x[i].toInt() shr 8 and 255).toByte() }
                         onChunk(msg(Base64.encodeToString(b, Base64.NO_WRAP), rate))
                     }
-                    lead.clear()
+                    first.clear()
                 }
                 for (i in 0 until m) { bytes[2 * i] = (pcm[i].toInt() and 255).toByte(); bytes[2 * i + 1] = (pcm[i].toInt() shr 8 and 255).toByte() }
                 onChunk(msg(Base64.encodeToString(bytes, 0, m * 2, Base64.NO_WRAP), rate))

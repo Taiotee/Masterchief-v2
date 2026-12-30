@@ -37,6 +37,51 @@ object VoiceRules {
         }
     }
 
+    /**
+     * The score for a voice that came through earbuds: they sound duller than the phone's mic, and basic Bluetooth drops everything above 4 kHz.
+     * [phone]: against the recording made with the phone. [own]: against one made through these earbuds, if there is one; [alike] says how much the
+     * two recordings have in common. Everyone sounds more alike through the same earbuds, so [own] alone would let others in. The numbers are from
+     * the same 40 speakers through simulated earbuds: others get through about as often as with the phone's mic.
+     */
+    fun viaEarbuds(phone: Float, own: Float?, alike: Float, narrow: Boolean): Float =
+        if (own == null) phone + (if (narrow) 0.07f else 0.02f) else (phone + own) / 2 - 0.17f * (1 - alike)
+
+    /** Basic Bluetooth: hardly anything above 4 kHz. */
+    fun narrow(pcm: ShortArray): Boolean {
+        var low = 0.0; var high = 0.0
+        val re = DoubleArray(NFFT); val im = DoubleArray(NFFT)
+        var p = 0
+        while (p + NFFT <= pcm.size) {
+            var avg = 0.0
+            for (i in 0 until NFFT) avg += pcm[p + i]
+            avg /= NFFT
+            for (i in 0 until NFFT) { re[i] = (pcm[p + i] - avg) / 32768.0 * (0.5 - 0.5 * cos(2 * PI * i / (NFFT - 1))); im[i] = 0.0 }
+            fft(re, im)
+            for (k in 10 until 109) low += re[k] * re[k] + im[k] * im[k]
+            for (k in 138 until 240) high += re[k] * re[k] + im[k] * im[k]
+            p += 800
+        }
+        return low > 0 && high < low * 2e-5
+    }
+
+    /**
+     * What was said while the earbuds were connecting: where to start in it, or null if nothing was. [levels]: how loud, per 50 ms. The end of
+     * the wake word itself, right at the start, doesn't count.
+     */
+    fun saidMeanwhile(levels: List<Float>): Int? {
+        if (levels.isEmpty()) return null
+        val thr = (levels.sorted()[levels.size / 10] * 2.5f).coerceIn(0.006f, 0.03f)
+        val loud = levels.map { it > thr }
+        var from = 0
+        if (loud.take(2).any { it }) {
+            var last = loud.indexOfFirst { it }
+            for (i in last until loud.size) { if (loud[i]) last = i else if (i - last >= 4) break }
+            if (last <= 8 && last + 4 < loud.size) from = last + 1
+        }
+        val rest = loud.drop(from)
+        return if (rest.count { it } < 6) null else maxOf(from, from + rest.indexOf(true) - 4)
+    }
+
     /** Clearly somebody else, in the middle of what was the user's turn. */
     fun left(score: Float) = score < 0.20f
 

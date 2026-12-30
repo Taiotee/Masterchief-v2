@@ -432,7 +432,7 @@ private fun MicChoice(voice: VoiceSettings, onChange: (VoiceSettings) -> Unit) {
     Text("MICROPHONE", style = MaterialTheme.typography.labelMedium, color = Spartan.Text)
     Text(
         "Phone: always the phone's own mic. Bluetooth: your earbuds' mic, best when the phone isn't near you; music sounds worse while you talk. " +
-            "Automatic: Bluetooth when it's connected, otherwise the phone. The wake word always uses the phone's mic.",
+            "Automatic: Bluetooth when it's connected, otherwise the phone. The wake word always uses the phone's mic; you can carry on talking while the earbuds connect.",
         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
     )
     Spacer(Modifier.height(4.dp))

@@ -105,6 +105,7 @@ object VoiceIn {
         onLevel: (Float) -> Unit = {},
     ): Result = withContext<Result>(Dispatchers.Main) {
         if (!available(context)) return@withContext Result.Failed("Speech recognition isn't available. Install or update the Google app.")
+        MicRoute.dropLead()
         suspendCancellableCoroutine<Result> { cont ->
             // The phone's normal recogniser, as before — unless Spartan OS is the default assistant, when Android would
             // send recognition to Spartan's own placeholder service; then name a real one explicitly.

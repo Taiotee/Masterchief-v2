@@ -239,10 +239,10 @@ class FloatingBubbleService : Service() {
         bubbles[p]?.active = true
         // earbuds' mic first (if chosen), so the chime means it's ready
         if (settings.voice.mic != com.masterchief.v2.voice.MicRoute.PHONE) showCaption(p, "CONNECTING THE BLUETOOTH MIC", "")
-        val micNote = com.masterchief.v2.voice.MicRoute.start(this, settings.voice.mic) { showCaption(p, "MICROPHONE", it) }
+        val micNote = com.masterchief.v2.voice.MicRoute.start(this, settings.voice.mic, keep = true) { showCaption(p, "MICROPHONE", it) }
         if (micNote != null) { showCaption(p, "MICROPHONE", micNote); delay(1800) }
         val micLine = scope.launch { com.masterchief.v2.voice.MicRoute.now.collect { if (it.isNotBlank() && captionIdle) showCaption(p, captionStatus, "") } }
-        app.sounds.play(Sfx.WAKE)
+        if (com.masterchief.v2.voice.MicRoute.chimeNow()) app.sounds.play(Sfx.WAKE)
         app.sounds.haptic()
         val name = if (p == Persona.CORTANA) "Cortana" else "Chief"
         var turn = 0

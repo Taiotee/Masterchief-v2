@@ -30,6 +30,29 @@ class VoiceRulesTest {
         assertEquals(70, VoiceRules.percent(0.42f)); assertEquals(0, VoiceRules.percent(-0.1f)); assertEquals(100, VoiceRules.percent(0.9f))
     }
 
+    @Test fun throughEarbuds() {
+        assertEquals("the phone's recording only, basic Bluetooth", Who.MAYBE, VoiceRules.judge(VoiceRules.viaEarbuds(0.30f, null, 1f, true), 2f, 0.5f, null))
+        assertEquals("good Bluetooth sounds nearly like the phone", Who.OTHER, VoiceRules.judge(VoiceRules.viaEarbuds(0.30f, null, 1f, false), 2f, 0.5f, null))
+        assertEquals("the user, known through these earbuds", Who.YOU, VoiceRules.judge(VoiceRules.viaEarbuds(0.39f, 0.73f, 0.53f, true), 2f, 0.5f, null))
+        assertEquals("somebody else through the same earbuds", Who.OTHER, VoiceRules.judge(VoiceRules.viaEarbuds(0.15f, 0.45f, 0.53f, true), 2f, 0.5f, null))
+    }
+
+    @Test fun basicBluetoothIsRecognised() {
+        fun tone(vararg hz: Pair<Double, Double>) = ShortArray(16000) { i -> hz.sumOf { (f, a) -> a * kotlin.math.sin(2 * Math.PI * f * i / 16000) }.toInt().toShort() }
+        assertEquals(true, VoiceRules.narrow(tone(800.0 to 8000.0))); assertEquals(false, VoiceRules.narrow(tone(800.0 to 8000.0, 5500.0 to 200.0)))
+        assertEquals(false, VoiceRules.narrow(ShortArray(16000))); assertEquals(false, VoiceRules.narrow(ShortArray(10)))
+    }
+
+    @Test fun whatWasSaidWhileConnecting() {
+        fun l(vararg p: Pair<Int, Float>) = p.flatMap { (n, v) -> List(n) { v } }
+        val q = 0.001f; val v = 0.05f
+        assertEquals(null, VoiceRules.saidMeanwhile(emptyList())); assertEquals(null, VoiceRules.saidMeanwhile(l(60 to q)))
+        assertEquals("only the end of her name", null, VoiceRules.saidMeanwhile(l(5 to v, 60 to q)))
+        assertEquals("her name, a breath, the question", 16, VoiceRules.saidMeanwhile(l(5 to v, 15 to q, 30 to v)))
+        assertEquals("straight on after her name", 0, VoiceRules.saidMeanwhile(l(40 to v, 10 to q)))
+        assertEquals("a bump", null, VoiceRules.saidMeanwhile(l(20 to q, 2 to v, 30 to q)))
+    }
+
     @Test fun everyWordOfTheUserGetsThrough() {
         val g = gate(); g.say(0, 20)
         assertEquals(60, g.say(me, 60)); assertEquals(Who.YOU, g.who)

@@ -393,7 +393,7 @@ object VoicePrint {
     /** The sound of one phrase, or null and why not. [quiet]: how many tenths of a second of silence end it. */
     @SuppressLint("MissingPermission")
     suspend fun record(
-        context: Context, maxMs: Long, quiet: Int = 8, source: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION, onLevel: (Float) -> Unit = {},
+        context: Context, maxMs: Long, quiet: Int = 8, source: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION, route: Boolean = false, onLevel: (Float) -> Unit = {},
     ): Pair<ShortArray?, String> = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return@withContext null to ("Microphone permission is off")
@@ -405,7 +405,9 @@ object VoicePrint {
         var loudCount = 0
         try {
             if (ar.state != AudioRecord.STATE_INITIALIZED) return@withContext null to ("Microphone is busy — close other apps using it")
+            if (route) MicRoute.attach(context, ar)               // the earbuds' mic, opened by the caller
             ar.startRecording()
+            if (route) MicRoute.started(ar)
             val end = System.currentTimeMillis() + maxMs
             var noise = 0.0
             while (System.currentTimeMillis() < end) {

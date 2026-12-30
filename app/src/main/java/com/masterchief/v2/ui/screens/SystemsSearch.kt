@@ -155,7 +155,7 @@ object SystemsIndex {
         SysEntry("Lock Spartan OS (app lock)", SysPanel.SECURITY, "lock pin fingerprint biometric"),
         SysEntry("Fingerprint to send", SysPanel.SECURITY, "biometric approve send"),
         SysEntry("Listen only to my voice (after waking)", SysPanel.SECURITY, "voice check conversation talking other people tv television video responds answering strangers ignore others speaker recognition"),
-        SysEntry("Voice signature (answer only my voice)", SysPanel.SECURITY, "voiceprint voice match lock enroll tv television someone else other people strangers wakes waking up random answers others"),
+        SysEntry("Voice signature (answer only my voice)", SysPanel.SECURITY, "voiceprint voice match lock enroll tv television someone else other people strangers wakes waking up random answers others earbuds bluetooth headset ignores me"),
         // Voice
         SysEntry("Microphone (phone / Bluetooth earbuds)", SysPanel.VOICE, "mic microphone bluetooth earbuds headset earphones airpods listening through input"),
         SysEntry("Voice engine (natural / phone voice)", SysPanel.VOICE, "voice tts speak natural gemini robotic sounds weird strange slow delay offline"),
