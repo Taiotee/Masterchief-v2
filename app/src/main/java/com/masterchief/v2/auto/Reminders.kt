@@ -14,7 +14,7 @@ import java.util.Locale
 /** Reminders that fire at a time (once, daily, weekdays or weekly), spoken and shown as a notification. */
 object Reminders {
 
-    data class Reminder(val id: Long, val text: String, val at: Long, val repeat: String)
+    data class Reminder(val id: Long, val text: String, val at: Long, val repeat: String, val urgent: Boolean = false)
 
     private const val PREFS = "reminders"
     private val fmt get() = SimpleDateFormat("EEE d MMM HH:mm", Locale.getDefault())
@@ -25,7 +25,7 @@ object Reminders {
             val a = JSONArray(raw)
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
-                Reminder(o.getLong("id"), o.getString("text"), o.getLong("at"), o.optString("repeat", "none"))
+                Reminder(o.getLong("id"), o.getString("text"), o.getLong("at"), o.optString("repeat", "none"), o.optBoolean("urgent"))
             }
         }.getOrDefault(emptyList()).sortedBy { it.at }
     }
@@ -38,12 +38,12 @@ object Reminders {
 
     private fun save(context: Context, list: List<Reminder>) {
         val a = JSONArray()
-        list.forEach { a.put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("repeat", it.repeat)) }
+        list.forEach { a.put(JSONObject().put("id", it.id).put("text", it.text).put("at", it.at).put("repeat", it.repeat).put("urgent", it.urgent)) }
         context.getSharedPreferences(PREFS, 0).edit().putString("list", a.toString()).apply()
         _changes.value++
     }
 
-    fun describe(r: Reminder) = "#${r.id % 100000} ${fmt.format(Date(r.at))} — ${r.text}" + (if (r.repeat != "none") " (${r.repeat})" else "")
+    fun describe(r: Reminder) = "#${r.id % 100000} ${fmt.format(Date(r.at))} — ${r.text}" + (if (r.repeat != "none") " (${r.repeat})" else "") + (if (r.urgent) " (urgent)" else "")
 
     /** "2026-12-14 15:00", "15:00" (next time it comes round), "in 20 minutes", "in 2 hours". */
     fun parseWhen(s: String): Long? {
@@ -74,11 +74,14 @@ object Reminders {
     }
 
     @Synchronized
-    fun add(context: Context, text: String, at: Long, repeat: String = "none"): String {
+    fun add(context: Context, text: String, at: Long, repeat: String = "none", urgent: Boolean = false): String {
         if (at < System.currentTimeMillis() - 60_000) return "That time has already passed (${fmt.format(Date(at))}). Give a time in the future."
         val rep = repeat.lowercase().takeIf { it in setOf("daily", "weekdays", "weekly") } ?: "none"
-        val r = Reminder(System.currentTimeMillis(), text.trim(), at, rep)
-        all(context).firstOrNull { ReminderMatch.key(entry(it)) == ReminderMatch.key(entry(r)) }?.let { return "Already set, so I didn't add it twice: " + describe(it) }
+        val r = Reminder(System.currentTimeMillis(), text.trim(), at, rep, urgent)
+        all(context).firstOrNull { ReminderMatch.key(entry(it)) == ReminderMatch.key(entry(r)) }?.let {
+            if (urgent && !it.urgent) return "Already set. " + setUrgent(context, setOf(it.id), true)
+            return "Already set, so I didn't add it twice: " + describe(it)
+        }
         save(context, all(context) + r)
         schedule(context, r)
         return "Reminder set: " + describe(r)
@@ -111,6 +114,25 @@ object Reminders {
         if (left.isNotEmpty()) return "COULDN'T REMOVE: " + left.joinToString("; ") { describe(it) } + ". Tell the user it's still there."
         return "Cancelled, and checked it's gone: " + hit.groupBy { ReminderMatch.key(entry(it)) }.values
             .joinToString("; ") { describe(it.first()) + (if (it.size > 1) " (${it.size} copies)" else "") }
+    }
+
+    /** Marks the reminder the user means as urgent, or takes the mark off. Found the same way as for [cancel]. */
+    fun markUrgent(context: Context, what: String, on: Boolean): String {
+        val list = all(context)
+        return when (val p = ReminderMatch.pick(list.map { entry(it) }, what)) {
+            is ReminderMatch.Pick.Hit -> setUrgent(context, p.ids.toSet(), on)
+            is ReminderMatch.Pick.Several -> "NOTHING CHANGED YET: several different reminders match \"$what\". Ask the user which one, then use its # number:\n" +
+                list.filter { it.id in p.ids }.joinToString("\n") { describe(it) }
+            ReminderMatch.Pick.None -> "NOTHING CHANGED: no reminder matches \"$what\". Current reminders:\n" + list(context)
+        }
+    }
+
+    @Synchronized
+    fun setUrgent(context: Context, ids: Set<Long>, on: Boolean): String {
+        save(context, all(context).map { if (it.id in ids) it.copy(urgent = on) else it })
+        val now = all(context).filter { it.id in ids }
+        if (now.isEmpty()) return "NOTHING CHANGED: that reminder is no longer there."
+        return (if (on) "Marked urgent, so it vibrates and is spoken: " else "No longer urgent: ") + now.joinToString("; ") { describe(it) }
     }
 
     fun list(context: Context): String {

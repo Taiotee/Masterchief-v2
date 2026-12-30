@@ -15,6 +15,16 @@ internal object ReminderMatch {
 
     private fun words(t: String) = Regex("[\\p{L}\\p{N}']+").findAll(t.lowercase()).map { it.value }.toList()
 
+    private val URGENT_LEAD = Regex("\\b(?:an? |another )?(?:very |really )?urgent reminder\\b", RegexOption.IGNORE_CASE)
+    private val URGENT_TAIL = Regex("[,.;:]? (?:and )?(?:it's|it is|its|this is|that's|this one's|this one is|make it|mark it(?: as)?|set it as)(?: very| really)? urgent[.! ]*$", RegexOption.IGNORE_CASE)
+
+    /** "set an urgent reminder to…", "remind me…, it's urgent": the request without those words, and whether they were there. */
+    fun urgency(said: String): Pair<String, Boolean> {
+        val s = said.replace('\u2019', '\'')
+        val r = s.replace(URGENT_LEAD, "a reminder").replace(URGENT_TAIL, "")
+        return if (r == s) said to false else r to true
+    }
+
     /** Identical reminders share a key: same words, same time, same repeat. */
     fun key(e: Entry): String {
         val c = Calendar.getInstance().apply { timeInMillis = e.at }

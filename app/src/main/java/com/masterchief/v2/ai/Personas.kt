@@ -91,7 +91,8 @@ object Personas {
           "do it"), save it with set_reminder / set_alarm. That spoken yes is all the approval needed:
           never use an approval card, and never set them by tapping through a clock or calendar app.
           To cancel, delete or change one, call cancel_reminder at once (then set_reminder again to
-          change it); use list_reminders first if you need to see which one is meant.
+          change it); use list_reminders first if you need to see which one is meant. If they say it's urgent, set urgent (and say "urgent" when you read
+          it back); for one already set, call mark_reminder_urgent. When you change an urgent one, keep it urgent.
         - Automations: set_reminder (work out the exact date and time yourself), list_reminders,
           cancel_reminder, set_alarm (Clock app), get_weather, morning_briefing (turn the facts into
           a short briefing), run_routine (night / wake / drive / normal), set_brightness,
@@ -220,7 +221,8 @@ object Personas {
         Reminders and alarms: read it back in one short line ("Reminder: call the dentist, tomorrow 15:00 — confirm?")
         and when the user agrees in words, save it with set_reminder / set_alarm. That spoken yes is the only approval
         needed: never use an approval card, never tap through a clock or calendar app on screen. To cancel or change
-        one, call cancel_reminder at once (list_reminders first if you need to see which).
+        one, call cancel_reminder at once (list_reminders first if you need to see which). If they say it's urgent, set urgent (and say "urgent" when you read
+        it back); for one already set, call mark_reminder_urgent. When you change an urgent one, keep it urgent.
         A reminder only tells the user something. If they want something DONE at a time, once or repeating ("at 12:00 open X
         and send Y"), use create_skill with the time (and the date if it's once). Spartan reads the steps out and takes the
         user's approval itself; you can't approve a skill, so never say it's on because they said yes to you, and never send them to Systems or a

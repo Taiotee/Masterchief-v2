@@ -118,7 +118,7 @@ object SystemsIndex {
         SysEntry("Never-clear apps", SysPanel.NOTIFY, "never clear keep protect exclude app notifications disappeared missing vanished"),
         SysEntry("Noisy apps — never opened", SysPanel.NOTIFY, "noisy apps turn off notifications spam junk report bundle bundled"),
         SysEntry("Suggest reminders from messages", SysPanel.NOTIFY, "reminder suggestion message time meeting"),
-        SysEntry("Reminders", SysPanel.AUTO, "remind alarms"),
+        SysEntry("Reminders", SysPanel.AUTO, "remind alarms urgent vibrate"),
         SysEntry("Routines", SysPanel.AUTO, "drive driving wake normal mode"),
         // Finance
         SysEntry("Spending this month", SysPanel.FINANCE, "money bank budget transactions ledger"),

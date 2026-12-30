@@ -362,7 +362,18 @@ object PhoneTools {
                 Triple("text", "string", "What to remind the user about"),
                 Triple("when", "string", "yyyy-MM-dd HH:mm, or 'in 20 minutes' / 'in 2 hours'"),
                 Triple("repeat", "string", "none, daily, weekdays or weekly"),
+                Triple("urgent", "boolean", "true ONLY when the user says it's urgent. It then vibrates as well as being spoken; in a pocket it only vibrates."),
                 required = listOf("text", "when"),
+            ), "reminders"
+        ),
+        ToolSpec(
+            "mark_reminder_urgent",
+            "Mark a reminder that is already set as urgent (it vibrates as well as being spoken), or take the mark off. Do it as soon as the user asks. " +
+                "Never decide by yourself that something is urgent.",
+            schema(
+                Triple("which", "string", "The # number, words from the reminder, or its time"),
+                Triple("on", "boolean", "true = urgent, false = an ordinary reminder again"),
+                required = listOf("which", "on"),
             ), "reminders"
         ),
         ToolSpec("list_reminders", "List the user's reminders.", schema(), "reminders"),
@@ -658,8 +669,9 @@ object PhoneTools {
                 "set_reminder" -> {
                     val at = com.masterchief.v2.auto.Reminders.parseWhen(str("when") ?: "")
                         ?: return@executor "Couldn't understand the time \"${str("when")}\". Use yyyy-MM-dd HH:mm."
-                    com.masterchief.v2.auto.Reminders.add(context, str("text") ?: "Reminder", at, str("repeat") ?: "none")
+                    com.masterchief.v2.auto.Reminders.add(context, str("text") ?: "Reminder", at, str("repeat") ?: "none", bool("urgent"))
                 }
+                "mark_reminder_urgent" -> com.masterchief.v2.auto.Reminders.markUrgent(context, str("which") ?: "", bool("on"))
                 "list_reminders" -> com.masterchief.v2.auto.Reminders.list(context)
                 "cancel_reminder" -> com.masterchief.v2.auto.Reminders.cancel(context, str("which") ?: "")
                 "not_my_voice" -> com.masterchief.v2.voice.VoicePrint.markNotMe(context)

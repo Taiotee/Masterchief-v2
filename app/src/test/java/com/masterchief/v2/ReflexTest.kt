@@ -84,6 +84,16 @@ class ReflexTest {
             assertTrue(s, p(s) is Hint)
     }
 
+    @Test fun `a reminder called urgent is marked urgent`() {
+        for (t in listOf("remind me to call the bank tomorrow at 9 am, it's urgent", "Remind me to call the bank tomorrow at 9 am. It\u2019s very urgent.",
+            "set an urgent reminder to call the bank tomorrow at 9 am", "remind me to call the bank tomorrow at 9 am and make it urgent")) ask(t).let {
+            assertEquals(t, mapOf("text" to "Call the bank", "when" to "2026-12-26 09:00", "repeat" to "none", "urgent" to "true"), it.args)
+            assertTrue(it.question, "marked urgent" in it.question)
+        }
+        assertNull(ask("remind me to call the bank tomorrow at 9 am").args["urgent"])
+        ask("remind me to ring urgent care tomorrow at 9 am").let { assertEquals("Ring urgent care", it.args["text"]); assertNull(it.args["urgent"]) }
+    }
+
     @Test fun `alarms and timers`() {
         assertEquals(mapOf("time" to "06:30"), ask("set an alarm for 6:30").args)
         assertEquals(mapOf("time" to "06:00"), ask("wake me up at six tomorrow").args)

@@ -210,6 +210,7 @@ internal object Reflex {
     fun parse(said: String, now: LocalDateTime, apps: () -> List<String>): Hit? {
         val s = core(said)
         if (s.isEmpty() || s.length > 160) return null
+        val (request, urgent) = com.masterchief.v2.auto.ReminderMatch.urgency(s)
         return when {
             HELP_ASK.matches(s) -> Do("help")
             TIME.matches(s) -> Do("time")
@@ -233,7 +234,7 @@ internal object Reflex {
                 else Do("cancel_reminder", mapOf("which" to w), instant = false)
             }
             TIMER.matches(s) -> timer(TIMER.matchEntire(s)!!)
-            REMIND.matches(s) -> reminder(REMIND.matchEntire(s)!!.groupValues[1], now)
+            REMIND.matches(request) -> reminder(REMIND.matchEntire(request)!!.groupValues[1], now, urgent)
             ALARM.matches(s) -> alarm(ALARM.matchEntire(s)!!.groupValues[1], now)
             Pages.parse(s) != null -> Do("open_page", mapOf("page" to Pages.parse(s)!!))
             OPEN.matches(s) -> open(OPEN.matchEntire(s)!!.groupValues[1], s, apps())
@@ -262,7 +263,7 @@ internal object Reflex {
     private fun timerFor(min: Int) = Ask("set_reminder", mapOf("text" to "Your ${length(min)} timer is up", "when" to "in $min minutes", "repeat" to "none"),
         "Timer for ${length(min)}. Shall I start it?")
 
-    private fun reminder(rest: String, now: LocalDateTime): Hit {
+    private fun reminder(rest: String, now: LocalDateTime, urgent: Boolean): Hit {
         val r = rest.trim()
         val found = WHEN_START.find(r)?.let { it.groupValues[1] to r.substring(it.range.last + 1) }
             ?: WHEN_END.find(r)?.let { it.groupValues[1] to r.substring(0, it.range.first) }
@@ -271,8 +272,8 @@ internal object Reflex {
         return when {
             what.isEmpty() || Regex("to|that|about|for", RegexOption.IGNORE_CASE).matches(what) -> Hint("Tell me what and when, for example “remind me to call the bank tomorrow at 9 am”.")
             m == null -> Hint("I need a clear time that's still to come, for example “remind me to $what tomorrow at 9 am”.")
-            else -> Ask("set_reminder", mapOf("text" to what.replaceFirstChar { it.uppercase() }, "when" to m.stamp(), "repeat" to m.repeat),
-                "Remind you: “$what”, ${m.spoken}. Shall I save it?")
+            else -> Ask("set_reminder", mapOf("text" to what.replaceFirstChar { it.uppercase() }, "when" to m.stamp(), "repeat" to m.repeat) + (if (urgent) mapOf("urgent" to "true") else emptyMap()),
+                "Remind you: “$what”, ${m.spoken}${if (urgent) ", marked urgent" else ""}. Shall I save it?")
         }
     }
 

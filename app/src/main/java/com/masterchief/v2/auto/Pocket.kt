@@ -80,12 +80,13 @@ internal object Pocket {
     }
 
     /** Two firm pulses: Spartan has something for you. */
-    fun vibrate(c: Context) {
+    /** [urgent]: longer, and it counts as an alarm, so a silent phone still does it. */
+    fun vibrate(c: Context, urgent: Boolean = false) {
         val v = c.getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
-        val e = VibrationEffect.createWaveform(longArrayOf(0, 350, 180, 350), -1)
+        val e = VibrationEffect.createWaveform(if (urgent) longArrayOf(0, 700, 250, 700, 250, 700) else longArrayOf(0, 350, 180, 350), -1)
         // without a purpose, Android drops vibrations asked for in the background
-        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION))
-        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build())
+        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(if (urgent) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_NOTIFICATION))
+        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(if (urgent) android.media.AudioAttributes.USAGE_ALARM else android.media.AudioAttributes.USAGE_NOTIFICATION).build())
     }
 
     /** The "Test it" button: time to put the phone away, then what it would do there, and what the sensors said. */

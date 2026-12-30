@@ -236,9 +236,12 @@ fun AutomationsPanel() {
         Spacer(Modifier.height(12.dp))
         Text("REMINDERS", style = MaterialTheme.typography.titleSmall, color = accent)
         if (reminders.isEmpty()) Text("None yet — ask Cortana: “remind me to pay rent on the 1st at 9am”.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
+        else Text("Tap Urgent, or say “it's urgent”, and that reminder vibrates as well as being spoken. In your pocket it only vibrates.", style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim)
         reminders.forEach { r ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(Reminders.describe(r), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+                Spacer(Modifier.width(6.dp))
+                HoloButton("Urgent", accent = if (r.urgent) accent else Spartan.TextDim, filled = r.urgent) { Reminders.setUrgent(context, setOf(r.id), !r.urgent); changed() }
                 Spacer(Modifier.width(6.dp))
                 HoloButton("✕", accent = Spartan.TextDim) { Reminders.remove(context, setOf(r.id)); changed() }
             }

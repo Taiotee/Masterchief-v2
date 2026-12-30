@@ -122,10 +122,34 @@ object Routines {
         return why
     }
 
+    /**
+     * A reminder the user called urgent: always a vibration, and spoken as well unless the phone is in a pocket or bag. During a
+     * phone call or a live conversation it only vibrates, and is spoken within a minute of the end ([tries]: minutes waited, two hours at most).
+     */
+    suspend fun urgent(c: Context, id: Long, text: String, tries: Int) {
+        if (c.getSystemService(android.media.AudioManager::class.java).mode != android.media.AudioManager.MODE_NORMAL) {
+            if (tries == 0) Pocket.vibrate(c, urgent = true)
+            if (tries < 120) Alarms.exact(c, System.currentTimeMillis() + 60_000, PendingIntent.getBroadcast(
+                c, (id % Int.MAX_VALUE).toInt(),
+                Intent(c, AutoReceiver::class.java).setAction(AutoReceiver.ACTION_URGENT).putExtra("id", id).putExtra("text", text).putExtra("tries", tries + 1),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            ))
+            return
+        }
+        val aloud = Pocket.maySpeak(c, quiet = true)        // looked at first: shaking would muddle the sensors
+        Pocket.vibrate(c, urgent = true)
+        if (aloud) speak("Urgent reminder. $text")
+    }
+
     /** Speaks a line nobody asked for, in Cortana's voice. In a pocket or bag it's a vibration instead ([Pocket]). */
     suspend fun say(text: String) {
         val app = SpartanApp.instance
         if (!Pocket.maySpeak(app)) return
+        speak(text)
+    }
+
+    private suspend fun speak(text: String) {
+        val app = SpartanApp.instance
         runCatching { WakeWord.pausedWhile { app.voice.speak(Persona.CORTANA, text, app.settings.current().voice) } }
     }
 }
