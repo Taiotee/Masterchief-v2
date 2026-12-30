@@ -102,7 +102,7 @@ class SkillJob(context: Context, params: WorkerParameters) : CoroutineWorker(con
         if (aloud) {
             val worked = ok && SkillRules.outcome(report) != SkillRules.Outcome.FAILED
             val p = if (chief) Persona.CHIEF else Persona.CORTANA
-            val why = Routines.readOut(if (worked) heard else "${s.name} didn't work this time. ${said.take(300)}", p)
+            val why = Routines.readOut(if (worked) heard else "${s.name} didn't work this time. ${said.take(300)}", p, SkillRules.evenOnSilent(s.name, s.steps))
             Skills.update(c, id) { it.copy(lastResult = it.lastResult + if (why == null) ", read aloud" else ", not read out: $why") }
             if (why != null) SpartanApp.instance.conversation.note(p, "${s.name} wasn't read out: $why")
         }

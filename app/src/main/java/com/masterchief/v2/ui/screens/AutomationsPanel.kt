@@ -87,7 +87,7 @@ fun AutomationsPanel() {
         }
         key(change) {
             AutoToggle("Stay quiet on silent", "On silent, vibrate or Do Not Disturb she doesn't speak up by herself. Reminders give one short buzz; urgent ones and parking running out give three long ones, " +
-                "again every few minutes until you open or clear them, three times at most. In Do Not Disturb only those two buzz. A briefing isn't read out on silent. When you speak to her she always answers out loud.",
+                "again every few minutes until you open or clear them, three times at most. In Do Not Disturb only those two buzz. The morning and news briefings are still read out. When you speak to her she always answers out loud.",
                 com.masterchief.v2.auto.Pocket.hush(context)) { com.masterchief.v2.auto.Pocket.setHush(context, it); changed() }
         }
         var pocketTest by remember { mutableStateOf("") }

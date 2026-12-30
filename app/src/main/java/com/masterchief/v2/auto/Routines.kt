@@ -96,8 +96,9 @@ object Routines {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    /** Reads out something the user set to be read at this time, like the briefing. Null when it was heard, otherwise why it wasn't. */
-    suspend fun readOut(text: String, p: Persona = Persona.CORTANA): String? {
+    /** Reads out something the user set to be read at this time, like the briefing. Null when it was heard, otherwise why it wasn't.
+     * [briefing]: the user wants the morning and news briefings heard on silent too, and with the volume at zero. */
+    suspend fun readOut(text: String, p: Persona = Persona.CORTANA, briefing: Boolean = false): String? {
         val app = SpartanApp.instance
         val why = try {
             val am = app.getSystemService(android.media.AudioManager::class.java)
@@ -106,12 +107,13 @@ object Routines {
             fun talking() = am.mode != android.media.AudioManager.MODE_NORMAL
             if (talking()) kotlinx.coroutines.withTimeoutOrNull(90_000) { while (talking()) kotlinx.coroutines.delay(2_000) }
             if (talking()) "you were on a call."
-            else if (Pocket.quietNow(app)) "your phone was on silent."
-            else if (Pocket.mute(app)) { Pocket.vibrate(app); "the phone's media volume is at zero, so it buzzed instead." }
+            else if (!briefing && Pocket.quietNow(app)) "your phone was on silent."
+            else if (!briefing && Pocket.mute(app)) { Pocket.vibrate(app); "the phone's media volume is at zero, so it buzzed instead." }
             else if (!Pocket.maySpeak(app, asked = true)) "the phone seemed to be in a pocket or bag, so it vibrated instead."
             else {
                 val before = app.voice.played
-                WakeWord.pausedWhile { app.voice.speak(p, text, app.settings.current().voice) }
+                suspend fun read() = WakeWord.pausedWhile { app.voice.speak(p, text, app.settings.current().voice) }
+                if (briefing) com.masterchief.v2.voice.Loud.answering(app) { read() } else read()
                 when {
                     app.voice.played == before -> "the voice didn't start."
                     nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE -> "Do Not Disturb is set to total silence."

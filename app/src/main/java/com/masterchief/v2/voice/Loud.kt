@@ -6,7 +6,8 @@ import android.media.AudioManager
 
 /**
  * The user said something out loud to Cortana or Chief, so the answer is heard, even with the media volume at zero: it goes up
- * while they speak and straight back afterwards. Never used for anything Spartan says by itself.
+ * while they speak and straight back afterwards. Also for the briefings, which the user wants heard on silent; for nothing else
+ * Spartan says by itself.
  */
 internal object Loud {
     private var holds = 0

@@ -233,6 +233,10 @@ internal object SkillRules {
     }
     fun isBriefing(name: String, steps: List<String>) = (listOf(name) + steps).any { BRIEFING.containsMatchIn(it) }
 
+    private val NEWS = Regex("\\bnews\\b", RegexOption.IGNORE_CASE)
+    /** Read out even when the phone is on silent: a briefing, or the news, whatever the skill is called. */
+    fun evenOnSilent(name: String, steps: List<String>) = isBriefing(name, steps) || (listOf(name) + steps).any { NEWS.containsMatchIn(it) }
+
     /** A report for the ear, and what's only shown with it: the links after a SOURCES line. */
     fun split(report: String): Pair<String, String> {
         val m = Regex("(?im)^[ \\t*#]*(?:sources|links)[ \\t*]*:[ \\t*]*").find(report) ?: return report.trim() to ""

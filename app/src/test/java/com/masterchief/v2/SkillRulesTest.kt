@@ -141,6 +141,9 @@ class SkillRulesTest {
         assertFalse(SkillRules.aloud("Phone check", listOf("Give me a brief look at the storage")))
         assertFalse(SkillRules.aloud("Daily storage analysis", listOf("Check the storage", "Report what can be cleaned")))
         assertFalse(SkillRules.aloud("Email check", listOf("Read my emails", "Tell me about urgent ones")))
+        assertTrue(SkillRules.evenOnSilent("General news", listOf("Search the web for today's top stories", "Read it out")))
+        assertTrue(SkillRules.evenOnSilent("Morning briefing", listOf("Check the weather")))
+        assertFalse(SkillRules.evenOnSilent("Email check", listOf("Read my emails out loud")))
         assertFalse(SkillRules.aloud("Daily briefing", listOf("Check the weather", "Notify me silently")))
         assertFalse(SkillRules.aloud("Daily briefing", listOf("Check the weather, but don't read it aloud")))
     }
