@@ -314,7 +314,7 @@ internal object Parking {
         // the street is only told when they're really in it: beside one, it could be where they live
         val ask = place?.takeIf { !it.street }?.let { ParkRules.describe(it.name, near, address?.thoroughfare?.takeIf { _ -> it.inside }, town, it.operator) }
         val web = if (ask == null) null else withTimeoutOrNull(100_000) {
-            try { online(c, ask, place.website) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (_: Exception) { null }
+            try { online(c, ask, place?.website) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (_: Exception) { null }
         }
         looked(c, when { place == null || place.street -> "nothing to search for"; ask == null -> "the map gives no name for it, and I couldn't tell the town"; web == null -> "the search didn't answer"; else -> web.second })
         val rules = ParkRules.both(map, web?.first ?: Rules(Kind.UNKNOWN)).let {
