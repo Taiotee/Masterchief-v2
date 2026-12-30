@@ -44,8 +44,17 @@ object CallAnnouncer {
     fun mode(c: Context) = c.getSharedPreferences(PREFS, 0).getString("announce", "always") ?: "always"
     fun setMode(c: Context, m: String) = c.getSharedPreferences(PREFS, 0).edit().putString("announce", m).apply()
 
+    private val rings = com.masterchief.v2.voice.Discreet.Rings()
+    /** Some phones put the name in the title, others below it. */
+    private fun caller(title: String, text: String) = person(title).ifBlank { person(text) }
+    private fun person(t: String) = t.replace(Regex("(?i)incoming (voice |video )?call|ongoing call|missed call|(?:voice |video )?call from"), "").trim(' ', ':', '-', '·').lowercase()
+    fun ended(title: String, text: String) = rings.over(caller(title, text), System.currentTimeMillis())
+
     fun onNotification(c: Context, item: NotificationItem, category: String?) {
         if (category != Notification.CATEGORY_CALL) return
+        val name = caller(item.title, item.text)
+        val ringing = c.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_RINGTONE || Regex("incoming|ringing|call from", RegexOption.IGNORE_CASE).containsMatchIn(item.title + " " + item.text)
+        if (!ringing) rings.answered(name) else if (rings.ring(name, System.currentTimeMillis())) com.masterchief.v2.auto.Pocket.rangTwice(c)
         val m = mode(c)
         if (m == "off" || (m == "driving" && !com.masterchief.v2.auto.AutoPrefs.driving(c))) return
         if (!Regex("incoming|calling|ringing|call from|voice call|video call", RegexOption.IGNORE_CASE).containsMatchIn(item.text + " " + item.title + " " + item.app) &&

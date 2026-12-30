@@ -91,6 +91,8 @@ internal object Pocket {
     /** Speaking would reach nobody. */
     fun mute(c: Context) = com.masterchief.v2.voice.MicRoute.usage() == android.media.AudioAttributes.USAGE_ASSISTANT &&
         c.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+    /** The same person rang twice while the phone keeps quiet: that may be an emergency. */
+    fun rangTwice(c: Context) { if (hush(c) && (dnd(c) || c.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT)) buzz(c, PocketRules.Buzz.LONG) }
     /** On silent with nothing in the ear, and not driving: nothing is read out. */
     fun quietNow(c: Context) = silent(c) && !AutoPrefs.driving(c) && !earbuds(c)
 

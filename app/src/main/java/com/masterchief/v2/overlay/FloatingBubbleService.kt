@@ -386,9 +386,10 @@ class FloatingBubbleService : Service() {
                         val follow = com.masterchief.v2.local.Offline.followUp(reply, com.masterchief.v2.messages.MessageGate.followUp(reply, settings.voice.followUpSeconds))
                         showCaption(p, "TRANSMITTING · TALK TO INTERRUPT", reply)
                         app.conversation.setHolo(p, HoloState.SPEAKING)
+                        val aloud = com.masterchief.v2.voice.Loud.spoken(this, r.text, reply)
                         if (live) {
                             val (heard, interrupted) = com.masterchief.v2.voice.LiveEar.speakThenListen(
-                                this, app.voice, p, reply, settings.voice,
+                                this, app.voice, p, aloud, settings.voice, sure = r.sure,
                                 waitMs = if (follow <= 0) 0L else follow * 1000L,
                                 onListening = {
                                     app.conversation.setHolo(p, HoloState.LISTENING)
@@ -417,7 +418,7 @@ class FloatingBubbleService : Service() {
                                 }
                             }
                         }
-                        val out = com.masterchief.v2.voice.BargeIn.speak(this, app.voice, p, reply, settings.voice)
+                        val out = com.masterchief.v2.voice.BargeIn.speak(this, app.voice, p, aloud, settings.voice, r.sure)
                         app.conversation.setHolo(p, HoloState.IDLE)
                         turn++
                         if (out is com.masterchief.v2.voice.BargeIn.Outcome.Interrupted) {

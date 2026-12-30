@@ -48,6 +48,7 @@ class PocketRulesTest {
             PocketRules.plan(w, how, silent, dnd, mute, ears, driving)
         // as before when nothing is quiet
         assertEquals(Plan(true, Buzz.LONG), p(Weight.URGENT)); assertEquals(Plan(false, Buzz.LONG), p(Weight.URGENT, How.VIBRATE))
+        assertEquals(Plan(false, Buzz.LONG, true), p(Weight.TIMER, silent = true))
         for (w in listOf(Weight.PARKING, Weight.REMINDER, Weight.NUDGE)) { assertEquals(Plan(true, Buzz.NONE), p(w)); assertEquals(Plan(false, Buzz.TWICE), p(w, How.VIBRATE)) }
         // silent
         assertEquals(Plan(false, Buzz.LONG, true), p(Weight.URGENT, silent = true)); assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, silent = true))

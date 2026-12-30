@@ -27,7 +27,7 @@ internal object PocketRules {
         if (on && pocket && !earbuds && !driving) How.VIBRATE else How.SPEAK
 
     /** What there is to tell. REMINDER: an ordinary one, and other things that can wait. NUDGE: Cortana's own ideas. */
-    enum class Weight { URGENT, PARKING, REMINDER, NUDGE }
+    enum class Weight { URGENT, PARKING, TIMER, REMINDER, NUDGE }
     enum class Buzz { NONE, SHORT, TWICE, LONG }
     /** [again]: it can only be felt, so it buzzes again until it's dealt with. */
     data class Plan(val speak: Boolean, val buzz: Buzz, val again: Boolean = false)
@@ -38,7 +38,7 @@ internal object PocketRules {
      */
     fun plan(what: Weight, how: How, silent: Boolean, dnd: Boolean, mute: Boolean, earbuds: Boolean, driving: Boolean): Plan {
         val quiet = (silent || dnd) && !driving
-        val strong = what == Weight.URGENT || what == Weight.PARKING
+        val strong = what == Weight.URGENT || what == Weight.PARKING || what == Weight.TIMER
         val speak = !mute && how == How.SPEAK && (!quiet || (earbuds && (!dnd || strong)))
         val buzz = when {
             what == Weight.URGENT -> Buzz.LONG

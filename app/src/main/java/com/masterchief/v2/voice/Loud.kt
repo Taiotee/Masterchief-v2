@@ -14,12 +14,13 @@ internal object Loud {
     private fun p(c: Context) = c.getSharedPreferences("loud", 0)
     private fun am(c: Context) = c.getSystemService(AudioManager::class.java)
 
-    @Synchronized fun on(c: Context) {
+    /** [sure]: it was surely the user. Otherwise the volume only goes up a little. */
+    @Synchronized fun on(c: Context, sure: Boolean = true) {
         if (holds++ > 0 || MicRoute.usage() != AudioAttributes.USAGE_ASSISTANT) return        // a headset in a call has its own volume
         runCatching {
             val am = am(c)
             if (am.getStreamVolume(AudioManager.STREAM_MUSIC) > 0) return
-            val level = (am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 2 / 5).coerceAtLeast(1)
+            val level = (am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * (if (sure) 2 else 1) / 5).coerceAtLeast(1)
             p(c).edit().putInt("lifted", level).apply()
             am.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
         }
@@ -35,5 +36,11 @@ internal object Loud {
         runCatching { am(c).let { if (it.getStreamVolume(AudioManager.STREAM_MUSIC) == level) it.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) } }
     }
 
-    suspend fun <T> answering(c: Context, block: suspend () -> T): T { on(c); try { return block() } finally { off(c) } }
+    /** What is said out loud for [reply]: on a silent phone a private answer stays in the chat, unless they ask to hear it. */
+    fun spoken(c: Context, asked: String, reply: String): String = if (keep(c, asked, reply)) Discreet.INSTEAD else reply
+    /** A message or skill waiting for the user's approval is always read out. */
+    fun keep(c: Context, asked: String, reply: String) = com.masterchief.v2.auto.Pocket.quietNow(c) && Discreet.hide(asked, reply) &&
+        !com.masterchief.v2.messages.MessageGate.isReadOut(reply) && !com.masterchief.v2.skills.SkillApproval.awaits(reply)
+
+    suspend fun <T> answering(c: Context, sure: Boolean = true, block: suspend () -> T): T { on(c, sure); try { return block() } finally { off(c) } }
 }

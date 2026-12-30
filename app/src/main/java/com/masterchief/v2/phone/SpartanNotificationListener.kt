@@ -76,6 +76,7 @@ class SpartanNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.notification.category == Notification.CATEGORY_CALL) runCatching { com.masterchief.v2.extras.CallAnnouncer.ended(sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(), sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()) }
         QuickReply.forget(sbn.key)
         NotificationStore.removed(this, sbn.key)
     }

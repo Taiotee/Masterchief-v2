@@ -359,7 +359,7 @@ object PhoneTools {
             "set_reminder",
             "Set a reminder that pops up and is spoken at a time. It ONLY tells the user something: if they want you to DO something at that time, use create_skill. Work out the exact time yourself from the current date/time.",
             schema(
-                Triple("text", "string", "What to remind the user about"),
+                Triple("text", "string", "What to remind the user about. For a timer: \"Your 10 minute timer is up\", with what it was for"),
                 Triple("when", "string", "yyyy-MM-dd HH:mm, or 'in 20 minutes' / 'in 2 hours'"),
                 Triple("repeat", "string", "none, daily, weekdays or weekly"),
                 Triple("urgent", "boolean", "true ONLY when the user says it's urgent. It then vibrates as well as being spoken; in a pocket it only vibrates."),

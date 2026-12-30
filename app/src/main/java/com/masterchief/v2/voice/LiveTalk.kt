@@ -521,6 +521,8 @@ object LiveTalk {
         val gate = VoiceId.check(context)?.let { c -> launch(Dispatchers.IO) { c.warm() }; c.gate() }     // only the user's own voice is sent
         if (gate != null) note("Listening only to your voice")
         fun sure() = gate == null || gate.who == VoiceRules.Who.YOU
+        var known = false                 // the user's voice was recognised in this conversation
+        out.sure = { if (sure()) known = true; known }
         var pieces = 0L
         var skipped = 0
         var lastVoice = 0L
@@ -625,7 +627,9 @@ object LiveTalk {
 
         /** Has her tell the user how an order went, once she and the user have finished what they're saying. */
         suspend fun tell(order: String, report: String, dropped: () -> Boolean): Unit = telling.withLock {
-            val text = "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
+            val text = if (Loud.keep(context, order, report)) "[OPERATOR REPORT] The answer to \"${order.take(200)}\" is ready. It is private and the phone is on silent, so it was put in the chat on the screen instead. " +
+                "Tell the user just that, in one short sentence, and that they can say \"read it out\" to hear it. If they do, call give_order with \"read it out loud: ${order.take(200)}\"."
+                else "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
                 (if (com.masterchief.v2.skills.SkillApproval.isReadBack(report) || com.masterchief.v2.messages.MessageGate.isReadOut(report)) "Read all of it to the user now, WORD FOR WORD, leaving nothing out, and end with its question if it has one: they must hear all of it before approving."
                 else "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it.")
             for (asTurn in listOf(false, true)) {
@@ -1258,8 +1262,10 @@ object LiveTalk {
 
         val playing: Boolean get() = q.isNotEmpty() || System.currentTimeMillis() < endAt
 
+        /** Was it surely the user she is answering? */
+        @Volatile var sure: () -> Boolean = { true }
         private var lifted = false
-        private fun lift(on: Boolean) { if (on != lifted) { lifted = on; if (on) Loud.on(SpartanApp.instance) else Loud.off(SpartanApp.instance) } }
+        private fun lift(on: Boolean) { if (on != lifted) { lifted = on; if (on) Loud.on(SpartanApp.instance, sure()) else Loud.off(SpartanApp.instance) } }
 
         private val thread = Thread {
             while (running) {

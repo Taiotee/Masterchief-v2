@@ -86,8 +86,8 @@ fun AutomationsPanel() {
                 com.masterchief.v2.auto.Pocket.on(context)) { com.masterchief.v2.auto.Pocket.setOn(context, it); changed() }
         }
         key(change) {
-            AutoToggle("Stay quiet on silent", "On silent, vibrate or Do Not Disturb she doesn't speak up by herself. Reminders give one short buzz; urgent ones and parking running out give three long ones, " +
-                "again every few minutes until you open or clear them, three times at most. In Do Not Disturb only those two buzz. The morning and news briefings are still read out. When you speak to her she always answers out loud.",
+            AutoToggle("Stay quiet on silent", "On silent, vibrate or Do Not Disturb she doesn't speak up by herself. Reminders give one short buzz; urgent ones, timers and parking running out give three long ones, " +
+                "again every few minutes until you open or clear them, three times at most. In Do Not Disturb only those buzz. The same person ringing twice within ten minutes buzzes too. The morning and news briefings are still read out. When you speak to her she always answers out loud, but codes, your account and other people's messages stay in the chat unless you say “read it out”.",
                 com.masterchief.v2.auto.Pocket.hush(context)) { com.masterchief.v2.auto.Pocket.setHush(context, it); changed() }
         }
         var pocketTest by remember { mutableStateOf("") }

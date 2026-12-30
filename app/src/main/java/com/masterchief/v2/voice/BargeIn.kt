@@ -41,19 +41,19 @@ object BargeIn {
     private fun words(t: String) = Regex("[a-z']+").findAll(t.lowercase()).map { it.value }.filter { it != "unk" }.toList()
 
     /** Speaks [text]; returns [Outcome.Interrupted] if the user talked over it. */
-    suspend fun speak(context: Context, voice: VoiceOut, persona: Persona, text: String, settings: VoiceSettings): Outcome {
+    suspend fun speak(context: Context, voice: VoiceOut, persona: Persona, text: String, settings: VoiceSettings, sure: Boolean = true): Outcome {
         val canListen = settings.bargeIn &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
             WakeWord.loadModel(context) != null
         if (!canListen) {
-            Loud.answering(context) { voice.speak(persona, text, settings) }
+            Loud.answering(context, sure) { voice.speak(persona, text, settings) }
             return Outcome.Finished
         }
         val replyWords = words(VoiceOut.cleanForSpeech(text)).toSet()
         val heard = CompletableDeferred<String>()
         return coroutineScope {
             val monitor = launch(Dispatchers.IO) { watch(context, replyWords, heard) }
-            val speaking = launch { Loud.answering(context) { voice.speak(persona, text, settings) } }
+            val speaking = launch { Loud.answering(context, sure) { voice.speak(persona, text, settings) } }
             select<Unit> {
                 speaking.onJoin { }
                 heard.onAwait { }

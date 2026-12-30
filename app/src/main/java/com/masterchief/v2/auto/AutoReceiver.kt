@@ -42,7 +42,7 @@ class AutoReceiver : BroadcastReceiver() {
                 val note = (r.id % 100000).toInt() + 30000
                 show(ctx, note, if (r.urgent) "⏰ Urgent reminder" else "⏰ Reminder", r.text, "spartan_reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH)
                 runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, (if (r.urgent) "⏰ Urgent reminder: " else "⏰ Reminder: ") + r.text) }
-                if (r.urgent) Routines.urgent(ctx, r.id, r.text, 0, note) else Routines.say("Reminder. ${r.text}")
+                if (r.urgent) Routines.urgent(ctx, r.id, r.text, 0, note) else if (com.masterchief.v2.voice.Discreet.isTimer(r.text)) Routines.say(r.text, PocketRules.Weight.TIMER, note) else Routines.say("Reminder. ${r.text}")
             }
             ACTION_URGENT -> Routines.urgent(ctx, intent.getLongExtra("id", 0), intent.getStringExtra("text").orEmpty(), intent.getIntExtra("tries", 1), (intent.getLongExtra("id", 0) % 100000).toInt() + 30000)
             ACTION_BUZZ -> Pocket.buzzAgain(ctx, intent.getIntExtra("note", 0), intent.getIntExtra("times", 1))

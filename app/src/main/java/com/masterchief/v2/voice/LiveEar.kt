@@ -114,8 +114,9 @@ object LiveEar {
         onListening: () -> Unit,
         onPartial: (String) -> Unit,
         onProcessing: (String) -> Unit = {},
+        sure: Boolean = true,
     ): Pair<VoiceIn.Result, Boolean> = coroutineScope {
-        val speaking = launch { Loud.answering(context) { voice.speak(persona, reply, settings) } }
+        val speaking = launch { Loud.answering(context, sure) { voice.speak(persona, reply, settings) } }
         val cap = try {
             capture(context, speaking, { voice.stop() }, reply, settings.bargeIn, waitMs, 0, onListening, onPartial)
         } catch (e: CancellationException) {
