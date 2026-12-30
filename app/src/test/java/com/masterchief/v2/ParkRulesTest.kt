@@ -54,6 +54,31 @@ class ParkRulesTest {
         for (k in Kind.entries) assertTrue(k.name, ParkRules.tell("Mall", Rules(k, 120, from = "x.com"), "15:00").let { it.contains("sign") || k == Kind.PAID })
     }
 
+    @Test fun whatTheInternetSays() {
+        val page = "Free parking for customers for up to 2 hours. Maximum stay 90 minutes. Blue badge holders: maximum stay 3 hours. Free parking for customers only."
+        val shop = ParkRules.fromWeb("LIMITED", 120, null, "Free parking for customers for up to 2 hours", page, "shop.com")
+        assertEquals(Kind.LIMITED, shop.kind); assertTrue("for customers" in ParkRules.tell("Shop", shop, "15:00")); assertTrue("for customers" in ParkRules.tell("Shop", ParkRules.fromWeb("FREE", null, null, "Free parking for customers only", page, "shop.com"), null))
+        // a longest stay is timed, but isn't taken for free
+        val stay = ParkRules.fromWeb("UNKNOWN", 90, null, "Maximum stay 90 minutes", page, "x.com")
+        assertEquals(Kind.UNKNOWN, stay.kind); assertEquals(90, stay.freeMin); assertEquals(stay.freeMin, ParkRules.fromWeb("LIMITED", 90, null, "Maximum stay 90 minutes", page, "x.com").freeMin)
+        ParkRules.tell("X", stay, "15:00").let { assertTrue(it, "1 h 30 min" in it && "until about 15:00" in it && "sign" in it && "ree" !in it) }
+        assertNull("some drivers", ParkRules.fromWeb("UNKNOWN", 180, null, "Blue badge holders: maximum stay 3 hours", page, "x.com").freeMin)
+        assertEquals(Kind.LIMITED, ParkRules.both(ParkRules.fromMap(place(fee = "no")), stay).kind); assertEquals(Kind.PAID, ParkRules.both(ParkRules.fromMap(place(fee = "yes")), stay).kind)
+        // a page that couldn't be opened is never enough for "free"
+        for (k in listOf("FREE", "LIMITED", "UNKNOWN", null)) assertEquals(k, Kind.UNKNOWN, ParkRules.heard(k, 120, null, "x.com").kind)
+        assertEquals(120, ParkRules.heard("LIMITED", 120, null, "x.com").freeMin); assertEquals(Kind.UNKNOWN, ParkRules.heard("PAID", null, "£2", "").kind)
+        assertTrue("couldn't open" in ParkRules.tell("X", ParkRules.heard("PAID", null, "£2 an hour", "x.com"), null))
+        assertEquals("the map's free isn't cut short by an unchecked page", Kind.FREE, ParkRules.both(ParkRules.fromMap(place(fee = "no")), ParkRules.heard("LIMITED", 120, null, "x.com")).kind)
+    }
+
+    @Test fun whatToSearchFor() {
+        assertEquals("Mary Arches car park, Exeter", ParkRules.describe("Mary Arches", null, null, "Exeter", null))
+        assertEquals("King William Multi-storey, Longbrook Street, Exeter (run by Exeter City Council)", ParkRules.describe("King William Multi-storey", "Shop", "Longbrook Street", "Exeter", "Exeter City Council"))
+        assertEquals("the car park at Sainsbury's, Exeter", ParkRules.describe("", "Sainsbury's", null, "Exeter", null))
+        assertEquals("the public car park on or just off Howell Road, Exeter", ParkRules.describe("", null, "Howell Road", "Exeter", null))
+        assertNull(ParkRules.describe("", null, null, "Exeter", null)); assertNull(ParkRules.describe("Mary Arches", null, null, null, null))
+    }
+
     @Test fun timeToWalkBack() {
         val now = 0L; val end = 120 * MIN
         assertEquals(60 * MIN, ParkRules.lookAt(now, end)); assertEquals(100 * MIN, ParkRules.warnAt(now, end, 3)); assertEquals(88 * MIN, ParkRules.warnAt(now, end, 20))

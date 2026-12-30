@@ -89,6 +89,20 @@ object Web {
         }
     }
 
+    /** An answer from Google Search itself, written the way [system] says. Null: no key, switched off, or the allowance is used up. */
+    suspend fun google(c: Context, question: String, system: String): Answer? {
+        requireOn()
+        val key = runCatching { SpartanApp.instance.settings.current().geminiKey }.getOrDefault("")
+        if (key.isBlank() || !ApiSwitch.on(ApiSwitch.Api.GEMINI)) return null
+        for (m in models(c, key).filter { !resting(c, it) }.take(3)) {
+            try { return grounded(c, key, m, question, emptyList(), false, emptyList(), system) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e }
+            catch (e: Exception) { if (WebRules.usedUp(e.message)) rest(c, m) }
+        }
+        return null
+    }
+
     private fun systemText(brief: Boolean) = """
         You are the web intelligence of Spartan OS, answering with live information from the internet.
         It is now ${today()}. Use up-to-date search results, not memory, for anything that can change
@@ -100,7 +114,7 @@ object Web {
     """.trimIndent()
 
     /** Gemini + Google Search grounding. */
-    private suspend fun grounded(c: Context, key: String, m: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>): Answer {
+    private suspend fun grounded(c: Context, key: String, m: String, question: String, history: List<Turn>, brief: Boolean, files: List<Attachment>, system: String = systemText(brief)): Answer {
         // everything that goes along has to fit in one request, and in the phone's memory
         var room = MOST_ALONG
         val fileParts = files.flatMap { a ->
@@ -109,7 +123,7 @@ object Web {
             listOfNotNull(part, figures(c, a))
         }
         val body = buildJsonObject {
-            put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", systemText(brief)) }) }) })
+            put("systemInstruction", buildJsonObject { put("parts", buildJsonArray { add(buildJsonObject { put("text", system) }) }) })
             put("contents", buildJsonArray {
                 history.takeLast(6).forEach { t ->
                     add(turn("user", t.question)); add(turn("model", t.answer.take(4000)))

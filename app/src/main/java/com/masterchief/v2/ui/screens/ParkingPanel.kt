@@ -66,7 +66,7 @@ internal fun ParkingPanel(accent: Color, tick: Int) {
         "She follows each ride, tells a car from a bus or train, and when the car stops in a car park she tells you by herself: paid, limited or free, and who says so. " +
             "Then she warns you in time to walk back. The sign always wins, and she never pays for you. " +
             "For this, where you stopped goes to the public parking map, with where the car halted on the way (never the start of the ride) to rule out a bus, " +
-            "and the car park's name and town go to a web search and your online AI.",
+            "and the car park's name, street and town go to Google Search with your Gemini key, or to a web search and your online AI.",
         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
     )
     key(change, tick) {
@@ -86,6 +86,8 @@ internal fun ParkingPanel(accent: Color, tick: Int) {
     }
     val ride = remember(change, tick) { Parking.lastRide(c) }
     if (ride != null) Text("Last ride, " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ride.first)) + ": " + ride.second, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
+    val look = remember(change, tick) { Parking.lastLook(c) }
+    if (look != null) Text("Last search, " + java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(look.first)) + ": " + look.second, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
     Spacer(Modifier.height(6.dp))
     HoloButton(if (busy) "Looking…" else "Where's my car?", Modifier.fillMaxWidth(), accent = accent, enabled = !busy) {
         busy = true; came = ""

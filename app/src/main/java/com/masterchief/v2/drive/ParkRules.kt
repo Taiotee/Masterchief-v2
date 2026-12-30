@@ -61,7 +61,11 @@ internal object ParkRules {
     fun quoted(quote: String, source: String) = flat(quote).let { it.length >= 8 && it in flat(source) }
 
     private val FREE = Regex("\\bfree\\b|no charge|without charge|free of charge", RegexOption.IGNORE_CASE)
-    private val NOT_FREE = Regex("\\bnot free\\b|free (?:wi-?fi|delivery|entry|app|to download)|no free|blue badge|disabled|electric|\\bev\\b|charging|customers? only|with (?:a )?purchase|members?|permit", RegexOption.IGNORE_CASE)
+    private val NOT_FREE = Regex("\\bnot free\\b|free (?:wi-?fi|delivery|entry|app|to download)|no free|blue badge|disabled|electric|\\bev\\b|charging|members?|permit", RegexOption.IGNORE_CASE)
+
+    private val STAY = Regex("max(?:imum)?\\.? (?:\\w+ )?(?:stay|parking|time|period)|longest stay|(?:stay|parking) (?:is )?(?:limited|restricted) to|(?:time|stay|parking) limit|no longer than|no more than|max\\b", RegexOption.IGNORE_CASE)
+    private val SHOPPERS = Regex("\\bcustomers?\\b|\\bshoppers?\\b|\\bpurchase|\\bspend", RegexOption.IGNORE_CASE)
+    private const val CUSTOMERS = "for customers"
 
     /** What the AI read on a page, kept only as far as its quote carries it. [source]: the page's text. */
     fun fromWeb(kind: String?, minutes: Int?, price: String?, quote: String?, source: String, host: String): Rules {
@@ -69,15 +73,52 @@ internal object ParkRules {
         if (!quoted(q, source)) return Rules(Kind.UNKNOWN)
         return when (kind?.uppercase()) {
             "PAID" -> Rules(Kind.PAID, price = price.orEmpty().take(80).takeIf { p -> Regex("\\d+(?:\\.\\d+)?").findAll(p).all { it.value in source } }.orEmpty(), from = host)
-            "LIMITED" -> { val m = minutes(q); if (m != null && FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && (minutes == null || minutes == m)) Rules(Kind.LIMITED, m, from = host) else Rules(Kind.UNKNOWN) }
-            "FREE" -> if (FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && minutes(q) == null) Rules(Kind.FREE, from = host, note = if (UNLIMITED.containsMatchIn(q)) NO_LIMIT else "") else Rules(Kind.UNKNOWN)
-            else -> Rules(Kind.UNKNOWN)
+            "LIMITED" -> { val m = minutes(q); if (m != null && FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && (minutes == null || minutes == m)) Rules(Kind.LIMITED, m, from = host, note = if (SHOPPERS.containsMatchIn(q)) CUSTOMERS else "") else stay(q, minutes, host) }
+            "FREE" -> if (FREE.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && minutes(q) == null) Rules(Kind.FREE, from = host, note = if (UNLIMITED.containsMatchIn(q)) NO_LIMIT else if (SHOPPERS.containsMatchIn(q)) CUSTOMERS else "") else Rules(Kind.UNKNOWN)
+            else -> stay(q, minutes, host)
         }
+    }
+
+    /** "Maximum stay 2 hours": worth timing, but it doesn't say that it's free. */
+    private fun stay(q: String, minutes: Int?, host: String): Rules {
+        val m = minutes(q)
+        return if (m != null && STAY.containsMatchIn(q) && !NOT_FREE.containsMatchIn(q) && (minutes == null || minutes == m)) Rules(Kind.UNKNOWN, m, from = host, note = "the longest stay is ${span(m)}, according to $host")
+            else Rules(Kind.UNKNOWN)
+    }
+
+    /** Google's answer names a page that couldn't be opened to check. Paid may be said, with that; free never is, only what the page seems to say. */
+    fun heard(kind: String?, minutes: Int?, price: String?, site: String): Rules {
+        val m = minutes?.takeIf { it in 5..20_160 }
+        if (site.isBlank()) return Rules(Kind.UNKNOWN)
+        return when (kind?.uppercase()) {
+            "PAID" -> Rules(Kind.PAID, price = price.orEmpty().take(80), from = site, note = "though I couldn't open the page to check")
+            "LIMITED" -> if (m == null) Rules(Kind.UNKNOWN) else Rules(Kind.UNKNOWN, m, note = "$site seems to say ${span(m)} free, but I couldn't open the page to check")
+            "FREE" -> Rules(Kind.UNKNOWN, note = "$site seems to say it's free, but I couldn't open the page to check")
+            else -> if (m == null) Rules(Kind.UNKNOWN) else Rules(Kind.UNKNOWN, m, note = "$site seems to say ${span(m)} at most, but I couldn't open the page to check")
+        }
+    }
+
+    /** How to ask for a car park: its name, the shop it belongs to, or the street it's on. Null: nothing to search for. */
+    fun describe(name: String, near: String?, road: String?, town: String?, operator: String?): String? {
+        val t = town.orEmpty().trim(); val r = road.orEmpty().trim(); val n = name.trim()
+        if (t.isEmpty()) return null
+        val what = when {
+            n.isNotEmpty() -> if (Regex("park|parking|multi", RegexOption.IGNORE_CASE).containsMatchIn(n)) n else "$n car park"
+            !near.isNullOrBlank() -> "the car park at $near"
+            r.isNotEmpty() -> "the public car park on or just off $r"
+            else -> return null
+        }
+        return listOfNotNull(what, r.takeIf { it.isNotEmpty() && it !in what }, t.takeIf { it !in what }).joinToString(", ") + (if (operator.isNullOrBlank()) "" else " (run by $operator)")
     }
 
     /** Map and web together. When they contradict each other about being free, neither is believed. */
     fun both(map: Rules, web: Rules): Rules = when {
-        web.kind == Kind.UNKNOWN -> map
+        web.kind == Kind.UNKNOWN -> when {
+            // a stay limit someone vouches for goes with the map's "free"
+            map.kind == Kind.FREE && web.freeMin != null && web.from.isNotBlank() -> Rules(Kind.LIMITED, web.freeMin, from = "${map.from} and ${web.from}")
+            map.kind == Kind.UNKNOWN -> Rules(Kind.UNKNOWN, listOfNotNull(map.freeMin, web.freeMin).minOrNull(), from = web.from.ifBlank { map.from }, note = web.note.ifBlank { map.note })
+            else -> map
+        }
         map.kind == Kind.UNKNOWN -> web.copy(freeMin = web.freeMin ?: map.freeMin.takeIf { web.kind == Kind.FREE }, kind = if (web.kind == Kind.FREE && map.freeMin != null) Kind.LIMITED else web.kind)
         map.kind == Kind.PAID && web.kind == Kind.FREE || map.kind == Kind.FREE && web.kind == Kind.PAID ->
             Rules(Kind.UNKNOWN, note = "${if (map.kind == Kind.FREE) map.from else web.from} says it's free, ${if (map.kind == Kind.PAID) map.from else web.from} says it's paid")
@@ -106,11 +147,12 @@ internal object ParkRules {
     fun tell(name: String, r: Rules, until: String?, later: Boolean = true): String {
         val at = if (name.isBlank()) "where you've parked" else name
         return when (r.kind) {
-            Kind.FREE -> if (open(r)) "According to ${r.from}, it's free at $at, but there's no mention of a time limit. Check the sign for one, and tell me if there is." + (if (later) " I'll check in with you too." else "")
+            Kind.FREE -> if (open(r)) "According to ${r.from}, it's free at $at${if (r.note == CUSTOMERS) " $CUSTOMERS" else ""}, but there's no mention of a time limit. Check the sign for one, and tell me if there is." + (if (later) " I'll check in with you too." else "")
                 else "It looks free at $at with no time limit, according to ${r.from}. Have a quick look at the sign to be sure."
-            Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at, according to ${r.from}. I'm timing it${if (until != null) " until about $until" else ""}, and I'll warn you in time to walk back. Check the sign to be sure."
+            Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at${if (r.note == CUSTOMERS) " $CUSTOMERS" else ""}, according to ${r.from}. I'm timing it${if (until != null) " until about $until" else ""}, and I'll warn you in time to walk back. Check the sign to be sure."
             Kind.PAID -> "This is paid parking: $at, according to ${r.from}${if (r.price.isNotBlank()) " (${r.price})" else ""}${if (r.note.isNotBlank()) ", ${r.note}" else ""}. Once you've paid, tell me until when and I'll remind you."
-            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so have a glance at the sign." + (if (later) " I'll check in with you in case there's a limit." else "")
+            Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so have a glance at the sign." +
+                (if (r.freeMin != null && until != null) " To be safe I'm timing ${span(r.freeMin)}, until about $until, and I'll warn you in time to walk back." else if (later) " I'll check in with you in case there's a limit." else "")
         }
     }
 
