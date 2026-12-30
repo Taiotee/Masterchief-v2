@@ -286,7 +286,7 @@ class FloatingBubbleService : Service() {
                     // say so out loud, then carry on listening the standard way
                     val say = com.masterchief.v2.voice.LiveTalk.handover()
                     showCaption(p, "SWITCHING TO STANDARD", "$say (${com.masterchief.v2.voice.LiveTalk.lastError.take(120)})")
-                    app.voice.speak(p, say, settings.voice)
+                    com.masterchief.v2.voice.Loud.answering(this) { app.voice.speak(p, say, settings.voice) }
                 }
                 if (ran) {
                     app.sounds.play(Sfx.SESSION_END, 0.5f)
@@ -374,7 +374,7 @@ class FloatingBubbleService : Service() {
                             app.conversation.note(p, say)
                             showCaption(p, "STANDING BY", say)
                             app.conversation.setHolo(p, HoloState.SPEAKING)
-                            app.voice.speak(p, say.substringBefore(" Long-press"), settings.voice)
+                            com.masterchief.v2.voice.Loud.answering(this) { app.voice.speak(p, say.substringBefore(" Long-press"), settings.voice) }
                             app.conversation.setHolo(p, HoloState.IDLE)
                             hideCaptionLater(3500)
                             break@session

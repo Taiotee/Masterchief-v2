@@ -426,7 +426,7 @@ internal object Parking {
         show(c, s, "🅿 " + if (s.end > now) "Parking running out" else "Parking has run out", text)
         note(text)
         if (action == WARN) ParkRules.lastCall(now, s.end, w ?: 5)?.let { Alarms.exact(c, it, alarm(c, LAST, 9313)) }
-        Routines.say(text)
+        Routines.say(text, com.masterchief.v2.auto.PocketRules.Weight.PARKING, NOTE)
     }
 
     // ---------------------------------------------------------------- telling

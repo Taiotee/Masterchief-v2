@@ -1,6 +1,9 @@
 package com.masterchief.v2.auto
 
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -79,14 +82,70 @@ internal object Pocket {
         }
     }
 
+    /** On silent, vibrate or Do Not Disturb, Spartan doesn't speak up by itself either. */
+    fun hush(c: Context) = p(c).getBoolean("hush", true)
+    fun setHush(c: Context, v: Boolean) = p(c).edit().putBoolean("hush", v).apply()
+
+    private fun silent(c: Context) = hush(c) && c.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL
+    private fun dnd(c: Context) = hush(c) && c.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+    /** Speaking would reach nobody. */
+    fun mute(c: Context) = com.masterchief.v2.voice.MicRoute.usage() == android.media.AudioAttributes.USAGE_ASSISTANT &&
+        c.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+    /** On silent with nothing in the ear, and not driving: nothing is read out. */
+    fun quietNow(c: Context) = silent(c) && !AutoPrefs.driving(c) && !earbuds(c)
+
+    /**
+     * Buzzes as this deserves here and now, and says whether to speak too. [note]: its notification; while that is still there, something
+     * that matters and could only be felt buzzes again.
+     */
+    suspend fun tell(c: Context, what: PocketRules.Weight, note: Int): Boolean {
+        val driving = AutoPrefs.driving(c); val ears = earbuds(c)
+        // looked at first: buzzing would muddle the sensors
+        val pocket = !driving && try { PocketRules.inPocket(read(c)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { false }
+        val plan = PocketRules.plan(what, PocketRules.how(on(c), pocket, ears, driving), silent(c), dnd(c), mute(c), ears, driving)
+        buzz(c, plan.buzz)
+        if (plan.again) { if (!pocket) light(c); buzzLater(c, note, 1) }
+        return plan.speak
+    }
+
+    private const val AGAIN = 5 * 60_000L
+    private fun buzzLater(c: Context, note: Int, times: Int) = Alarms.exact(c, System.currentTimeMillis() + AGAIN, PendingIntent.getBroadcast(
+        c, note, Intent(c, AutoReceiver::class.java).setAction(AutoReceiver.ACTION_BUZZ).putExtra("note", note).putExtra("times", times),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    ))
+
+    /** Three buzzes at most, and none once its notification has been opened or cleared. */
+    suspend fun buzzAgain(c: Context, note: Int, times: Int) {
+        if (c.getSystemService(NotificationManager::class.java).activeNotifications.none { it.id == note }) return
+        val pocket = runCatching { PocketRules.inPocket(read(c)) }.getOrDefault(true)
+        buzz(c, PocketRules.Buzz.LONG)
+        if (!pocket) light(c)
+        if (times < 2) buzzLater(c, note, times + 1)
+    }
+
+    /** Lights the screen for a moment, so the notification can be seen. */
+    @Suppress("DEPRECATION")
+    private fun light(c: Context) {
+        val pm = c.getSystemService(PowerManager::class.java)
+        if (!pm.isInteractive) runCatching { pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "spartan:look").acquire(6_000) }
+    }
+
     /** Two firm pulses: Spartan has something for you. */
-    /** [urgent]: longer, and it counts as an alarm, so a silent phone still does it. */
-    fun vibrate(c: Context, urgent: Boolean = false) {
+    fun vibrate(c: Context) = buzz(c, PocketRules.Buzz.TWICE)
+
+    fun buzz(c: Context, b: PocketRules.Buzz) {
+        val beat = when (b) {
+            PocketRules.Buzz.NONE -> return
+            PocketRules.Buzz.SHORT -> longArrayOf(0, 300)
+            PocketRules.Buzz.TWICE -> longArrayOf(0, 350, 180, 350)
+            PocketRules.Buzz.LONG -> longArrayOf(0, 700, 250, 700, 250, 700)
+        }
         val v = c.getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
-        val e = VibrationEffect.createWaveform(if (urgent) longArrayOf(0, 700, 250, 700, 250, 700) else longArrayOf(0, 350, 180, 350), -1)
-        // without a purpose, Android drops vibrations asked for in the background
-        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(if (urgent) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_NOTIFICATION))
-        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(if (urgent) android.media.AudioAttributes.USAGE_ALARM else android.media.AudioAttributes.USAGE_NOTIFICATION).build())
+        val e = VibrationEffect.createWaveform(beat, -1)
+        // without a purpose, Android drops vibrations asked for in the background; only an alarm's gets through on silent
+        val alarm = b != PocketRules.Buzz.TWICE
+        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(if (alarm) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_NOTIFICATION))
+        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(if (alarm) android.media.AudioAttributes.USAGE_ALARM else android.media.AudioAttributes.USAGE_NOTIFICATION).build())
     }
 
     /** The "Test it" button: time to put the phone away, then what it would do there, and what the sensors said. */

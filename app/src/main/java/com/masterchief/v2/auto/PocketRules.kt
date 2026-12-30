@@ -26,6 +26,30 @@ internal object PocketRules {
     fun how(on: Boolean, pocket: Boolean, earbuds: Boolean, driving: Boolean) =
         if (on && pocket && !earbuds && !driving) How.VIBRATE else How.SPEAK
 
+    /** What there is to tell. REMINDER: an ordinary one, and other things that can wait. NUDGE: Cortana's own ideas. */
+    enum class Weight { URGENT, PARKING, REMINDER, NUDGE }
+    enum class Buzz { NONE, SHORT, TWICE, LONG }
+    /** [again]: it can only be felt, so it buzzes again until it's dealt with. */
+    data class Plan(val speak: Boolean, val buzz: Buzz, val again: Boolean = false)
+
+    /**
+     * How to tell something nobody asked for just now. [how]: what the pocket allows. [silent]: the phone is on silent or vibrate.
+     * [mute]: the media volume is at zero, so speaking would reach nobody.
+     */
+    fun plan(what: Weight, how: How, silent: Boolean, dnd: Boolean, mute: Boolean, earbuds: Boolean, driving: Boolean): Plan {
+        val quiet = (silent || dnd) && !driving
+        val strong = what == Weight.URGENT || what == Weight.PARKING
+        val speak = !mute && how == How.SPEAK && (!quiet || (earbuds && (!dnd || strong)))
+        val buzz = when {
+            what == Weight.URGENT -> Buzz.LONG
+            speak -> Buzz.NONE
+            strong && (quiet || mute) -> Buzz.LONG
+            quiet -> if (dnd || what == Weight.NUDGE) Buzz.NONE else Buzz.SHORT
+            else -> Buzz.TWICE
+        }
+        return Plan(speak, buzz, again = strong && !speak && (quiet || mute))
+    }
+
     private val OTHERS_HEAR = Regex("speaker|sound ?bar|boom|\\b(?:tv|car|home|echo|nest|flip|charge|partybox|megaboom|xtreme)\\b|car ?play|carkit", RegexOption.IGNORE_CASE)
     /** A Bluetooth speaker or car isn't an ear. */
     fun isEarbud(name: String) = !OTHERS_HEAR.containsMatchIn(name)

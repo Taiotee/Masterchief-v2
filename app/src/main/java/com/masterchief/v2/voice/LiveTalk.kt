@@ -961,7 +961,7 @@ object LiveTalk {
             val report = runCatching { job.await() }.getOrNull()?.takeIf { it.isNotBlank() } ?: continue
             ui.phase(Phase.SPEAKING)
             ui.reply(report)
-            val speaking = launch { runCatching { app.voice.speak(persona, report, settings) } }
+            val speaking = launch { runCatching { Loud.answering(app) { app.voice.speak(persona, report, settings) } } }
             while (speaking.isActive) { if (hushed || endRequested) { app.voice.stop(); break }; delay(100) }
             hushed = false
         }
@@ -1258,9 +1258,13 @@ object LiveTalk {
 
         val playing: Boolean get() = q.isNotEmpty() || System.currentTimeMillis() < endAt
 
+        private var lifted = false
+        private fun lift(on: Boolean) { if (on != lifted) { lifted = on; if (on) Loud.on(SpartanApp.instance) else Loud.off(SpartanApp.instance) } }
+
         private val thread = Thread {
             while (running) {
-                val (b, r) = q.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                val (b, r) = q.poll(100, TimeUnit.MILLISECONDS) ?: run { if (System.currentTimeMillis() > endAt + 700) lift(false); null } ?: continue
+                lift(true)
                 val my = gen
                 try {
                 val t = trackFor(r) ?: continue
@@ -1278,6 +1282,7 @@ object LiveTalk {
                     if (track?.state != AudioTrack.STATE_INITIALIZED) track = null
                 }
             }
+            lift(false)
         }.apply { isDaemon = true; start() }
 
         private fun trackFor(r: Int): AudioTrack? {

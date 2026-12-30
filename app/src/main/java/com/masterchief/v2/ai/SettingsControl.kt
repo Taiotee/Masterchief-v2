@@ -117,6 +117,8 @@ object SettingsControl {
                 if (b && com.masterchief.v2.drive.Parking.missing(c) != null) "It still needs a permission: Systems → Automations → Parking." else null }),
         bool("pocket_vibrate", "Only vibrate in my pocket (don't speak up there)", SysPanel.AUTO,
             { com.masterchief.v2.auto.Pocket.on(it) }, { c, b -> com.masterchief.v2.auto.Pocket.setOn(c, b); null }),
+        bool("quiet_on_silent", "Stay quiet on silent (buzz instead of speaking up; spoken questions are still answered out loud)", SysPanel.AUTO,
+            { com.masterchief.v2.auto.Pocket.hush(it) }, { c, b -> com.masterchief.v2.auto.Pocket.setHush(c, b); null }),
         bool("morning_briefing", "Daily morning briefing", SysPanel.AUTO,
             { AutoPrefs.briefingOn(it) }, { c, b -> AutoPrefs.setBriefingOn(c, b); null }),
         bool("briefing_aloud", "Read the briefing aloud", SysPanel.AUTO,

@@ -126,7 +126,7 @@ class ChatViewModel : ViewModel() {
                     }
                     val say = com.masterchief.v2.voice.LiveTalk.handover()
                     _notice.value = "$say (${com.masterchief.v2.voice.LiveTalk.lastError.take(160)})"
-                    app.voice.speak(persona, say, vs0)
+                    com.masterchief.v2.voice.Loud.answering(app) { app.voice.speak(persona, say, vs0) }
                 } else if (vs0.liveVoice && !vs0.liveFallback && !com.masterchief.v2.local.Offline.noInternet(app)) {
                     _notice.value = "Gemini Live can't start: ${com.masterchief.v2.voice.LiveTalk.whyNot(app)}. Or choose the standard engine in Systems → Voice & sound → Voice."
                     app.sounds.play(Sfx.ERROR)

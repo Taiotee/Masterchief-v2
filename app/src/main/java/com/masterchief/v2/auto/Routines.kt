@@ -106,13 +106,14 @@ object Routines {
             fun talking() = am.mode != android.media.AudioManager.MODE_NORMAL
             if (talking()) kotlinx.coroutines.withTimeoutOrNull(90_000) { while (talking()) kotlinx.coroutines.delay(2_000) }
             if (talking()) "you were on a call."
+            else if (Pocket.quietNow(app)) "your phone was on silent."
+            else if (Pocket.mute(app)) { Pocket.vibrate(app); "the phone's media volume is at zero, so it buzzed instead." }
             else if (!Pocket.maySpeak(app, asked = true)) "the phone seemed to be in a pocket or bag, so it vibrated instead."
             else {
                 val before = app.voice.played
                 WakeWord.pausedWhile { app.voice.speak(p, text, app.settings.current().voice) }
                 when {
                     app.voice.played == before -> "the voice didn't start."
-                    am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0 -> "the phone's media volume is at zero."
                     nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE -> "Do Not Disturb is set to total silence."
                     else -> null
                 }
@@ -126,9 +127,9 @@ object Routines {
      * A reminder the user called urgent: always a vibration, and spoken as well unless the phone is in a pocket or bag. During a
      * phone call or a live conversation it only vibrates, and is spoken within a minute of the end ([tries]: minutes waited, two hours at most).
      */
-    suspend fun urgent(c: Context, id: Long, text: String, tries: Int) {
+    suspend fun urgent(c: Context, id: Long, text: String, tries: Int, note: Int) {
         if (c.getSystemService(android.media.AudioManager::class.java).mode != android.media.AudioManager.MODE_NORMAL) {
-            if (tries == 0) Pocket.vibrate(c, urgent = true)
+            if (tries == 0) Pocket.buzz(c, PocketRules.Buzz.LONG)
             if (tries < 120) Alarms.exact(c, System.currentTimeMillis() + 60_000, PendingIntent.getBroadcast(
                 c, (id % Int.MAX_VALUE).toInt(),
                 Intent(c, AutoReceiver::class.java).setAction(AutoReceiver.ACTION_URGENT).putExtra("id", id).putExtra("text", text).putExtra("tries", tries + 1),
@@ -136,16 +137,12 @@ object Routines {
             ))
             return
         }
-        val aloud = Pocket.maySpeak(c, quiet = true)        // looked at first: shaking would muddle the sensors
-        Pocket.vibrate(c, urgent = true)
-        if (aloud) speak("Urgent reminder. $text")
+        if (Pocket.tell(c, PocketRules.Weight.URGENT, note)) speak("Urgent reminder. $text")
     }
 
-    /** Speaks a line nobody asked for, in Cortana's voice. In a pocket or bag it's a vibration instead ([Pocket]). */
-    suspend fun say(text: String) {
-        val app = SpartanApp.instance
-        if (!Pocket.maySpeak(app)) return
-        speak(text)
+    /** Speaks a line nobody asked for, in Cortana's voice. In a pocket or on silent it's a buzz instead, or nothing ([Pocket]). */
+    internal suspend fun say(text: String, what: PocketRules.Weight = PocketRules.Weight.REMINDER, note: Int = 0) {
+        if (Pocket.tell(SpartanApp.instance, what, note)) speak(text)
     }
 
     private suspend fun speak(text: String) {

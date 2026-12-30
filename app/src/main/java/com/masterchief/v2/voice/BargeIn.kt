@@ -46,14 +46,14 @@ object BargeIn {
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
             WakeWord.loadModel(context) != null
         if (!canListen) {
-            voice.speak(persona, text, settings)
+            Loud.answering(context) { voice.speak(persona, text, settings) }
             return Outcome.Finished
         }
         val replyWords = words(VoiceOut.cleanForSpeech(text)).toSet()
         val heard = CompletableDeferred<String>()
         return coroutineScope {
             val monitor = launch(Dispatchers.IO) { watch(context, replyWords, heard) }
-            val speaking = launch { voice.speak(persona, text, settings) }
+            val speaking = launch { Loud.answering(context) { voice.speak(persona, text, settings) } }
             select<Unit> {
                 speaking.onJoin { }
                 heard.onAwait { }

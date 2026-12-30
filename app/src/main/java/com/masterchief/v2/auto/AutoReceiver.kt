@@ -39,11 +39,13 @@ class AutoReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_REMINDER -> {
                 val r = Reminders.fired(ctx, intent.getLongExtra("id", -1)) ?: return
-                show(ctx, (r.id % 100000).toInt() + 30000, if (r.urgent) "⏰ Urgent reminder" else "⏰ Reminder", r.text, "spartan_reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH)
+                val note = (r.id % 100000).toInt() + 30000
+                show(ctx, note, if (r.urgent) "⏰ Urgent reminder" else "⏰ Reminder", r.text, "spartan_reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH)
                 runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, (if (r.urgent) "⏰ Urgent reminder: " else "⏰ Reminder: ") + r.text) }
-                if (r.urgent) Routines.urgent(ctx, r.id, r.text, 0) else Routines.say("Reminder. ${r.text}")
+                if (r.urgent) Routines.urgent(ctx, r.id, r.text, 0, note) else Routines.say("Reminder. ${r.text}")
             }
-            ACTION_URGENT -> Routines.urgent(ctx, intent.getLongExtra("id", 0), intent.getStringExtra("text").orEmpty(), intent.getIntExtra("tries", 1))
+            ACTION_URGENT -> Routines.urgent(ctx, intent.getLongExtra("id", 0), intent.getStringExtra("text").orEmpty(), intent.getIntExtra("tries", 1), (intent.getLongExtra("id", 0) % 100000).toInt() + 30000)
+            ACTION_BUZZ -> Pocket.buzzAgain(ctx, intent.getIntExtra("note", 0), intent.getIntExtra("times", 1))
             ACTION_ADD_SUGGESTED -> {
                 val msg = Reminders.add(ctx, intent.getStringExtra("text").orEmpty(), intent.getLongExtra("at", 0))
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))
@@ -113,6 +115,7 @@ class AutoReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_REMINDER = "com.masterchief.v2.REMINDER"
         /** An urgent reminder that came during a call, tried again. */
+        const val ACTION_BUZZ = "com.masterchief.v2.BUZZ"
         const val ACTION_URGENT = "com.masterchief.v2.URGENT"
         const val ACTION_ADD_SUGGESTED = "com.masterchief.v2.ADD_REMINDER"
         const val ACTION_SKILL = "com.masterchief.v2.SKILL"

@@ -376,8 +376,8 @@ object Proactive {
                     .setAutoCancel(true).build()
             )
         }
-        if (n.urgency >= 3 && speakUrgent(c) && !quiet && !AutoPrefs.driving(c)) Routines.say("${n.title}. ${n.text}")
-        if (AutoPrefs.driving(c) && n.urgency >= 3) Routines.say("${n.title}. ${n.text}")
+        if (n.urgency >= 3 && speakUrgent(c) && !quiet && !AutoPrefs.driving(c)) Routines.say("${n.title}. ${n.text}", PocketRules.Weight.NUDGE)
+        if (AutoPrefs.driving(c) && n.urgency >= 3) Routines.say("${n.title}. ${n.text}", PocketRules.Weight.NUDGE)
     }
 
     // ---------------------------------------------------------------- scheduling

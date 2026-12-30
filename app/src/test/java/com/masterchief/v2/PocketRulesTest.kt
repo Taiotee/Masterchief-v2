@@ -2,7 +2,10 @@ package com.masterchief.v2
 
 import com.masterchief.v2.auto.PocketRules
 import com.masterchief.v2.auto.PocketRules.How
+import com.masterchief.v2.auto.PocketRules.Buzz
+import com.masterchief.v2.auto.PocketRules.Plan
 import com.masterchief.v2.auto.PocketRules.Reading
+import com.masterchief.v2.auto.PocketRules.Weight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,6 +41,24 @@ class PocketRulesTest {
         assertEquals(How.SPEAK, PocketRules.how(true, pocket = false, earbuds = false, driving = false))
         assertTrue(PocketRules.isEarbud("Galaxy Buds2") && PocketRules.isEarbud("OPPO Enco Air") && PocketRules.isEarbud("JBL Tune 230"))
         assertFalse(PocketRules.isEarbud("JBL Flip 5") || PocketRules.isEarbud("Living room speaker") || PocketRules.isEarbud("My Car"))
+    }
+
+    @Test fun onSilent() {
+        fun p(w: Weight, how: How = How.SPEAK, silent: Boolean = false, dnd: Boolean = false, mute: Boolean = false, ears: Boolean = false, driving: Boolean = false) =
+            PocketRules.plan(w, how, silent, dnd, mute, ears, driving)
+        // as before when nothing is quiet
+        assertEquals(Plan(true, Buzz.LONG), p(Weight.URGENT)); assertEquals(Plan(false, Buzz.LONG), p(Weight.URGENT, How.VIBRATE))
+        for (w in listOf(Weight.PARKING, Weight.REMINDER, Weight.NUDGE)) { assertEquals(Plan(true, Buzz.NONE), p(w)); assertEquals(Plan(false, Buzz.TWICE), p(w, How.VIBRATE)) }
+        // silent
+        assertEquals(Plan(false, Buzz.LONG, true), p(Weight.URGENT, silent = true)); assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, silent = true))
+        assertEquals(Plan(false, Buzz.SHORT), p(Weight.REMINDER, silent = true)); assertEquals(Plan(false, Buzz.NONE), p(Weight.NUDGE, silent = true))
+        assertEquals("in the ear", Plan(true, Buzz.NONE), p(Weight.REMINDER, silent = true, ears = true))
+        for (w in Weight.entries) assertTrue("driving", p(w, silent = true, dnd = true, driving = true).speak)
+        // Do Not Disturb
+        assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, dnd = true)); assertEquals(Plan(false, Buzz.NONE), p(Weight.REMINDER, dnd = true, ears = true))
+        // nobody would hear it
+        assertEquals(Plan(false, Buzz.TWICE), p(Weight.REMINDER, mute = true)); assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, mute = true))
+        assertFalse(p(Weight.REMINDER, mute = true, driving = true).speak)
     }
 
     @Test fun aBedsideTableInTheDark() {

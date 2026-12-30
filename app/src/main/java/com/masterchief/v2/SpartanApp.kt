@@ -40,6 +40,7 @@ class SpartanApp : Application() {
         runCatching { com.masterchief.v2.auto.CleanupWorker.catchUp(this) }
         runCatching { com.masterchief.v2.auto.NotificationTidy.ensureListener(this) }
         runCatching { com.masterchief.v2.finance.FinanceWorker.schedule(this) }
+        runCatching { com.masterchief.v2.voice.Loud.settle(this) }
         runCatching { com.masterchief.v2.auto.Reminders.rescheduleAll(this) }
         runCatching { com.masterchief.v2.auto.Routines.schedule(this) }
         runCatching { com.masterchief.v2.auto.Proactive.schedule(this) }
