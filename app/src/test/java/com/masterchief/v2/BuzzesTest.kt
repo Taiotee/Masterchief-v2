@@ -43,8 +43,8 @@ class BuzzesTest {
         for (b in Beat.entries) if (b != Beat.OFF) { assertEquals(0L, b.ms.first()); assertEquals("ends with a buzz", 0, b.ms.size % 2) }
         var b = Beat.TWO_QUICK; val others = usual - b; val seen = ArrayList<Beat>()
         repeat(4) { b = Buzzes.next(b, others); seen += b }
-        assertEquals("round and back, through Off", listOf(Beat.FOUR_QUICK, Beat.OFF, Beat.TWO_LONG, Beat.TWO_QUICK), seen)
-        assertEquals("several may be off", Beat.OFF, Buzzes.next(Beat.FOUR_QUICK, others + Beat.OFF))
+        assertEquals("round and back, through Off", listOf(Beat.FOUR_QUICK, Beat.ONE, Beat.OFF, Beat.TWO_QUICK), seen)
+        assertEquals("several may be off", Beat.OFF, Buzzes.next(Beat.ONE, others + Beat.OFF))
         assertEquals(Beat.OFF, Buzzes.parse("OFF")); assertEquals(null, Buzzes.parse(null))
     }
 }

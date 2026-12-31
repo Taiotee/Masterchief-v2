@@ -43,7 +43,7 @@ internal object PocketRules {
             what == Weight.URGENT -> Buzzes.Kind.URGENT
             speak -> null
             strong -> if (what == Weight.PARKING) Buzzes.Kind.PARKING else Buzzes.Kind.URGENT
-            quiet && (dnd || what == Weight.NUDGE) -> null
+            quiet && dnd -> null
             else -> Buzzes.Kind.REMINDER
         }
         return Plan(speak, buzz, again = strong && !speak && (quiet || mute))

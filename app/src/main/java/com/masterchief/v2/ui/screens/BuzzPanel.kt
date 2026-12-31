@@ -31,7 +31,7 @@ internal fun BuzzPanel(accent: androidx.compose.ui.graphics.Color, tick: Int) {
     var open by remember { mutableStateOf(false) }
     val on = remember(change) { Incoming.on(c) }
     AutoToggle("Different buzzes for what's coming in", "Know without looking: messages from people, bank alerts and missed calls each buzz their own way, also on silent. " +
-        "Promotions and muted chats don't, and nothing does in Do Not Disturb or your quiet hours.", on) { Incoming.setOn(c, it); change++ }
+        "Two long ones are from Spartan OS itself. Promotions and muted chats don't, and nothing does in Do Not Disturb or your quiet hours.", on) { Incoming.setOn(c, it); change++ }
     HoloButton(if (open) "Close" else "What each buzz means", Modifier.fillMaxWidth(), accent = accent) { open = !open }
     if (open) {
         val beats = remember(change) { Buzzes.Kind.entries.associateWith { Incoming.beat(c, it) } }

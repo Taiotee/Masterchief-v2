@@ -376,8 +376,10 @@ object Proactive {
                     .setAutoCancel(true).build()
             )
         }
-        if (n.urgency >= 3 && speakUrgent(c) && !quiet && !AutoPrefs.driving(c)) Routines.say("${n.title}. ${n.text}", PocketRules.Weight.NUDGE)
-        if (AutoPrefs.driving(c) && n.urgency >= 3) Routines.say("${n.title}. ${n.text}", PocketRules.Weight.NUDGE)
+        val driving = AutoPrefs.driving(c)
+        // said out loud, or felt: never both
+        if (n.urgency >= 3 && (driving || (speakUrgent(c) && !quiet))) Routines.say("${n.title}. ${n.text}", PocketRules.Weight.NUDGE)
+        else if (!quiet && !driving) Pocket.vibrate(c)
     }
 
     // ---------------------------------------------------------------- scheduling

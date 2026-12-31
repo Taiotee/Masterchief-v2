@@ -21,7 +21,7 @@ internal object Buzzes {
         MISSED("Missed call", "", Beat.LONG_SHORT),
         MONEY("Bank and money", "Payments, declined cards, security alerts", Beat.THREE_QUICK),
         MESSAGE("Message from a person", "Played twice for your VIPs. A group chat buzzes once, then stays quiet for 5 minutes", Beat.TWO_QUICK),
-        REMINDER("Ordinary reminder", "And other things Spartan OS has for you in your pocket", Beat.ONE),
+        REMINDER("Spartan OS has something for you", "Reminders and messages from Cortana that she isn't saying out loud", Beat.TWO_LONG),
     }
 
     fun parse(v: String?): Beat? = Beat.entries.firstOrNull { it.name == v }
