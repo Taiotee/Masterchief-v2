@@ -109,7 +109,7 @@ object StorageAdvisor {
         val dupBytes = dups.sumOf { it.size * it.extra.size }
         val dupCount = dups.sumOf { it.extra.size }
 
-        val sb = StringBuilder("STORAGE: ${summaryLine()}" + (if (isLow()) " — RUNNING LOW" else "") + "\n\nCAN BE CLEANED (key: what — size):\n")
+        val sb = StringBuilder("STORAGE: ${summaryLine()}" + (if (isLow()) " — RUNNING LOW" else "") + (com.masterchief.v2.storage.MemoryCard.line(context)?.let { "\nMEMORY CARD: $it. Old videos and photos can be moved there (memory_card)" } ?: "") + "\n\nCAN BE CLEANED (key: what — size):\n")
         sb.append("• duplicates: $dupCount exact duplicate copies — ${PhoneData.size(dupBytes)} (pre-approved: delete_duplicates removes them at once; also removed automatically)\n")
         var total = dupBytes
         for (j in Junk.entries) {
@@ -223,7 +223,7 @@ object StorageAdvisor {
         p.edit().putLong("warned", System.currentTimeMillis()).apply()
         Duplicates.notifyCleaned(
             context, "Storage running low",
-            "Only ${PhoneData.size(freeBytes())} free. Open Spartan OS and say “Cortana, free up space” — she'll show what can be cleaned."
+            "Only ${PhoneData.size(freeBytes())} free. Open Spartan OS and say “Cortana, free up space” — she'll show what can be cleaned" + (if (com.masterchief.v2.storage.MemoryCard.card(context) != null) ", or “move my old videos to the memory card”." else ".")
         )
     }
 

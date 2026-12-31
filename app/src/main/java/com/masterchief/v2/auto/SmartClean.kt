@@ -419,6 +419,7 @@ object SmartClean {
             while (cur.moveToNext()) {
                 val path = cur.getString(0) ?: continue
                 if (cur.getInt(6) == 1 || path in kept) continue          // favourites and restored files are never touched
+                if (!path.startsWith(root.path + "/")) continue           // nor anything on the memory card: it may be the backup
                 val modified = cur.getLong(2) * 1000
                 val taken = cur.getLong(1).takeIf { it > 0 } ?: modified
                 pics += Pic(path, taken, cur.getLong(3), cur.getInt(4), cur.getInt(5))

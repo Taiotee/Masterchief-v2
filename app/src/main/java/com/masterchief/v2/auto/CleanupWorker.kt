@@ -39,6 +39,7 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             runCatching { SmartClean.run(ctx) }
         }
         ctx.getSharedPreferences(AUTO_PREFS, 0).edit().putLong("lastWorker", System.currentTimeMillis()).apply()
+        runCatching { com.masterchief.v2.storage.MemoryCard.tidy(ctx) }
         runCatching { StorageAdvisor.checkLow(ctx) }
         return Result.success()
     }

@@ -543,6 +543,19 @@ object PhoneTools {
                 required = listOf("setting", "value"),
             ), "settings"
         ),
+        ToolSpec(
+            "memory_card",
+            "The memory card (SD card): see how full it is, test it, move files to it to free up the phone, bring them back, or keep a backup on it. Moving and copying go on an approval card first. " +
+                "WhatsApp's files and apps can't be moved.",
+            schema(
+                Triple("action", "string", "status, move (phone to card), back (card to phone), backup (copy to the card, originals stay), restore (backup to phone), test, stop, or settings (the phone's page to eject or format)"),
+                Triple("kinds", "string", "For move, back, backup and restore, comma-separated: videos, photos, screenshots, downloads, music, documents"),
+                Triple("older_than_days", "integer", "For move: only files older than this (default 90)"),
+                Triple("folder", "string", "Only this folder, e.g. DCIM/Camera"),
+                Triple("gb", "integer", "For test: 0 = the whole card (many hours, on the charger; needed before anything can be moved), 100 = quick check (default)"),
+                required = listOf("action"),
+            ), "storage"
+        ),
         ToolSpec("storage_summary", "Phone storage used/free and the largest files.", schema(), "storage"),
         ToolSpec("check_internet", "Test how good the phone's internet connection is right now (answer time, sending and receiving speed) and what it means for Spartan.", schema(), "device"),
         ToolSpec("device_status", "Current time, battery, network and device info.", schema(), "device"),
@@ -658,6 +671,25 @@ object PhoneTools {
                     com.masterchief.v2.auto.StorageAdvisor.analyze(context)
                 }
                 "clean_storage" -> com.masterchief.v2.auto.StorageAdvisor.clean(context, (str("categories") ?: "").split(',', ' ', ';'))
+                "memory_card" -> {
+                    val card = com.masterchief.v2.storage.MemoryCard
+                    val way = when ((str("action") ?: "status").lowercase()) {
+                        "move" -> com.masterchief.v2.storage.MemoryCard.Way.MOVE
+                        "back" -> com.masterchief.v2.storage.MemoryCard.Way.BACK
+                        "backup", "copy" -> com.masterchief.v2.storage.MemoryCard.Way.COPY
+                        "restore" -> com.masterchief.v2.storage.MemoryCard.Way.RESTORE
+                        "test" -> return@executor card.test(context, int("gb", 100))
+                        "stop" -> return@executor card.stop()
+                        "settings" -> return@executor withContext(Dispatchers.Main) {
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            "Opened the phone's storage settings. The card is ejected or formatted there; formatting wipes it."
+                        }
+                        else -> return@executor card.status(context)
+                    }
+                    val kinds = com.masterchief.v2.storage.CardRules.kinds(str("kinds") ?: "")
+                    if (kinds.isEmpty()) return@executor "Which kind of files: videos, photos, screenshots, downloads, music or documents?"
+                    card.ask(context, way, kinds, int("older_than_days", if (way == com.masterchief.v2.storage.MemoryCard.Way.MOVE) 90 else 0), str("folder"))
+                }
                 "open_app_info" -> withContext(Dispatchers.Main) { com.masterchief.v2.auto.StorageAdvisor.openAppInfo(context, str("name") ?: "") }
                 "test_cleanup" -> {
                     val r = Duplicates.selfTest(context, "from chat")

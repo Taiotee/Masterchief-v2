@@ -207,7 +207,8 @@ fun DocumentsPanel() {
             Text(report.substringBefore("\n(clean_storage"), style = MaterialTheme.typography.bodySmall, color = Spartan.Text)
             Text("To clean, ask Cortana — e.g. “clean the APKs and WhatsApp sent media”.", style = MaterialTheme.typography.bodySmall, color = Spartan.Holo)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        CardPanel()
         Text(
             "Tip: in any app, Share → Spartan OS sends a file straight to Cortana to read.",
             style = MaterialTheme.typography.bodySmall, color = Spartan.Holo

@@ -93,7 +93,7 @@ object DocIndex {
         val items = dir.listFiles() ?: return
         for (f in items) {
             val n = f.name
-            if (n.startsWith(".")) continue
+            if (n.startsWith(".") || n == com.masterchief.v2.storage.CardRules.BACKUP) continue
             if (f.isDirectory) {
                 // app storage is closed to other apps; Android/media is where chat apps keep received files
                 if (dir.name == "Android" && n != "media") continue

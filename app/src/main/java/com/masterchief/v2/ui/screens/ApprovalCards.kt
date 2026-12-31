@@ -70,7 +70,7 @@ fun ApprovalCards(modifier: Modifier = Modifier) {
                 when (a.state) {
                     Approvals.State.WAITING -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         HoloButton("Cancel", Modifier.weight(1f), accent = Spartan.TextDim) { Approvals.cancel(context, a.id) }
-                        HoloButton((if (settings?.security?.approveWithBiometric != false) "◉ " else "") + (if (a.icon == "DELETE") "Delete" else "Send"), Modifier.weight(1f), accent = Spartan.Visorgold, filled = true) { send(a.id) }
+                        HoloButton((if (settings?.security?.approveWithBiometric != false) "◉ " else "") + (when (a.icon) { "DELETE" -> "Delete"; "MOVE" -> "Go ahead"; else -> "Send" }), Modifier.weight(1f), accent = Spartan.Visorgold, filled = true) { send(a.id) }
                     }
                     Approvals.State.RUNNING -> Unit
                     else -> HoloButton("Dismiss", Modifier.fillMaxWidth(), accent = Spartan.TextDim) { Approvals.dismiss(a.id) }

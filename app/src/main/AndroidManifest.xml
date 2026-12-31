@@ -138,6 +138,10 @@
         <receiver android:name=".drive.ParkReceiver" android:exported="false" />
         <!-- runs only during a ride, to notice where the car is parked -->
         <service android:name=".drive.RideService" android:exported="false" android:foregroundServiceType="location" />
+        <!-- only while files are being copied to or from the memory card, or it is being tested -->
+        <service android:name=".storage.CardService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Moves files to and from the memory card and tests it, when the user asks" />
+        </service>
         <!-- open because the Bluetooth service sends these; Android lets nothing else send them -->
         <receiver android:name=".drive.CarReceiver" android:exported="true">
             <intent-filter>

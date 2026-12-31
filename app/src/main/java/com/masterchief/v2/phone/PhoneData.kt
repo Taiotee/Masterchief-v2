@@ -229,6 +229,7 @@ object PhoneData {
         val total = stat.totalBytes
         val free = stat.availableBytes
         val sb = StringBuilder("Storage: ${size(total - free)} used of ${size(total)} (${size(free)} free).")
+        com.masterchief.v2.storage.MemoryCard.line(context)?.let { sb.append("\nMemory card: $it.") }
         if (Capability.FILES.granted(context)) {
             sb.append("\nLargest files:")
             context.contentResolver.query(
