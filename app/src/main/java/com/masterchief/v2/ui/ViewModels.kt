@@ -173,7 +173,7 @@ class ChatViewModel : ViewModel() {
                             conv.setHolo(persona, HoloState.SPEAKING)
                             tappedToInterrupt = false
                             speakingNow = true
-                            val aloud = com.masterchief.v2.voice.Loud.spoken(result.text, reply)
+                            val aloud = com.masterchief.v2.voice.Loud.spoken(app, result.text, reply)
                             if (live) {
                                 val (heard, interrupted) = try {
                                     com.masterchief.v2.voice.LiveEar.speakThenListen(

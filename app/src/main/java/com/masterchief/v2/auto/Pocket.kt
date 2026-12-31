@@ -93,8 +93,7 @@ internal object Pocket {
         c.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC) == 0
     /** The same person rang twice while the phone keeps quiet: that may be an emergency. */
     fun rangTwice(c: Context) { if (hush(c) && (dnd(c) || c.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT)) buzz(c, Buzzes.Kind.URGENT) }
-
-    /** On silent with nothing in the ear, and not driving: nothing is read out by itself. */
+    /** On silent with nothing in the ear, and not driving: nothing is read out. */
     fun quietNow(c: Context) = silent(c) && !AutoPrefs.driving(c) && !earbuds(c)
 
     /**

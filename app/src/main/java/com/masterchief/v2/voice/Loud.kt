@@ -36,10 +36,10 @@ internal object Loud {
         runCatching { am(c).let { if (it.getStreamVolume(AudioManager.STREAM_MUSIC) == level) it.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) } }
     }
 
-    /** What is said out loud for [reply]: all of it, unless they asked to only be shown it. */
-    fun spoken(asked: String, reply: String): String = if (keep(asked, reply)) Discreet.SHOWN else reply
+    /** What is said out loud for [reply]: on a silent phone a private answer stays in the chat, unless they ask to hear it. */
+    fun spoken(c: Context, asked: String, reply: String): String = if (keep(c, asked, reply)) Discreet.INSTEAD else reply
     /** A message or skill waiting for the user's approval is always read out. */
-    fun keep(asked: String, reply: String) = Discreet.justShow(asked) &&
+    fun keep(c: Context, asked: String, reply: String) = com.masterchief.v2.auto.Pocket.quietNow(c) && Discreet.hide(asked, reply) &&
         !com.masterchief.v2.messages.MessageGate.isReadOut(reply) && !com.masterchief.v2.skills.SkillApproval.awaits(reply)
 
     suspend fun <T> answering(c: Context, sure: Boolean = true, block: suspend () -> T): T { on(c, sure); try { return block() } finally { off(c) } }
