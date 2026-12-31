@@ -45,7 +45,8 @@ class AutoReceiver : BroadcastReceiver() {
                 if (r.urgent) Routines.urgent(ctx, r.id, r.text, 0, note) else if (com.masterchief.v2.voice.Discreet.isTimer(r.text)) Routines.say(r.text, PocketRules.Weight.TIMER, note) else Routines.say("Reminder. ${r.text}")
             }
             ACTION_URGENT -> Routines.urgent(ctx, intent.getLongExtra("id", 0), intent.getStringExtra("text").orEmpty(), intent.getIntExtra("tries", 1), (intent.getLongExtra("id", 0) % 100000).toInt() + 30000)
-            ACTION_BUZZ -> Pocket.buzzAgain(ctx, intent.getIntExtra("note", 0), intent.getIntExtra("times", 1))
+            ACTION_BUZZ -> Pocket.buzzAgain(ctx, intent.getIntExtra("note", 0), intent.getIntExtra("times", 1),
+                Buzzes.Kind.entries.firstOrNull { it.name == intent.getStringExtra("kind") } ?: Buzzes.Kind.URGENT)
             ACTION_ADD_SUGGESTED -> {
                 val msg = Reminders.add(ctx, intent.getStringExtra("text").orEmpty(), intent.getLongExtra("at", 0))
                 ctx.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("notif", 0))

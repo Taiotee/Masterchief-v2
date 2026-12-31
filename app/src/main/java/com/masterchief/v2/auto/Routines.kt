@@ -131,7 +131,7 @@ object Routines {
      */
     suspend fun urgent(c: Context, id: Long, text: String, tries: Int, note: Int) {
         if (c.getSystemService(android.media.AudioManager::class.java).mode != android.media.AudioManager.MODE_NORMAL) {
-            if (tries == 0) Pocket.buzz(c, PocketRules.Buzz.LONG)
+            if (tries == 0) Pocket.buzz(c, Buzzes.Kind.URGENT)
             if (tries < 120) Alarms.exact(c, System.currentTimeMillis() + 60_000, PendingIntent.getBroadcast(
                 c, (id % Int.MAX_VALUE).toInt(),
                 Intent(c, AutoReceiver::class.java).setAction(AutoReceiver.ACTION_URGENT).putExtra("id", id).putExtra("text", text).putExtra("tries", tries + 1),

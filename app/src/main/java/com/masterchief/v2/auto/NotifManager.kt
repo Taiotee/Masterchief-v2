@@ -211,6 +211,13 @@ object NotifManager {
     )
     private val MSG_PKGS = Regex("""whatsapp|telegram|messag|\bmms\b|\.sms|signal|messenger|viber|imo|wechat|line\.android|discord|snapchat""")
 
+    /** What [Incoming] needs to know to choose a buzz. */
+    internal class Looks(val promo: Boolean, val money: Boolean, val blocked: Boolean, val vip: Boolean)
+    internal fun looks(c: Context, pkg: String, title: String, all: String, category: String?): Looks = all.lowercase(Locale.getDefault()).let { blob ->
+        Looks(category in LOW_CATS || PROMO.containsMatchIn(blob), MONEY.containsMatchIn(blob), blocked(c).any { mentions(norm(title), it) },
+            vipReason(c, pkg, labelOf(c, pkg), title) != null)
+    }
+
     /** Ranks one notification. Returns null for ones that can never be touched (ongoing, not clearable). */
     fun rank(c: Context, sbn: StatusBarNotification): Info? {
         if (!sbn.isClearable || sbn.isOngoing) return null

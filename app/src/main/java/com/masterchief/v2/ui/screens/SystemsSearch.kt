@@ -110,6 +110,7 @@ object SystemsIndex {
         SysEntry("Proactive nudges (Cortana speaks up)", SysPanel.AUTO, "suggestions hints proactive too many interruptions annoying nags pops up keeps talking disturbing"),
         SysEntry("Cortana, on her own — brings things up like a friend", SysPanel.AUTO, "proactive human touch thoughtful interesting asks how it went email location topics stop leave alone think now"),
         SysEntry("Parking — rules, time left, where's my car", SysPanel.AUTO, "park car paid free limit nudge car bus ride bluetooth ticket fine location where did i park"),
+        SysEntry("What each buzz means", SysPanel.AUTO, "vibration vibrate pattern buzzes message whatsapp bank money missed call parking urgent vip"),
         SysEntry("Stay quiet on silent", SysPanel.AUTO, "silent mute volume do not disturb vibrate buzz speak out loud"),
         SysEntry("Only vibrate in my pocket", SysPanel.AUTO, "pocket bag quiet speak out loud private vibrate earbuds discreet"),
         SysEntry("Keeping an eye on — follow-ups she noted by herself", SysPanel.AUTO, "follow up follow-up unfinished business introspection look back proactive remembers reflect"),

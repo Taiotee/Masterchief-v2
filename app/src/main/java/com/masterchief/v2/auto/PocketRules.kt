@@ -28,9 +28,8 @@ internal object PocketRules {
 
     /** What there is to tell. REMINDER: an ordinary one, and other things that can wait. NUDGE: Cortana's own ideas. */
     enum class Weight { URGENT, PARKING, TIMER, REMINDER, NUDGE }
-    enum class Buzz { NONE, SHORT, TWICE, LONG }
-    /** [again]: it can only be felt, so it buzzes again until it's dealt with. */
-    data class Plan(val speak: Boolean, val buzz: Buzz, val again: Boolean = false)
+    /** [buzz]: what it should feel like; null = nothing. [again]: it can only be felt, so it buzzes again until it's dealt with. */
+    data class Plan(val speak: Boolean, val buzz: Buzzes.Kind?, val again: Boolean = false)
 
     /**
      * How to tell something nobody asked for just now. [how]: what the pocket allows. [silent]: the phone is on silent or vibrate.
@@ -41,11 +40,11 @@ internal object PocketRules {
         val strong = what == Weight.URGENT || what == Weight.PARKING || what == Weight.TIMER
         val speak = !mute && how == How.SPEAK && (!quiet || (earbuds && (!dnd || strong)))
         val buzz = when {
-            what == Weight.URGENT -> Buzz.LONG
-            speak -> Buzz.NONE
-            strong && (quiet || mute) -> Buzz.LONG
-            quiet -> if (dnd || what == Weight.NUDGE) Buzz.NONE else Buzz.SHORT
-            else -> Buzz.TWICE
+            what == Weight.URGENT -> Buzzes.Kind.URGENT
+            speak -> null
+            strong -> if (what == Weight.PARKING) Buzzes.Kind.PARKING else Buzzes.Kind.URGENT
+            quiet && (dnd || what == Weight.NUDGE) -> null
+            else -> Buzzes.Kind.REMINDER
         }
         return Plan(speak, buzz, again = strong && !speak && (quiet || mute))
     }

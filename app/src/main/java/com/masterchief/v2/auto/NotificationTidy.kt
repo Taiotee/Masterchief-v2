@@ -102,6 +102,7 @@ object NotificationTidy {
         }
 
         runCatching { NotifManager.onPosted(service, sbn) }
+        runCatching { Incoming.onPosted(service, sbn) }
 
         if (AutoPrefs.driving(ctx) && item.canReply) {
             scope.launch { Routines.say("Message from ${item.title} on ${item.app}. ${item.text.take(220)}") }

@@ -92,7 +92,7 @@ internal object Pocket {
     fun mute(c: Context) = com.masterchief.v2.voice.MicRoute.usage() == android.media.AudioAttributes.USAGE_ASSISTANT &&
         c.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC) == 0
     /** The same person rang twice while the phone keeps quiet: that may be an emergency. */
-    fun rangTwice(c: Context) { if (hush(c) && (dnd(c) || c.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT)) buzz(c, PocketRules.Buzz.LONG) }
+    fun rangTwice(c: Context) { if (hush(c) && (dnd(c) || c.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT)) buzz(c, Buzzes.Kind.URGENT) }
     /** On silent with nothing in the ear, and not driving: nothing is read out. */
     fun quietNow(c: Context) = silent(c) && !AutoPrefs.driving(c) && !earbuds(c)
 
@@ -105,24 +105,24 @@ internal object Pocket {
         // looked at first: buzzing would muddle the sensors
         val pocket = !driving && try { PocketRules.inPocket(read(c)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { false }
         val plan = PocketRules.plan(what, PocketRules.how(on(c), pocket, ears, driving), silent(c), dnd(c), mute(c), ears, driving)
-        buzz(c, plan.buzz)
-        if (plan.again) { if (!pocket) light(c); buzzLater(c, note, 1) }
+        plan.buzz?.let { buzz(c, it) }
+        if (plan.again) { if (!pocket) light(c); buzzLater(c, note, 1, plan.buzz ?: Buzzes.Kind.URGENT) }
         return plan.speak
     }
 
     private const val AGAIN = 5 * 60_000L
-    private fun buzzLater(c: Context, note: Int, times: Int) = Alarms.exact(c, System.currentTimeMillis() + AGAIN, PendingIntent.getBroadcast(
-        c, note, Intent(c, AutoReceiver::class.java).setAction(AutoReceiver.ACTION_BUZZ).putExtra("note", note).putExtra("times", times),
+    private fun buzzLater(c: Context, note: Int, times: Int, kind: Buzzes.Kind) = Alarms.exact(c, System.currentTimeMillis() + AGAIN, PendingIntent.getBroadcast(
+        c, note, Intent(c, AutoReceiver::class.java).setAction(AutoReceiver.ACTION_BUZZ).putExtra("note", note).putExtra("times", times).putExtra("kind", kind.name),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     ))
 
     /** Three buzzes at most, and none once its notification has been opened or cleared. */
-    suspend fun buzzAgain(c: Context, note: Int, times: Int) {
+    suspend fun buzzAgain(c: Context, note: Int, times: Int, kind: Buzzes.Kind) {
         if (c.getSystemService(NotificationManager::class.java).activeNotifications.none { it.id == note }) return
         val pocket = runCatching { PocketRules.inPocket(read(c)) }.getOrDefault(true)
-        buzz(c, PocketRules.Buzz.LONG)
+        buzz(c, kind)
         if (!pocket) light(c)
-        if (times < 2) buzzLater(c, note, times + 1)
+        if (times < 2) buzzLater(c, note, times + 1, kind)
     }
 
     /** Lights the screen for a moment, so the notification can be seen. */
@@ -132,22 +132,20 @@ internal object Pocket {
         if (!pm.isInteractive) runCatching { pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "spartan:look").acquire(6_000) }
     }
 
-    /** Two firm pulses: Spartan has something for you. */
-    fun vibrate(c: Context) = buzz(c, PocketRules.Buzz.TWICE)
+    /** Spartan has something for you. */
+    fun vibrate(c: Context) { buzz(c, Buzzes.Kind.REMINDER) }
 
-    fun buzz(c: Context, b: PocketRules.Buzz) {
-        val beat = when (b) {
-            PocketRules.Buzz.NONE -> return
-            PocketRules.Buzz.SHORT -> longArrayOf(0, 300)
-            PocketRules.Buzz.TWICE -> longArrayOf(0, 350, 180, 350)
-            PocketRules.Buzz.LONG -> longArrayOf(0, 700, 250, 700, 250, 700)
-        }
-        val v = c.getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+    /** Plays the pattern the user has for this and returns how long it takes. [twice]: from somebody who matters to them. */
+    fun buzz(c: Context, kind: Buzzes.Kind, twice: Boolean = false): Long {
+        val once = Incoming.beat(c, kind).ms
+        if (once.isEmpty()) return 0
+        val beat = if (twice) once + longArrayOf(500) + once.drop(1) else once
+        val v = c.getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return 0
         val e = VibrationEffect.createWaveform(beat, -1)
         // without a purpose, Android drops vibrations asked for in the background; only an alarm's gets through on silent
-        val alarm = b != PocketRules.Buzz.TWICE
-        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(if (alarm) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_NOTIFICATION))
-        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(if (alarm) android.media.AudioAttributes.USAGE_ALARM else android.media.AudioAttributes.USAGE_NOTIFICATION).build())
+        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build())
+        return beat.sum()
     }
 
     /** The "Test it" button: time to put the phone away, then what it would do there, and what the sensors said. */

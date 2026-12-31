@@ -2,7 +2,7 @@ package com.masterchief.v2
 
 import com.masterchief.v2.auto.PocketRules
 import com.masterchief.v2.auto.PocketRules.How
-import com.masterchief.v2.auto.PocketRules.Buzz
+import com.masterchief.v2.auto.Buzzes.Kind
 import com.masterchief.v2.auto.PocketRules.Plan
 import com.masterchief.v2.auto.PocketRules.Reading
 import com.masterchief.v2.auto.PocketRules.Weight
@@ -47,18 +47,18 @@ class PocketRulesTest {
         fun p(w: Weight, how: How = How.SPEAK, silent: Boolean = false, dnd: Boolean = false, mute: Boolean = false, ears: Boolean = false, driving: Boolean = false) =
             PocketRules.plan(w, how, silent, dnd, mute, ears, driving)
         // as before when nothing is quiet
-        assertEquals(Plan(true, Buzz.LONG), p(Weight.URGENT)); assertEquals(Plan(false, Buzz.LONG), p(Weight.URGENT, How.VIBRATE))
-        assertEquals(Plan(false, Buzz.LONG, true), p(Weight.TIMER, silent = true))
-        for (w in listOf(Weight.PARKING, Weight.REMINDER, Weight.NUDGE)) { assertEquals(Plan(true, Buzz.NONE), p(w)); assertEquals(Plan(false, Buzz.TWICE), p(w, How.VIBRATE)) }
+        assertEquals(Plan(true, Kind.URGENT), p(Weight.URGENT)); assertEquals(Plan(false, Kind.URGENT), p(Weight.URGENT, How.VIBRATE))
+        assertEquals(Plan(false, Kind.URGENT, true), p(Weight.TIMER, silent = true))
+        for (w in listOf(Weight.PARKING, Weight.REMINDER, Weight.NUDGE)) { assertEquals(Plan(true, null), p(w)); assertEquals(Plan(false, if (w == Weight.PARKING) Kind.PARKING else Kind.REMINDER), p(w, How.VIBRATE)) }
         // silent
-        assertEquals(Plan(false, Buzz.LONG, true), p(Weight.URGENT, silent = true)); assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, silent = true))
-        assertEquals(Plan(false, Buzz.SHORT), p(Weight.REMINDER, silent = true)); assertEquals(Plan(false, Buzz.NONE), p(Weight.NUDGE, silent = true))
-        assertEquals("in the ear", Plan(true, Buzz.NONE), p(Weight.REMINDER, silent = true, ears = true))
+        assertEquals(Plan(false, Kind.URGENT, true), p(Weight.URGENT, silent = true)); assertEquals(Plan(false, Kind.PARKING, true), p(Weight.PARKING, silent = true))
+        assertEquals(Plan(false, Kind.REMINDER), p(Weight.REMINDER, silent = true)); assertEquals(Plan(false, null), p(Weight.NUDGE, silent = true))
+        assertEquals("in the ear", Plan(true, null), p(Weight.REMINDER, silent = true, ears = true))
         for (w in Weight.entries) assertTrue("driving", p(w, silent = true, dnd = true, driving = true).speak)
         // Do Not Disturb
-        assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, dnd = true)); assertEquals(Plan(false, Buzz.NONE), p(Weight.REMINDER, dnd = true, ears = true))
+        assertEquals(Plan(false, Kind.PARKING, true), p(Weight.PARKING, dnd = true)); assertEquals(Plan(false, null), p(Weight.REMINDER, dnd = true, ears = true))
         // nobody would hear it
-        assertEquals(Plan(false, Buzz.TWICE), p(Weight.REMINDER, mute = true)); assertEquals(Plan(false, Buzz.LONG, true), p(Weight.PARKING, mute = true))
+        assertEquals(Plan(false, Kind.REMINDER), p(Weight.REMINDER, mute = true)); assertEquals(Plan(false, Kind.PARKING, true), p(Weight.PARKING, mute = true))
         assertFalse(p(Weight.REMINDER, mute = true, driving = true).speak)
     }
 
