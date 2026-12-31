@@ -59,6 +59,7 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
          * run it now (called on app start, after updates and from the 15-minute worker).
          */
         fun catchUp(context: Context) {
+            com.masterchief.v2.storage.Keeper.tick(context)
             if (!(Duplicates.autoEnabled(context) || SmartClean.enabled(context)) || !Capability.FILES.granted(context)) return
             val last = context.getSharedPreferences(AUTO_PREFS, 0).getLong("lastWorker", 0)
             if (System.currentTimeMillis() - last > 13 * 3_600_000L) runNow(context)

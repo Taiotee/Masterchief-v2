@@ -545,13 +545,14 @@ object PhoneTools {
         ),
         ToolSpec(
             "memory_card",
-            "The memory card (SD card): see how full it is, test it, move files to it to free up the phone, bring them back, or keep a backup on it. Moving and copying go on an approval card first. " +
+            "The memory card (SD card): see how full it is, test it, move files to it to free up the phone, bring them back, or keep a backup on it. Moving and copying go on an approval card first. It can also look after the storage by itself (auto_on), sorting what it moves into folders. " +
                 "WhatsApp's files and apps can't be moved.",
             schema(
-                Triple("action", "string", "status, move (phone to card), back (card to phone), backup (copy to the card, originals stay), restore (backup to phone), test, stop, or settings (the phone's page to eject or format)"),
+                Triple("action", "string", "status, move (phone to card), back (card to phone), backup (copy to the card, originals stay), restore (backup to phone), test, stop, undo (put back the last lot that was moved), auto_on or auto_off (look after the storage by itself; only when the user says so), run_now, or settings (the phone's page to eject or format)"),
                 Triple("kinds", "string", "For move, back, backup and restore, comma-separated: videos, photos, screenshots, downloads, music, documents"),
                 Triple("older_than_days", "integer", "For move: only files older than this (default 90)"),
                 Triple("folder", "string", "Only this folder, e.g. DCIM/Camera"),
+                Triple("name", "string", "Only files with this in their name, e.g. to bring one back"),
                 Triple("gb", "integer", "For test: 0 = the whole card (many hours, on the charger; needed before anything can be moved), 100 = quick check (default)"),
                 required = listOf("action"),
             ), "storage"
@@ -680,15 +681,19 @@ object PhoneTools {
                         "restore" -> com.masterchief.v2.storage.MemoryCard.Way.RESTORE
                         "test" -> return@executor card.test(context, int("gb", 100))
                         "stop" -> return@executor card.stop()
+                        "undo" -> return@executor card.undo(context)
+                        "auto_on" -> { com.masterchief.v2.storage.Keeper.setOn(context, true); return@executor "Switched on. At night on the charger it backs up, tests the card and makes room by itself. " + withContext(Dispatchers.IO) { com.masterchief.v2.storage.Keeper.line(context) } }
+                        "auto_off" -> { com.masterchief.v2.storage.Keeper.setOn(context, false); return@executor "Switched off. Everything stays where it is." }
+                        "run_now" -> return@executor com.masterchief.v2.storage.Keeper.go(context, now = true)
                         "settings" -> return@executor withContext(Dispatchers.Main) {
                             context.startActivity(android.content.Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                             "Opened the phone's storage settings. The card is ejected or formatted there; formatting wipes it."
                         }
                         else -> return@executor card.status(context)
                     }
-                    val kinds = com.masterchief.v2.storage.CardRules.kinds(str("kinds") ?: "")
+                    val kinds = com.masterchief.v2.storage.CardRules.kinds(str("kinds") ?: "").ifEmpty { if (str("name") != null) com.masterchief.v2.storage.CardRules.Kind.entries.toSet() else emptySet() }
                     if (kinds.isEmpty()) return@executor "Which kind of files: videos, photos, screenshots, downloads, music or documents?"
-                    card.ask(context, way, kinds, int("older_than_days", if (way == com.masterchief.v2.storage.MemoryCard.Way.MOVE) 90 else 0), str("folder"))
+                    card.ask(context, way, kinds, int("older_than_days", if (way == com.masterchief.v2.storage.MemoryCard.Way.MOVE && str("name") == null) 90 else 0), str("folder"), str("name"))
                 }
                 "open_app_info" -> withContext(Dispatchers.Main) { com.masterchief.v2.auto.StorageAdvisor.openAppInfo(context, str("name") ?: "") }
                 "test_cleanup" -> {

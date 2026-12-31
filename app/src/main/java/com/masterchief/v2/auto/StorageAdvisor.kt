@@ -217,13 +217,13 @@ object StorageAdvisor {
     // ---------------------------------------------------------------- low-space warning
 
     fun checkLow(context: Context) {
-        if (!isLow()) return
+        if (!isLow() || com.masterchief.v2.storage.Keeper.handles(context)) return
         val p = context.getSharedPreferences("storage_advisor", 0)
         if (System.currentTimeMillis() - p.getLong("warned", 0) < 20 * 3_600_000L) return
         p.edit().putLong("warned", System.currentTimeMillis()).apply()
         Duplicates.notifyCleaned(
             context, "Storage running low",
-            "Only ${PhoneData.size(freeBytes())} free. Open Spartan OS and say “Cortana, free up space” — she'll show what can be cleaned" + (if (com.masterchief.v2.storage.MemoryCard.card(context) != null) ", or “move my old videos to the memory card”." else ".")
+            "Only ${PhoneData.size(freeBytes())} free. Open Spartan OS and say “Cortana, free up space” — she'll show what can be cleaned" + (if (com.masterchief.v2.storage.MemoryCard.card(context) != null) ", or “move my old videos to the memory card”." else ".") + (if (com.masterchief.v2.storage.Keeper.on(context)) " Leave the phone on the charger tonight, so the memory card can finish its test." else "")
         )
     }
 

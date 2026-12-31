@@ -160,6 +160,13 @@ object PhotoIndex {
         ByteArrayOutputStream().use { out -> b.compress(Bitmap.CompressFormat.JPEG, 82, out); b.recycle(); out.toByteArray() }
     }
 
+    /** Everything known about the photos: path, when taken, place, labels, text. */
+    fun each(context: Context, row: (String, Long, String, String, String) -> Unit) = runCatching {
+        db(context).readableDatabase.rawQuery("SELECT path, taken, place, labels, txt FROM meta", null).use { c ->
+            while (c.moveToNext()) row(c.getString(0) ?: continue, c.getLong(1), c.getString(2).orEmpty(), c.getString(3).orEmpty(), c.getString(4).orEmpty())
+        }
+    }
+
     /** Text already read from this picture by the photo index, if it has been indexed. */
     fun textOf(context: Context, path: String): String? = runCatching {
         db(context).readableDatabase.rawQuery("SELECT txt FROM meta WHERE path = ? LIMIT 1", arrayOf(path)).use { if (it.moveToFirst()) it.getString(0).orEmpty() else null }

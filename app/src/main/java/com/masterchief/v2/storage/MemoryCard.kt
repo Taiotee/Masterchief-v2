@@ -25,7 +25,6 @@ import com.masterchief.v2.phone.Capability
 import com.masterchief.v2.phone.PhoneData.size
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,8 +53,12 @@ internal object MemoryCard {
     val work: StateFlow<Work> = _work
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var job: Job? = null
-    @Volatile private var stopping = false
+    @Volatile var stopping = false
+        private set
+    /** The user pressed Stop, not the battery. */
+    @Volatile var byUser = false
+        private set
+    @Volatile private var auto = false
     private const val GB = 1L shl 30
     private const val DAY = 86_400_000L
 
@@ -70,14 +73,15 @@ internal object MemoryCard {
 
     /** How full the card was when it still kept everything. */
     fun tested(c: Context, k: Card): Long = p(c).getLong("tested_${k.id}", 0)
-    private fun bad(c: Context, k: Card): String? = p(c).getString("bad_${k.id}", null)
+    fun bad(c: Context, k: Card): String? = p(c).getString("bad_${k.id}", null)
+    fun markBad(c: Context, k: Card, why: String) = p(c).edit().putString("bad_${k.id}", why).putLong("tested_${k.id}", 0).apply()
     /** The user tested it another way. */
-    fun trust(c: Context): String { val k = card(c) ?: return NONE; p(c).edit().putLong("tested_${k.id}", Long.MAX_VALUE).remove("bad_${k.id}").apply(); return "Noted: the card has passed your own test." }
+    fun trust(c: Context): String { val k = card(c) ?: return NONE; p(c).edit().putLong("tested_${k.id}", Long.MAX_VALUE).remove("bad_${k.id}").apply(); drop(c); return "Noted: the card has passed your own test." }
 
     const val NONE = "There's no memory card in the phone, or the phone hasn't finished reading it."
 
     fun line(c: Context): String? = card(c)?.let { "${size(it.free)} free of ${size(it.total)}" }
-    fun testLine(c: Context, k: Card): String = bad(c, k)?.let { "FAILED: $it" } ?: tested(c, k).let {
+    fun testLine(c: Context, k: Card): String = bad(c, k)?.let { "FAILED: $it" } ?: trialOf(c, k)?.let { "Full test paused at ${it.percent}%" } ?: tested(c, k).let {
         when { it == Long.MAX_VALUE -> "Passed (you tested it)"; it <= 0 -> "Not tested"; CardRules.proven(it, k.total) -> "Passed, the whole card"; else -> "Quick check passed (${size(it)})" }
     }
 
@@ -86,6 +90,8 @@ internal object MemoryCard {
         val k = card(c) ?: return@withContext NONE
         tidy(c)
         val sb = StringBuilder("MEMORY CARD: ${line(c)}. Test: ${testLine(c, k)}.")
+        if (paused(c, k)) sb.append(" The test fills the card for now, so nothing can be put on it until it is done.")
+        sb.append(if (Keeper.on(c)) "\nIt looks after itself (auto_on). ${Keeper.line(c)}" else "\nLooking after itself is OFF: the user can switch it on (auto_on), then it backs up, tests and makes room at night by itself.")
         if (tested(c, k) <= 0 && bad(c, k) == null) sb.append(" Before anything is moved to it, the whole card has to pass its test, because fake cards lose files.")
         _work.value.let { if (it.running) sb.append("\nRUNNING NOW: ${it.title}. ${it.line}") else if (it.last.isNotBlank()) sb.append("\nLast job: ${it.last}") }
         if (Capability.FILES.granted(c)) {
@@ -104,22 +110,31 @@ internal object MemoryCard {
         MOVE("Moving to the memory card", "Moved", false), COPY("Backing up to the memory card", "Backed up", true),
         BACK("Moving back to the phone", "Moved back", false), RESTORE("Restoring the backup", "Restored", true),
     }
-    class Plan(val way: Way, val from: File, val to: File, val files: List<File>, val bytes: Long, val left: Int, val body: String)
+    /** [where]: the place of each file on the other side, if it isn't the same as here. */
+    class Plan(val way: Way, val from: File, val to: File, val files: List<File>, val bytes: Long, val body: String, val where: Map<File, String> = emptyMap(),
+        /** Looks into what hasn't been read yet, right before it would go on the card. */
+        val known: Keeper.Known? = null)
 
-    private fun rel(root: File, f: File) = f.path.removePrefix(root.path).trimStart('/')
+    fun rel(root: File, f: File) = f.path.removePrefix(root.path).trimStart('/')
 
-    private fun walk(root: File, visit: (File) -> Unit) = root.walkTopDown().onEnter { d ->
+    fun walk(root: File, visit: (File) -> Unit) = root.walkTopDown().onEnter { d ->
         d == root || (!d.name.startsWith(".") && !(d.name == "Android" && d.parentFile == root))
     }.filter { it.isFile }.forEach(visit)
 
-    /** What on the phone fits this, oldest first. Favourites stay: the mark would be lost. */
-    private fun files(c: Context, kinds: Set<CardRules.Kind>, days: Int, folder: String?): List<File> {
-        val before = System.currentTimeMillis() - days * DAY - 300_000
+    /** The user's favourites. */
+    fun stars(c: Context): Set<String> {
         val stars = HashSet<String>()
         runCatching {
             c.contentResolver.query(MediaStore.Files.getContentUri("external"), arrayOf(MediaStore.MediaColumns.DATA), "${MediaStore.MediaColumns.IS_FAVORITE} = 1", null, null)
                 ?.use { while (it.moveToNext()) it.getString(0)?.let { s -> stars += s } }
         }
+        return stars
+    }
+
+    /** What on the phone fits this, oldest first. Favourites stay: the mark would be lost. */
+    private fun files(c: Context, kinds: Set<CardRules.Kind>, days: Int, folder: String?): List<File> {
+        val before = System.currentTimeMillis() - days * DAY - 300_000
+        val stars = stars(c)
         val out = ArrayList<Pair<File, Long>>()
         val within = folder?.trim('/', ' ')?.lowercase()?.takeIf { it.isNotEmpty() }
         walk(phone) { f ->
@@ -131,20 +146,29 @@ internal object MemoryCard {
     }
 
     /** Works out what would happen, or says why it can't. */
-    suspend fun plan(c: Context, way: Way, kinds: Set<CardRules.Kind>, days: Int, folder: String? = null): Pair<Plan?, String> = withContext(Dispatchers.IO) {
+    suspend fun plan(c: Context, way: Way, kinds: Set<CardRules.Kind>, days: Int, folder: String? = null, name: String? = null): Pair<Plan?, String> = withContext(Dispatchers.IO) {
         if (!Capability.FILES.granted(c)) return@withContext null to "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         val k = card(c) ?: return@withContext null to NONE
         if (_work.value.running) return@withContext null to "Something is already running: ${_work.value.title}. ${_work.value.line}"
         val out = way == Way.MOVE || way == Way.COPY
+        if (out && paused(c, k)) return@withContext null to "The card is in the middle of its full test, which fills it for now. It goes on at night, or tap Full test to go on now. To use the card before that, tap Clear the test (Systems → Documents, Memory card)."
         if (out) bad(c, k)?.let { return@withContext null to "I won't put anything on this card: it failed its test. $it" }
         val backup = File(k.dir, CardRules.BACKUP)
         val from = when (way) { Way.MOVE, Way.COPY -> phone; Way.BACK -> k.dir; Way.RESTORE -> backup }
         val to = when (way) { Way.MOVE -> k.dir; Way.COPY -> backup; else -> phone }
+        val came = if (way == Way.BACK) Keeper.origins(c, k.id) else emptyMap()
         var all = if (out) files(c, kinds, days, folder) else ArrayList<File>().also { l ->
             val within = folder?.trim('/', ' ')?.lowercase()?.takeIf { it.isNotEmpty() }
-            if (from.isDirectory) walk(from) { f -> val r = rel(from, f); if (CardRules.kind(r)?.let { it in kinds } == true && (within == null || "/$within/" in "/${r.lowercase()}")) l += f }
+            if (from.isDirectory) walk(from) { f -> val r = rel(from, f)
+                val kind = if (way == Way.BACK) came[r]?.let { o -> CardRules.kind(o.rel) } ?: KeepRules.filed(r) else CardRules.kind(r)
+                if (kind != null && kind in kinds && (name == null || f.name.contains(name, true)) && (within == null || "/$within/" in "/${r.lowercase()}")) l += f }
         }
         if (way.keep) all = all.filter { f -> !there(f, File(to, rel(from, f))) }
+        val known = if (out) Keeper.Known(c) else null
+        val found = all.size
+        if (known != null) all = all.filter { known.private(it) != true }
+        if (all.isEmpty() && found > 0) return@withContext null to "What I found looks private (letters, bank papers, IDs). Anyone who takes the card out could read it, so it stays on the phone."
+        if (name != null && out) all = all.filter { it.name.contains(name, true) }
         if (all.isEmpty()) return@withContext null to (if (way == Way.COPY) "Everything of that kind is already backed up." else "I found nothing of that kind to do.")
         val room = if (out) k.free else StatFs(phone.path).availableBytes
         val n = CardRules.fit(all.map { it.length() }, room, if (out) GB else 3 * GB)
@@ -152,48 +176,66 @@ internal object MemoryCard {
         val chosen = all.take(n); val bytes = chosen.sumOf { it.length() }
         if (way == Way.MOVE && !CardRules.proven(tested(c, k), k.total)) return@withContext null to
             "Not yet. Moving takes the originals off the phone, and a fake card would lose them, so the whole card has to pass its test first. The test so far: ${testLine(c, k)}. The full test runs overnight on the charger (Systems → Documents, Memory card). A backup is fine already, because the originals stay on the phone."
-        val by = chosen.groupBy { CardRules.kind(rel(from, it)) }.entries.joinToString(", ") { (kind, l) -> "${l.size} ${kind?.label}" }
-        val body = "$by, ${size(bytes)}." + (if (out && days > 0) " Older than $days days." else "") + (if (n < all.size) " ${all.size - n} more don't fit." else "") +
+        val by = chosen.groupBy { f -> rel(from, f).let { r -> came[r]?.let { CardRules.kind(it.rel) } ?: if (way == Way.BACK) KeepRules.filed(r) else CardRules.kind(r) } }.entries.joinToString(", ") { (kind, l) -> "${l.size} ${kind?.label}" }
+        val body = "$by, ${size(bytes)}." + (if (out && days > 0) " Older than $days days." else "") + (if (n < all.size) " ${all.size - n} more don't fit." else "") + (if (all.size < found && name == null) " ${found - all.size} that look private stay on the phone." else "") +
             (if (way.keep) "\n\nThe originals stay where they are." else "\n\nEach original is removed only after its copy has been read back and is identical.") +
-            (if (way == Way.MOVE) " They stay in your gallery while the card is in the phone. Favourites stay on the phone." else "")
-        Plan(way, from, to, chosen, bytes, all.size - n, body) to body
+            (if (way == Way.MOVE) " They're sorted into folders: photos and videos by trip or month, documents by what they're about. They stay in your gallery while the card is in the phone. Favourites stay on the phone." else "")
+        val where = when (way) {
+            Way.MOVE -> Keeper.Shelves(c, k, known!!, Keeper.things()).let { s -> chosen.associateWith { s.place(it, rel(phone, it)) } }
+            Way.BACK -> chosen.associateWith { f -> rel(k.dir, f).let { came[it]?.rel ?: KeepRules.home(it) } }
+            else -> emptyMap()
+        }
+        Plan(way, from, to, chosen, bytes, body, where, known) to body
     }
 
     /** From the AI: it goes on an approval card, nothing happens before that. */
-    suspend fun ask(c: Context, way: Way, kinds: Set<CardRules.Kind>, days: Int, folder: String?): String {
-        val (plan, why) = plan(c, way, kinds, days, folder)
+    suspend fun ask(c: Context, way: Way, kinds: Set<CardRules.Kind>, days: Int, folder: String?, name: String? = null): String {
+        val (plan, why) = plan(c, way, kinds, days, folder, name)
         if (plan == null) return why
         Approvals.request(c, "MOVE", "${way.doing}: ${plan.files.size} files", plan.body) { start(c, plan) }
         return "WAITING FOR APPROVAL. It's on an approval card; nothing is moved until the user approves. The plan: ${plan.body}"
     }
 
+    /** Puts back the last lot that was moved to the card. Nothing is lost by it, so it needs no approval. */
+    suspend fun undo(c: Context): String = withContext(Dispatchers.IO) {
+        val k = card(c) ?: return@withContext NONE
+        val rows = Keeper.lastMove(c, k.id).map { File(k.dir, it.place) to it.rel }.filter { it.first.isFile }
+        if (rows.isEmpty()) return@withContext "Nothing has been moved to the card that I could put back."
+        val n = CardRules.fit(rows.map { it.first.length() }, StatFs(phone.path).availableBytes, GB)
+        if (n < rows.size) return@withContext "There isn't enough room on the phone to put all ${rows.size} files (${size(rows.sumOf { it.first.length() })}) back. Ask for the ones you want by name."
+        start(c, Plan(Way.BACK, k.dir, phone, rows.map { it.first }, rows.sumOf { it.first.length() }, "", rows.toMap()))
+    }
+
     fun start(c: Context, plan: Plan): String {
         val app = c.applicationContext
         return begin(app, plan.way.doing) {
-            var n = 0; var bytes = 0L; var failed = 0; val began = System.currentTimeMillis()
+            var n = 0; var bytes = 0L; var failed = 0; var private = 0; val began = System.currentTimeMillis()
             val seen = ArrayList<String>()
+            val k = card(app) ?: throw IOException("the memory card can't be reached")
             // a backup stays out of the gallery, or every picture would be there twice
             if (plan.way == Way.COPY) runCatching { plan.to.mkdirs(); File(plan.to, ".nomedia").createNewFile() }
             for (f in plan.files) {
                 if (stopping) break
-                val now = System.currentTimeMillis()
                 if (!plan.to.exists() && !plan.to.mkdirs() && !plan.to.isDirectory) throw IOException("the memory card can't be reached")
-                val size = f.length()
-                val made = try { copy(f, File(plan.to, rel(plan.from, f))) }
+                if (plan.known?.look(f) == true) { private++; continue }
+                val size = f.length(); val time = f.lastModified()
+                val made = try { copy(f, File(plan.to, plan.where[f] ?: rel(plan.from, f))) }
                     catch (e: IOException) { if (card(app) == null) throw IOException("the memory card was taken out"); null }
+                val r = rel(plan.from, f)
                 if (made == null) failed++
                 else {
-                    if (plan.way != Way.COPY) seen += made.path
-                    if (!plan.way.keep && f.delete()) seen += f.path
+                    if (plan.way == Way.MOVE || plan.way == Way.COPY) Keeper.noted(app, k, r, time, made, moved = plan.way == Way.MOVE, batch = began)
+                    if (plan.way != Way.COPY) seen += made.file.path
+                    if (!plan.way.keep && f.delete()) { seen += f.path; if (plan.way == Way.BACK) Keeper.fetched(app, k, r, rel(phone, made.file)) }
                     n++; bytes += size
                 }
                 val spent = (System.currentTimeMillis() - began).coerceAtLeast(1)
                 show(app, "$n of ${plan.files.size} files, ${size(bytes)} of ${size(plan.bytes)}" +
-                    (if (bytes > 0 && spent > 10_000) ", ${CardRules.about(spent * (plan.bytes - bytes) / bytes)} left" else ""), bytes.toFloat() / plan.bytes.coerceAtLeast(1), now)
+                    (if (bytes > 0 && spent > 10_000) ", ${CardRules.about(spent * (plan.bytes - bytes) / bytes)} left" else ""), bytes.toFloat() / plan.bytes.coerceAtLeast(1))
                 if (seen.size >= 200) { MediaScannerConnection.scanFile(app, seen.toTypedArray(), null, null); seen.clear() }
             }
             if (seen.isNotEmpty()) MediaScannerConnection.scanFile(app, seen.toTypedArray(), null, null)
-            (if (stopping) "Stopped. " else "") + "${plan.way.done} $n files, ${size(bytes)}." + (if (failed > 0) " $failed couldn't be copied safely, so they stay where they were." else "") +
+            (if (stopping) "Stopped. " else "") + "${plan.way.done} $n files, ${size(bytes)}." + (if (failed > 0) " $failed couldn't be copied safely, so they stay where they were." else "") + (if (private > 0) " $private stay on the phone: they look private, or haven't been read yet." else "") +
                 " The phone has ${size(StatFs(phone.path).availableBytes)} free now, and the card ${card(app)?.let { size(it.free) } ?: "is out"}."
         }
     }
@@ -212,14 +254,16 @@ internal object MemoryCard {
         }
     }
 
-    /** Clears what a test left behind when the phone ended it half way. */
-    fun tidy(c: Context) { if (!_work.value.running) card(c)?.let { runCatching { File(it.dir, CardRules.TEST).takeIf { d -> d.isDirectory }?.deleteRecursively() } } }
+    /** Clears what a test left behind when the phone ended it half way; a full test that is only paused is kept. */
+    fun tidy(c: Context) { if (!_work.value.running) card(c)?.let { if (!paused(c, it)) runCatching { File(it.dir, CardRules.TEST).takeIf { d -> d.isDirectory }?.deleteRecursively() } } }
+
+    class Made(val file: File, val sha: ByteArray)
 
     /** A copy that has been read back and is the same, or null: then nothing has changed. */
-    private suspend fun copy(f: File, wanted: File): File? {
+    suspend fun copy(f: File, wanted: File): Made? {
         val dir = wanted.parentFile ?: return null
         if (!dir.isDirectory && !dir.mkdirs()) return null
-        if (wanted.isFile && wanted.length() == f.length() && hash(wanted).contentEquals(hash(f))) return wanted
+        if (wanted.isFile && wanted.length() == f.length()) { val sha = hash(f); if (hash(wanted).contentEquals(sha)) return Made(wanted, sha) }
         val dest = File(dir, CardRules.other(wanted.name) { File(dir, it).exists() })
         val part = File(dir, "." + dest.name + CardRules.PART)
         try {
@@ -231,14 +275,15 @@ internal object MemoryCard {
                 o.fd.sync()
             } }
             // it changed while it was being read, or the card gave back something else
-            if (part.length() != f.length() || f.lastModified() != time || !hash(part).contentEquals(md.digest())) { part.delete(); return null }
+            val sha = md.digest()
+            if (part.length() != f.length() || f.lastModified() != time || !hash(part).contentEquals(sha)) { part.delete(); return null }
             part.setLastModified(time)
             if (!part.renameTo(dest)) { part.delete(); return null }
-            return dest
+            return Made(dest, sha)
         } catch (e: Throwable) { part.delete(); throw e }
     }
 
-    private suspend fun hash(f: File): ByteArray {
+    suspend fun hash(f: File): ByteArray {
         val md = MessageDigest.getInstance("SHA-256")
         f.inputStream().use { i -> val b = ByteArray(CardRules.BLOCK); while (true) { live(); val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
         return md.digest()
@@ -246,106 +291,102 @@ internal object MemoryCard {
 
     // ---------------------------------------------------------------- is it a real one?
 
+    private fun trialOf(c: Context, k: Card) = CardTrial.State.of(p(c).getString("trial_${k.id}", null))
+    private fun save(c: Context, k: Card, t: String?) = p(c).edit().apply { if (t == null) remove("trial_${k.id}") else putString("trial_${k.id}", t) }.apply()
+    fun paused(c: Context, k: Card) = trialOf(c, k) != null
+
+    /** Gives up a paused full test and frees the card again. */
+    fun drop(c: Context): String {
+        if (_work.value.running) return "Stop it first."
+        val k = card(c) ?: return NONE
+        save(c, k, null); scope.launch { tidy(c) }
+        return "The test has been cleared. The card has its space back in a moment."
+    }
+
     /** Fills [gb] of the free space (0 = all of it), reads it all back and removes it again. The user's own files on it aren't touched. */
     fun test(c: Context, gb: Int): String {
         val app = c.applicationContext
         if (!Capability.FILES.granted(app)) return "NO ACCESS: All files permission is off (Systems → Permissions & startup → Phone Access)."
         val k = card(app) ?: return NONE
-        val want = (k.free - GB).let { if (gb <= 0) it else minOf(it, gb * GB) }
-        if (want < GB) return "There isn't enough free space on the card to test it."
-        val was = k.used
-        return begin(app, "Testing the memory card") {
-            val dir = File(k.dir, CardRules.TEST).apply { deleteRecursively(); mkdirs() }
-            val salt = System.nanoTime()
-            val per = 1024; val blocks = want / CardRules.BLOCK
-            val b = ByteArray(CardRules.BLOCK); val r = ByteArray(CardRules.BLOCK)
-            var wrote = 0L; var wrong = -1L; var wasFull = false
-            val began = System.currentTimeMillis()
-            fun left(done: Long, of: Long, since: Long) = (System.currentTimeMillis() - since).let { if (it > 15_000 && done > 0) ", ${CardRules.about(it * (of - done) / done)} left" else "" }
-            try {
-                while (wrote < blocks && !stopping && !wasFull) {
-                    val f = File(dir, "%06d.bin".format(java.util.Locale.US, wrote / per))
-                    try {
-                        f.outputStream().use { o ->
-                            for (i in 0 until per) {
-                                if (wrote >= blocks || stopping) break
-                                live(); CardRules.fill(wrote, salt, b); o.write(b); wrote++
-                                if (wrote % 32 == 0L) show(app, "Step 1 of 2: written ${size(wrote * CardRules.BLOCK)} of ${size(want)}" + left(wrote, blocks, began), wrote / 2f / blocks, 0)
-                            }
-                            o.fd.sync()
-                        }
-                    } catch (e: IOException) {
-                        val now = card(app) ?: throw IOException("the memory card was taken out")
-                        if (now.free > 2 * GB) { wrong = wrote; break }        // room left, and yet it takes no more
-                        wasFull = true; wrote = wrote / per * per
-                        if (wrote == 0L) throw e
-                    }
-                }
-                val since = System.currentTimeMillis()
-                var read = 0L
-                while (read < wrote && wrong < 0 && !stopping) {
-                    val f = File(dir, "%06d.bin".format(java.util.Locale.US, read / per))
-                    try {
-                        f.inputStream().use { i ->
-                            for (x in 0 until per) {
-                                if (read >= wrote || stopping) break
-                                live()
-                                var n = 0
-                                while (n < r.size) { val g = i.read(r, n, r.size - n); if (g < 0) break; n += g }
-                                CardRules.fill(read, salt, b)
-                                if (n < r.size || !b.contentEquals(r)) { wrong = read; break }
-                                read++
-                                if (read % 32 == 0L) show(app, "Step 2 of 2: checked ${size(read * CardRules.BLOCK)} of ${size(wrote * CardRules.BLOCK)}" + left(read, wrote, since), 0.5f + read / 2f / wrote, 0)
-                            }
-                        }
-                    } catch (e: IOException) { if (card(app) == null) throw IOException("the memory card was taken out"); wrong = read }
-                }
-                if (wrong >= 0) {
-                    val why = "it gave up or lost data after ${size(wrong * CardRules.BLOCK)}."
-                    p(app).edit().putString("bad_${k.id}", why).putLong("tested_${k.id}", 0).apply()
+        if (gb > 0 && paused(app, k)) return "The full test is ${trialOf(app, k)!!.percent}% done and only paused. Tap Full test to go on with it."
+        if (!paused(app, k) && k.free < 2 * GB) return "There isn't enough free space on the card to test it."
+        return begin(app, "Testing the memory card") { trial(app, k, gb) }
+    }
+
+    /** [quiet]: part of the nightly run, so a pause isn't worth telling. The full test goes on where it stopped; the quick check starts afresh. */
+    suspend fun trial(app: Context, k: Card, gb: Int, quiet: Boolean = false): String {
+        val dir = File(k.dir, CardRules.TEST)
+        val full = gb <= 0
+        val began = System.currentTimeMillis(); var step = 0; var since = began
+        val trial = CardTrial(dir, free = { card(app)?.free }, stop = { stopping }, save = { if (full) save(app, k, it) }) { n, did, of, now ->
+            val t = System.currentTimeMillis()
+            if (n != step) { step = n; since = t }
+            val left = if (t - since > 15_000 && now > 32) ", ${CardRules.about((t - since) * (of - did) / now)} left" else ""
+            show(app, "Testing the card, step $n of 2: ${if (n == 1) "written" else "checked"} ${size(did * CardRules.BLOCK)} of ${size(of * CardRules.BLOCK)}$left", (n - 1) / 2f + did / 2f / of)
+        }
+        val t = (if (full) trialOf(app, k)?.takeIf { trial.intact(it) } else null) ?: run {
+            dir.deleteRecursively(); dir.mkdirs()
+            val now = card(app) ?: throw IOException("the memory card was taken out")
+            val want = (now.free - GB).let { if (full) it else minOf(it, gb * GB) }
+            if (want < GB) { save(app, k, null); return if (quiet) "" else "There isn't enough free space on the card to test it." }
+            CardTrial.State(System.nanoTime(), now.used, want / CardRules.BLOCK, 0, 0)
+        }
+        if (full) save(app, k, t.toString())
+        var keep = full
+        try {
+            return when (val end = trial.run(t)) {
+                is CardTrial.Bad -> {
+                    keep = false
+                    val why = "it gave up or lost data after ${size(end.after * CardRules.BLOCK)}."
+                    markBad(app, k, why)
                     "⚠ The memory card FAILED its test: $why It is probably a fake or faulty. Don't keep anything on it that matters, and ask for your money back."
-                } else if (stopping || read < wrote) "Stopped before the check was done, so this says nothing about the card yet."
-                else {
-                    val upTo = was + wrote * CardRules.BLOCK
+                }
+                is CardTrial.Paused -> if (quiet) "" else if (full) "The full test is paused at ${t.percent}%. Tap Full test to go on with it; what it has done isn't lost." else "Stopped before the check was done, so this says nothing about the card yet."
+                is CardTrial.Good -> {
+                    keep = false
+                    val upTo = t.was + end.blocks * CardRules.BLOCK
                     p(app).edit().putLong("tested_${k.id}", maxOf(upTo, tested(app, k))).remove("bad_${k.id}").apply()
-                    "✓ The memory card kept all ${size(wrote * CardRules.BLOCK)} written on it." +
+                    "✓ The memory card kept all ${size(end.blocks * CardRules.BLOCK)} written on it." +
                         (if (CardRules.proven(upTo, k.total)) " The whole card is good, so files can be moved to it now." else " That's a good sign, but only the full test proves the whole card.")
                 }
-            } finally { runCatching { dir.deleteRecursively() } }
-        }
+            }
+        } finally { if (!keep) { if (full) save(app, k, null); runCatching { dir.deleteRecursively() } } }
     }
 
     // ---------------------------------------------------------------- one job at a time
 
-    fun stop(): String { if (!_work.value.running) return "Nothing is running on the memory card."; stopping = true; return "Stopping now, after the file it is on. Nothing is lost." }
+    fun stop(): String { if (!_work.value.running) return "Nothing is running on the memory card."; byUser = true; stopping = true; return "Stopping now, after the file it is on. Nothing is lost." }
 
     /** Waits for nothing, but notices when the job was ended. */
     private suspend fun live() = kotlin.coroutines.coroutineContext.ensureActive()
 
     @Volatile private var shownAt = 0L
-    private fun show(c: Context, line: String, part: Float, now: Long) {
+    fun show(c: Context, line: String, part: Float) {
         _work.value = _work.value.copy(line = line, part = part.coerceIn(0f, 1f))
         val t = System.currentTimeMillis()
         if (t - shownAt > 2_000) { shownAt = t
             val b = c.getSystemService(BatteryManager::class.java)
-            if (!b.isCharging && b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < 15) stopping = true
+            if (!b.isCharging && b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < (if (auto) 50 else 15)) stopping = true
             runCatching { c.getSystemService(NotificationManager::class.java).notify(CardService.NOTE, CardService.note(c, _work.value)) } }
     }
 
-    @Synchronized private fun begin(c: Context, title: String, run: suspend () -> String): String {
+    /** [auto]: by itself, so it only speaks up if there is something to say, and stops when the phone is off the charger for a while. */
+    @Synchronized fun begin(c: Context, title: String, auto: Boolean = false, run: suspend () -> String): String {
         if (_work.value.running) return "Something is already running: ${_work.value.title}. ${_work.value.line}"
         val b = c.getSystemService(BatteryManager::class.java)
         if (!b.isCharging && b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < 20) return "The battery is low. Put the phone on the charger first."
-        stopping = false
+        stopping = false; byUser = false; this.auto = auto
+        val before = _work.value.last
         _work.value = Work(true, title, "Starting…")
         runCatching { ContextCompat.startForegroundService(c, Intent(c, CardService::class.java)) }
-        job = scope.launch {
+        scope.launch {
             val wake = c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spartan:card").apply { acquire(24 * 3_600_000L) }
             val out = try { run() } catch (e: kotlinx.coroutines.CancellationException) { "Stopped." }
                 catch (e: Exception) { "It stopped: ${e.message ?: "something went wrong"}. Nothing that was still on its way has been removed from where it was." }
             finally { if (wake.isHeld) wake.release() }
-            _work.value = Work(last = out)
+            _work.value = Work(last = out.ifBlank { before })
             CardService.end(c)
+            if (out.isBlank()) return@launch
             com.masterchief.v2.docs.Duplicates.notifyCleaned(c, "Memory card", out)
             runCatching { SpartanApp.instance.conversation.note(Persona.CORTANA, "💾 $out") }
         }

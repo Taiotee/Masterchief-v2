@@ -246,6 +246,13 @@ object DocIndex {
         _status.value = Status()
     }
 
+    /** Every document that has been read: path and the beginning of its text. */
+    fun each(context: Context, row: (String, String) -> Unit) = runCatching {
+        db(context).readableDatabase.rawQuery("SELECT m.path, substr(doc.body, 1, 20000) FROM meta m JOIN doc ON doc.docid = m.id", null).use { c ->
+            while (c.moveToNext()) row(c.getString(0) ?: continue, c.getString(1).orEmpty())
+        }
+    }
+
     /** Re-reads one file now (e.g. one the user just opened or shared). */
     suspend fun indexOne(context: Context, f: File) = withContext(Dispatchers.IO) {
         val text = noted(context, f) { DocText.extract(context, f, MAX_TEXT, true) }

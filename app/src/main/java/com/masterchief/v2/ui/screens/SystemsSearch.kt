@@ -102,7 +102,7 @@ object SystemsIndex {
         SysEntry("Auto-remove duplicates", SysPanel.DOCS, "automatic cleanup"),
         SysEntry("Read text in pictures", SysPanel.DOCS, "ocr photos text images"),
         SysEntry("Storage", SysPanel.DOCS, "space free disk full"),
-        SysEntry("Memory card", SysPanel.DOCS, "sd card microsd test fake move videos photos backup back up eject format space"),
+        SysEntry("Memory card", SysPanel.DOCS, "sd card microsd look after storage by itself automatic sort folders undo test fake move videos photos backup back up eject format space"),
         SysEntry("Photo search", SysPanel.DOCS, "pictures gallery places"),
         // Automations
         SysEntry("Morning briefing", SysPanel.AUTO, "daily brief weather news wake read aloud email it"),
