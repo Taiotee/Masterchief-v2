@@ -627,9 +627,8 @@ object LiveTalk {
         )
 
         /** Has her tell the user how an order went, once she and the user have finished what they're saying. */
-        suspend fun tell(order: String, report: String, dropped: () -> Boolean): Unit = telling.withLock {
-            val text = if (Loud.keep(context, order, report)) "[OPERATOR REPORT] The answer to \"${order.take(200)}\" is ready. It is private and the phone is on silent, so it was put in the chat on the screen instead. " +
-                "Tell the user just that, in one short sentence, and that they can say \"read it out\" to hear it. If they do, call give_order with \"read it out loud: ${order.take(200)}\"."
+        suspend fun tell(order: String, report: String, show: Boolean, dropped: () -> Boolean): Unit = telling.withLock {
+            val text = if (show) "[OPERATOR REPORT] The answer to \"${order.take(200)}\" is in the chat on the screen. The user asked to be shown it, not told it: say only \"${Discreet.SHOWN}\""
                 else "[OPERATOR REPORT] The user's order: \"${order.take(300)}\". What happened: ${report.take(3000)}\n" +
                 (if (com.masterchief.v2.skills.SkillApproval.isReadBack(report) || com.masterchief.v2.messages.MessageGate.isReadOut(report)) "Read all of it to the user now, WORD FOR WORD, leaving nothing out, and end with its question if it has one: they must hear all of it before approving."
                 else "Tell the user this now, briefly, in your own voice. Say nothing that isn't in it. If it ends with a question, ask it.")
@@ -673,7 +672,7 @@ object LiveTalk {
                 if (dropped()) note("That was corrected, so its report isn't read out")
                 else if (report.isNotBlank() && report != com.masterchief.v2.conversation.Conversation.STOPPED) {
                     answering = Orders.asksBack(report) || com.masterchief.v2.skills.SkillApproval.awaits(report)
-                    tell(asked, report, dropped)
+                    tell(asked, report, Loud.keep("$said $understood", report), dropped)
                 }
                 orders -= item
                 lastActivity = System.currentTimeMillis()

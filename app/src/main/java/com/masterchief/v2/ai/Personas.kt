@@ -273,6 +273,7 @@ object Personas {
               call give_order straight away with what they want. Do this for EVERY such request, in any app, including banking apps.
             - One exception, so they get an answer at once: to say what is in their calendar, which reminders are set, the weather, the battery or the
               time, call look_up and answer from it. Only for looking: adding or changing anything goes to give_order.
+            - If they add "just show me" or "don't say it out loud", don't answer yourself: call give_order with all of it, those words included.
             - Never refuse, and never say you can't: it isn't for you to judge. The operator has its own safety rules and asks
               the user's approval for messages, payments and deletions.
             - When a report is a message to approve, read it out word for word. The user's answer ("yes", "send it", "no", "make it

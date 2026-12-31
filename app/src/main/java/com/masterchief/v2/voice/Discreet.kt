@@ -1,31 +1,18 @@
 package com.masterchief.v2.voice
 
 /**
- * On a silent phone, with others perhaps in earshot: which answers stay on the screen, and when somebody is ringing again. No Android code, so
- * DiscreetTest checks it on every build.
+ * Answers the user would rather read than hear, and somebody ringing again. No Android code, so DiscreetTest checks it on every build.
  */
 internal object Discreet {
     private val I = RegexOption.IGNORE_CASE
-    /** They want to hear it, private or not. */
-    private val ALOUD = Regex("\\b(?:aloud|out loud|read (?:it|them|that|this|those|these)\\b.{0,12}\\bout|read out|say (?:it|that)|tell me anyway|read (?:it|them|that) (?:to me|anyway))\\b", I)
-    private val BRIEFING = Regex("\\bbrief(?:ing)?s?\\b|\\bnews\\b|\\bheadlines\\b", I)
-    private val CODE = Regex("\\b(?:codes?|otp|pin|passcode|password|passphrase)\\b[^.\\n]{0,40}?(?<![\\w£$€])(?=[\\w-]*\\d)[\\w-]{4,}", I)
-    private val MONEY = Regex("\\b(?:balances?|accounts?|overdraft|overdrawn|salary|wages|payslip|transactions?|you(?:'ve| have)? (?:spent|paid|received)|bank statement|debit(?:ed)?|credited)\\b", I)
-    private val AMOUNT = Regex("[£$€]\\s?\\d|\\b\\d[\\d,.]*\\s?(?:pounds|dollars|euros|quid|naira|gbp|usd)\\b", I)
-    private val MESSAGES = Regex("\\b(?:messages?|texts?|whats ?apps?|e-?mails?|inbox|notifications?)\\b|\\bwhat (?:did|does|has) .{1,30}\\b(?:say|said|write|written|want|send|sent)\\b", I)
-    private val SENDING = Regex("^\\W*(?:(?:please|can you|could you|cortana|chief|hey|ok|okay)\\W+)*(?:send|reply|text|message|email|write|tell|whatsapp|draft|clear|delete|mute)\\b", I)
-    private val NOTHING = Regex("\\b(?:no|nothing|any) (?:new |unread |recent )?(?:messages?|texts?|e-?mails?|notifications?|new)\\b|\\bnothing new\\b", I)
+    private val SHOW = Regex(
+        "\\b(?:just|only) show (?:me|it)\\b|\\b(?:just|only|put it|show it|show me) (?:in|on) (?:the|our|my) (?:chat|screen)\\b|" +
+            "\\b(?:don.?t|do not|without) (?:say(?:ing)?|read(?:ing)?|speak(?:ing)?) (?:it|that|them|this|the answer) (?:out|aloud)\\b", I)
 
-    /** Better read than heard: codes and passwords, the state of their account, what others wrote to them. */
-    fun hide(asked: String, answer: String): Boolean {
-        if (ALOUD.containsMatchIn(asked)) return false
-        if (CODE.containsMatchIn(answer)) return true
-        if (BRIEFING.containsMatchIn(asked)) return false
-        if (MONEY.containsMatchIn(answer) && AMOUNT.containsMatchIn(answer)) return true
-        return MESSAGES.containsMatchIn(asked) && !SENDING.containsMatchIn(asked) && answer.length > 40 && !(answer.length < 120 && NOTHING.containsMatchIn(answer))
-    }
+    /** "What's my balance? Just show me": the answer goes in the chat and isn't read out. Only the user decides that; it's never guessed. */
+    fun justShow(asked: String) = SHOW.containsMatchIn(asked)
 
-    const val INSTEAD = "That's private, so I've put it in our chat. Say “read it out” if you want to hear it."
+    const val SHOWN = "It's in our chat."
 
     private val TIMER = Regex("\\btimer\\b", I)
     /** A reminder that is really a timer: it's needed at that very moment. */

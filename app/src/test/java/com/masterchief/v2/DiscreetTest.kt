@@ -5,30 +5,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** On a silent phone private answers stay on the screen, and everything else is still answered out loud. */
+/** Every answer is spoken, unless the user asks to only be shown it. */
 class DiscreetTest {
-    private val list = "Ada asked whether you're coming on Saturday, and Tom sent the address for the party."
-
-    @Test fun privateThings() {
-        assertTrue(Discreet.hide("what's my balance", "Your account balance is £1,204.50."))
-        assertTrue(Discreet.hide("how much did I spend", "You've spent 82 pounds this week, mostly on food."))
-        assertTrue(Discreet.hide("what's the code", "Your login code is 482913."))
-        assertTrue(Discreet.hide("read my messages", list)); assertTrue(Discreet.hide("what did Ada say on WhatsApp", list)); assertTrue(Discreet.hide("any new emails?", list))
-        assertTrue("a code in the news briefing too", Discreet.hide("brief me", "Your bank sent the passcode 4821."))
+    @Test fun justShowMe() {
+        for (t in listOf("What's my balance? Just show me", "just show me my messages", "read my emails but don't read them out", "what's the code, don’t say it out loud",
+            "what did Ada say, put it in the chat", "only show me", "tell me without saying it aloud")) assertTrue(t, Discreet.justShow(t))
     }
 
     @Test fun everythingElseIsSpoken() {
-        assertFalse(Discreet.hide("what's the weather", "Rain until four, then dry, about 9 degrees."))
-        assertFalse(Discreet.hide("bitcoin price", "Bitcoin is at $91,200, up two percent today."))
-        assertFalse(Discreet.hide("any new messages?", "No new messages.")); assertFalse(Discreet.hide("send a message to Ada saying I'm late", "Message to Ada: I'm running late. Shall I send it?"))
-        assertFalse(Discreet.hide("what's the news", "The government said it will spend £2 billion on hospitals from public accounts."))
-        assertFalse(Discreet.hide("morning briefing", "Two messages came in. Your account was debited £20."))
-        assertFalse(Discreet.hide("what's the postcode of the museum", "The museum is on Queen Street, open until 5."))
-    }
-
-    @Test fun whenTheyAskToHearIt() {
-        for (t in listOf("read it out", "read it out loud: what's my balance", "say it", "read my messages out loud", "read them to me")) assertFalse(t, Discreet.hide(t, "Your account balance is £1,204.50. Your code is 482913."))
-        assertTrue("the hint itself", Discreet.hide("read my messages", list))
+        for (t in listOf("what's my balance", "read my messages", "what does WhatsApp Business cost", "what did the prime minister say today", "clean up my notifications",
+            "what do you mean by that message", "show me the weather", "what's the code", "text Ada but don't say that I'm late", "read it out", "why did you put it there")) assertFalse(t, Discreet.justShow(t))
     }
 
     @Test fun timers() {
