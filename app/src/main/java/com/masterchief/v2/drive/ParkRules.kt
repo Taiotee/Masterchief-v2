@@ -111,6 +111,26 @@ internal object ParkRules {
         return listOfNotNull(what, r.takeIf { it.isNotEmpty() && it !in what }, t.takeIf { it !in what }).joinToString(", ") + (if (operator.isNullOrBlank()) "" else " (run by $operator)")
     }
 
+    /** Something with a name that people drive to. [meters]: 0 = the car stands on its grounds. [type]: the map's word for it. */
+    data class Goal(val name: String, val type: String, val meters: Int)
+    private val BIG = setOf("supermarket", "mall", "department_store", "doityourself", "furniture", "garden_centre", "wholesale", "retail", "hospital", "clinic", "cinema", "theatre", "university", "college",
+        "library", "community_centre", "sports_centre", "fitness_centre", "stadium", "ice_rink", "swimming_pool", "water_park", "station", "attraction", "museum", "zoo", "theme_park", "gallery", "marketplace", "events_venue", "conference_centre")
+    /** Named on the map, but nobody's reason to drive somewhere, or it says nothing about the parking. */
+    private val NOT = setOf("parking", "parking_space", "parking_entrance", "post_box", "bench", "atm", "telephone", "charging_station", "bicycle_parking", "taxi", "bus_station", "recycling", "waste_basket",
+        "information", "artwork", "garden", "track", "pitch", "playground", "crossing", "level_crossing", "switch", "signal", "rail", "platform", "residential", "farmland", "grass", "forest", "meadow")
+
+    /** What the parking probably belongs to, when the map shows none there. [big]: only large places, never the corner shop next to somebody's home. */
+    fun goal(all: List<Goal>, big: Boolean): Goal? = all.filter { it.name.length >= 3 && it.type !in NOT && (!big || it.type in BIG) && it.meters <= (if (it.type in BIG) 80 else 40) }
+        .minByOrNull { it.meters + (if (it.type in BIG) 0 else 30) }
+
+    /** How to ask about a place where the map shows no car park: by what is there, else by the street. Null: nothing to search for. */
+    fun describeSpot(goal: String?, road: String?, town: String?): String? {
+        val t = town.orEmpty().trim(); val r = road.orEmpty().trim()
+        if (t.isEmpty() || (goal.isNullOrBlank() && r.isEmpty())) return null
+        val what = if (!goal.isNullOrBlank()) "the parking at $goal" else "street parking or a car park on $r"
+        return listOfNotNull(what, r.takeIf { it.isNotEmpty() && it !in what }, t.takeIf { it !in what }).joinToString(", ")
+    }
+
     /** Map and web together. When they contradict each other about being free, neither is believed. */
     fun both(map: Rules, web: Rules): Rules = when {
         web.kind == Kind.UNKNOWN -> when {

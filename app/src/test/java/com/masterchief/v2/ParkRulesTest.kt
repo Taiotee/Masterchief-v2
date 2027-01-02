@@ -112,4 +112,14 @@ class ParkRulesTest {
         // the map's silence never beats a limit found elsewhere
         assertEquals(Kind.LIMITED, ParkRules.both(map, Rules(Kind.LIMITED, 120, from = "x.com")).kind)
     }
+
+    @Test fun whereTheMapShowsNoCarPark() {
+        val g = listOf(ParkRules.Goal("Corner Shop", "convenience", 15), ParkRules.Goal("City Hospital", "hospital", 0), ParkRules.Goal("Letter Box", "post_box", 2), ParkRules.Goal("Far Mall", "mall", 200))
+        assertEquals("City Hospital", ParkRules.goal(g, big = true)?.name); assertEquals("City Hospital", ParkRules.goal(g, big = false)?.name)
+        assertNull("the shop beside somebody's home", ParkRules.goal(g.filter { it.name != "City Hospital" }, big = true))
+        assertEquals("Corner Shop", ParkRules.goal(g.filter { it.name != "City Hospital" }, big = false)?.name); assertNull(ParkRules.goal(emptyList(), big = false))
+        assertEquals("the parking at City Hospital, Exeter", ParkRules.describeSpot("City Hospital", null, "Exeter"))
+        assertEquals("street parking or a car park on Howell Road, Exeter", ParkRules.describeSpot(null, "Howell Road", "Exeter")); assertEquals("the parking at Corner Shop, Howell Road, Exeter", ParkRules.describeSpot("Corner Shop", "Howell Road", "Exeter"))
+        assertNull(ParkRules.describeSpot(null, null, "Exeter")); assertNull(ParkRules.describeSpot("City Hospital", "Howell Road", null))
+    }
 }

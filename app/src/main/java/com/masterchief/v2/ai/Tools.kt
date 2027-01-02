@@ -490,7 +490,7 @@ object PhoneTools {
         ),
         ToolSpec(
             "parking",
-            "The user's parked car. \"I've parked here\", \"what are the rules here?\", \"is parking free here?\" → here (finds the car park, searches the internet for its rules and starts the timer). " +
+            "The user's parked car. \"I've parked here\", \"what are the rules here?\", \"is parking free here?\" → here (finds the car park, searches the internet for its rules, also where the map shows no car park, and starts the timer). " +
                 "\"Free for 2 hours\", \"max stay 90 minutes\" → limit with minutes. \"I've paid until 4\" → limit with until and paid=true. \"I've taken a photo of the sign\" → sign. " +
                 "\"Where did I park?\", \"how long have I got?\" → where. \"I've left\" → left. \"Don't tell me about parking here\" → quiet. " +
                 "Repeat its answer as it is, with where it's from and the advice to check the sign. Never say parking is free or allowed on your own, and never pay for it.",

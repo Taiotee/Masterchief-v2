@@ -218,7 +218,17 @@ internal object Parking {
         val fromCar = running != null && r.start != null && meters(running.lat, running.lon, r.start.lat, r.start.lon) < RideRules.NEAR
         // the way there is only looked at when it matters
         if (place == null && !fromCar) {
-            if (old == null || old.left > 0 || !old.sure) { if (running == null) { cancel(c); save(c, Spot(r.stop.lat, r.stop.lon, r.stop.t - ParkRules.EARLY, sure = false)) } }
+            if ((old == null || old.left > 0 || !old.sure) && running == null) {
+                cancel(c)
+                val s = save(c, Spot(r.stop.lat, r.stop.lon, r.stop.t - ParkRules.EARLY, sure = false))
+                // a supermarket or a hospital has parking, drawn on the map or not: looked up, and only told if something certain is found
+                val goal = if (ended && r.followed && quietPlaces(c).none { meters(it.first, it.second, s.lat, s.lon) < 150 }) goal(s.lat, s.lon, big = true) else null
+                if (goal != null && verdict(r, false) == RideRules.Verdict.CAR) {
+                    val n = learn(c, save(c, s.copy(sure = true)), found, goal)
+                    if (n.rules.kind != Kind.UNKNOWN) announce(c, n)
+                    return came(c, "a car, near ${goal.name}, where the map shows no car park" + (if (n.rules.kind != Kind.UNKNOWN) "; the internet knew it" else "; I found nothing certain, so I kept quiet"))
+                }
+            }
             return came(c, "stopped somewhere that isn't a car park on the map")
         }
         val v = if (!r.followed) RideRules.Verdict.UNSURE else verdict(r, place?.inside == true) ?: return null
@@ -296,7 +306,7 @@ internal object Parking {
     }
 
     /** Everything is being erased: where the car is, and the quiet places. */
-    fun forget(c: Context) { cancel(c); p(c).edit().remove("spot").remove("quiet").remove("ride").remove("lastRide").remove("told").remove("asked").remove("lastLook").remove("again").apply() }
+    fun forget(c: Context) { cancel(c); p(c).edit().remove("spot").remove("quiet").remove("ride").remove("lastRide").remove("told").remove("asked").remove("lastLook").remove("here").remove("again").apply() }
     fun gone(c: Context) { cancel(c); spot(c)?.let { save(c, it.copy(left = System.currentTimeMillis())) }; c.getSystemService(NotificationManager::class.java).cancel(NOTE) }
 
     // ---------------------------------------------------------------- finding out
@@ -305,21 +315,26 @@ internal object Parking {
     private data class Found(val place: Place?, val near: String?)
 
     /** The spot with its name, rules and end time filled in. */
-    private suspend fun learn(c: Context, s: Spot, found: Found): Spot {
+    private suspend fun learn(c: Context, s: Spot, found: Found, goal: ParkRules.Goal? = null): Spot {
         val (place, near) = found
         val address = withContext(Dispatchers.IO) { @Suppress("DEPRECATION") runCatching { android.location.Geocoder(c, Locale.UK).getFromLocation(s.lat, s.lon, 1)?.firstOrNull() }.getOrNull() }
         val town = address?.let { it.locality ?: it.subLocality ?: it.subAdminArea }
-        val name = place?.name?.ifBlank { near?.let { "the car park at $it" } ?: if (place.street) "this street" else "this car park" }.orEmpty()
+        // they said themselves that they've parked here, so the street may be asked about too
+        val asked = p(c).getLong("here", 0) == s.at
+        val at = if (place != null) null else goal ?: if (asked) goal(s.lat, s.lon, big = false) else null
+        val name = if (place == null) at?.let { "the parking at ${it.name}" }.orEmpty() else place.name.ifBlank { near?.let { "the car park at $it" } ?: if (place.street) "this street" else "this car park" }
         val map = place?.let { ParkRules.fromMap(it) } ?: Rules(Kind.UNKNOWN)
         // the street is only told when they're really in it: beside one, it could be where they live
-        val ask = place?.takeIf { !it.street }?.let { ParkRules.describe(it.name, near, address?.thoroughfare?.takeIf { _ -> it.inside }, town, it.operator) }
+        val ask = if (place == null) { if (at != null || asked) ParkRules.describeSpot(at?.name, address?.thoroughfare?.takeIf { asked }, town) else null }
+            else if (place.street) { if (asked) ParkRules.describeSpot(null, place.name.ifBlank { address?.thoroughfare }, town) else null }
+            else ParkRules.describe(place.name, near, address?.thoroughfare?.takeIf { _ -> place.inside }, town, place.operator)
         val web = if (ask == null) null else withTimeoutOrNull(100_000) {
             try { online(c, ask, place?.website) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (_: Exception) { null }
         }
-        looked(c, when { place == null || place.street -> "nothing to search for"; ask == null -> "the map gives no name for it, and I couldn't tell the town"; web == null -> "the search didn't answer"; else -> web.second })
+        looked(c, when { ask == null -> if (town.isNullOrBlank()) "I couldn't tell which town it is" else "nothing there with a name to search for"; web == null -> "the search didn't answer"; else -> web.second })
         val rules = ParkRules.both(map, web?.first ?: Rules(Kind.UNKNOWN)).let {
             if (it.kind != Kind.UNKNOWN || it.note.isNotBlank() || ask == null) it
-            else it.copy(note = if (web == null || !web.third) "my internet search isn't available just now" else "I searched the internet and found nothing certain about it")
+            else it.copy(note = if (web == null || !web.third) "my internet search isn't available just now" else "I looked on the map and searched the internet, and found nothing certain")
         }
         // no proper search this time: once more later, and only speak up if that finds something
         if (ask != null && rules.kind == Kind.UNKNOWN && (web == null || !web.third) && p(c).getLong("again", 0) != s.at) { p(c).edit().putLong("again", s.at).apply(); lookAgain(c) }
@@ -328,7 +343,7 @@ internal object Parking {
         val now = spot(c)?.takeIf { it.at == s.at } ?: return s
         return save(c, if (now.end > 0 && !now.byRules) now.copy(name = name, street = place?.street == true) else now.copy(name = name, rules = rules, end = end, free = rules.kind != Kind.UNKNOWN || rules.freeMin == null, street = place?.street == true)).also {
             if (it.end > 0) plan(c, it)
-            else if (place != null) askLater(c, it)
+            else if (place != null || asked) askLater(c, it)
         }
     }
 
@@ -346,6 +361,23 @@ internal object Parking {
         val text = withTimeoutOrNull(30_000) { runCatching { Http.text("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode("[out:json][timeout:20];$q", "UTF-8"), mapOf("User-Agent" to "ParkingLookup/1.0 (Android)")) }.getOrNull() }
         return runCatching { JSONObject(text!!).takeIf { !it.has("remark") }?.getJSONArray("elements") }.getOrNull()
     }
+    /** Anything with a name that people drive to, here or right beside. Sent: the spot to about 10 m, nothing else. */
+    private suspend fun goal(lat: Double, lon: Double, big: Boolean): ParkRules.Goal? {
+        val at = at(RideRules.Spot(0, lat, lon)); val keys = listOf("amenity", "shop", "leisure", "tourism", "healthcare", "railway", "landuse")
+        val what = "[name][~\"^(${keys.joinToString("|")})$\"~\".\"]"
+        fun read(a: JSONArray?, inside: Boolean) = (0 until (a?.length() ?: 0)).mapNotNull { i ->
+            val e = a!!.optJSONObject(i); val t = e?.optJSONObject("tags") ?: return@mapNotNull null
+            val g = e.optJSONArray("geometry")?.let { g -> (0 until g.length()).mapNotNull { n -> g.optJSONObject(n)?.let { it.getDouble("lat") to it.getDouble("lon") } } } ?: if (e.has("lat")) listOf(e.getDouble("lat") to e.getDouble("lon")) else emptyList()
+            val type = keys.firstNotNullOfOrNull { k -> t.optString(k).ifBlank { null } } ?: return@mapNotNull null
+            ParkRules.Goal(t.optString("name"), type, if (inside) 0 else if (g.isEmpty()) 60 else RideRules.distance(lat, lon, g).toInt())
+        }
+        return coroutineScope {
+            val grounds = async { read(map("is_in($at)->.a;wr(pivot.a)$what;out tags 20;"), true) }
+            val beside = async { read(map("nwr(around:80,$at)$what;out geom 60;"), false) }
+            ParkRules.goal(grounds.await() + beside.await(), big)
+        }
+    }
+
     private fun at(s: RideRules.Spot) = String.format(Locale.US, "%.4f,%.4f", s.lat, s.lon)
 
     /** From OpenStreetMap: the parking the user is in or beside, and the shops it belongs to. Sent: the spot to about 10 m, nothing else. */
@@ -548,8 +580,10 @@ internal object Parking {
         val new = save(c, old?.copy(lat = l.latitude, lon = l.longitude, sure = true) ?: Spot(l.latitude, l.longitude, now - ParkRules.EARLY, sure = true))
         if (l.accuracy > VAGUE) return "I only know where you are to about ${l.accuracy.toInt()} metres, so I can't tell which parking this is. Check the sign and tell me what it says." +
             if (Where.precise(c)) "" else " Allow “precise location” for Spartan to fix that."
-        val s = learn(c, new, around(new.lat, new.lon) ?: return "I've saved where you are, but couldn't reach the parking map just now. Check the sign, and tell me what it says.")
-        return if (s.name.isBlank()) "I've saved where you are, but the public map shows no parking here. Check for a sign, and tell me what it says." else ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) }, later = !often(c, s))
+        p(c).edit().putLong("here", new.at).apply()
+        // the map may be out of reach or show nothing here: the internet is searched all the same
+        val s = learn(c, new, around(new.lat, new.lon) ?: Found(null, null))
+        return ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) }, later = !often(c, s))
     }
 
     /** "It's free for 2 hours", "I've paid until 4". The user's word goes above any source. */
