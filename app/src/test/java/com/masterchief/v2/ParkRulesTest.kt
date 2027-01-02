@@ -122,4 +122,22 @@ class ParkRulesTest {
         assertEquals("street parking or a car park on Howell Road, Exeter", ParkRules.describeSpot(null, "Howell Road", "Exeter")); assertEquals("the parking at Corner Shop, Howell Road, Exeter", ParkRules.describeSpot("Corner Shop", "Howell Road", "Exeter"))
         assertNull(ParkRules.describeSpot(null, null, "Exeter")); assertNull(ParkRules.describeSpot("City Hospital", "Howell Road", null))
     }
+
+    @Test fun whatTheTicketSays() {
+        val noon = 12 * 60
+        assertEquals(150, ParkRules.ticket("Your parking session at 1234 expires at 14:30", true, noon)); assertEquals(150, ParkRules.ticket("RingGo: session confirmed in Exeter until 02/01/2027 14:30.", false, noon))
+        assertEquals(150, ParkRules.ticket("Parking ticket paid. Starts 12:00, ends 2:30pm", false, noon)); assertEquals(150, ParkRules.ticket("Session ends 2:30", true, noon))
+        assertEquals("over midnight", 90, ParkRules.ticket("expires 00:30", true, 23 * 60))
+        assertNull("over already", ParkRules.ticket("expires at 11:59", true, noon)); assertNull(ParkRules.ticket("Your session expired at 13:00", true, noon)); assertNull(ParkRules.ticket("Your session ends in 10 minutes", true, noon))
+        assertNull("an offer, not a ticket", ParkRules.ticket("Half price until 18:00", true, noon)); assertNull("no parking", ParkRules.ticket("Dinner until 14:30?", false, noon)); assertNull("nothing bought", ParkRules.ticket("Parking is a nightmare until 14:30", false, noon))
+        assertTrue(ParkRules.seller("RingGo")); assertTrue(ParkRules.seller("com.paybyphone")); assertFalse(ParkRules.seller("WhatsApp"))
+    }
+
+    @Test fun howLongIsLeftAndPaidReminder() {
+        val t = ParkRules.tell("Mall", Rules(Kind.LIMITED, 120, from = "x.com"), "15:00", left = 110)
+        assertTrue(t, "1 h 50 min left, until about 15:00" in t && "remind you" in t)
+        assertTrue(ParkRules.pending(Rules(Kind.PAID))); assertFalse(ParkRules.pending(Rules(Kind.LIMITED, 120))); assertEquals(ParkRules.ASK_PAID, ParkRules.askAfter(Rules(Kind.PAID)))
+        assertTrue("paid parking" in ParkRules.ask("Mall", 50, 4, paid = true)); assertFalse("rules" in ParkRules.ask("Mall", 50, 4, paid = true))
+        assertEquals(ParkRules.FUEL, ParkRules.goal(listOf(ParkRules.Goal("Shell", "fuel", 5)), big = true)?.type)
+    }
 }

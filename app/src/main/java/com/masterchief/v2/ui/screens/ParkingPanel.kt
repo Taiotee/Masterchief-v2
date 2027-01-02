@@ -63,10 +63,11 @@ internal fun ParkingPanel(accent: Color, tick: Int) {
 
     Text("PARKING", style = MaterialTheme.typography.titleSmall, color = accent)
     Text(
-        "She follows each ride, tells a car from a bus or train, and when the car stops in a car park she tells you by herself: paid, limited or free, and who says so. " +
-            "Then she warns you in time to walk back. The sign always wins, and she never pays for you. " +
+        "She follows each ride, tells a car from a bus or train, and when the car stops she tells you by herself: paid, limited or free, who says so, and how long you have. " +
+            "The time left counts down in a notification, and she reminds you twice before it runs out if you haven't left. Paid by app? She takes the time from its notification or text. " +
+            "At a place she knows nothing certain about she says so three times, then stays quiet there. The sign always wins, and she never pays for you. " +
             "For this, where you stopped goes to the public parking map, with where the car halted on the way (never the start of the ride) to rule out a bus, " +
-            "and the car park's name, street and town go to Google Search with your Gemini key, or to a web search and your online AI.",
+            "and the car park's or place's name, street and town go to Google Search with your Gemini key, or to a web search and your online AI.",
         style = MaterialTheme.typography.bodySmall, color = Spartan.TextDim
     )
     key(change, tick) {

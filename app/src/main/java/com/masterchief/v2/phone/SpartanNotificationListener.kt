@@ -103,6 +103,7 @@ class SpartanNotificationListener : NotificationListenerService() {
         )
         NotificationStore.posted(this, item)
         if (fresh) EmailWatch.onNotification(this, item)
+        if (fresh) runCatching { com.masterchief.v2.drive.Parking.ticket(this, item.pkg, item.app, "${item.title}\n${item.text}", item.time) }
         if (fresh) runCatching { com.masterchief.v2.auto.NotificationTidy.onPosted(this, sbn, item) }
     }
 

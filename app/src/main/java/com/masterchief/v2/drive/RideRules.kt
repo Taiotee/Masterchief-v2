@@ -73,6 +73,9 @@ internal object RideRules {
     /** Parked rather than pausing: they've got out and walked, or have been sitting there for a while. */
     fun settled(still: Long, steps: Int) = still >= SEATED || still >= MOMENT && steps >= STEPS
 
+    /** Out of the car and not just back in: worth a word wherever it is, without waiting for Android to call the ride over. */
+    fun out(still: Long, steps: Int) = still >= 120_000L && steps >= STEPS
+
     private fun far(ps: List<P>, p: P) = meters(ps[0].lat, ps[0].lon, p.lat, p.lon) > PRIVATE
 
     /** Where it halted on the way, the last eight, without the beginning and the end. */

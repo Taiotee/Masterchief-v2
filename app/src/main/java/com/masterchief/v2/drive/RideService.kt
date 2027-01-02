@@ -42,6 +42,8 @@ class RideService : Service() {
     private var busy = false
     /** The stop that has been looked at, and whether it was the one. */
     private var looked = 0L
+    /** The same stop once more when they've been out of the car for a while: now it counts anywhere, not only in a car park. */
+    private var lookedOut = 0L
     private var parked: RideRules.Spot? = null
     /** When each step was taken. The sensor needs the "physical activity" permission, which parking asks for anyway. */
     private val steps = ArrayDeque<Long>()
@@ -98,14 +100,16 @@ class RideService : Service() {
         }
         val over = ended || still > 10 * ParkRules.MIN || (!RideRules.rode(points) && now - began > 15 * ParkRules.MIN) || now - began > 6 * 60 * ParkRules.MIN
         if (over && (parked != null || !RideRules.rode(points))) { stopSelf(); return }
-        if (!over && (parked != null || !RideRules.settled(still, RideRules.drove(points).let { d -> steps.count { it > d } }))) return
+        val walked = RideRules.drove(points).let { d -> steps.count { it > d } }
+        if (!over && (parked != null || !RideRules.settled(still, walked))) return
+        val out = over || RideRules.out(still, walked)
         val stop = RideRules.stop(points) ?: return
-        if (!over && stop.t == looked) return
+        if (!over && stop.t == (if (out) lookedOut else looked)) return
         busy = true
         try {
             val seen = points.toList()
-            val done = withContext(Dispatchers.IO) { runCatching { Parking.stopped(applicationContext, seen, over) }.getOrDefault(false) }
-            looked = stop.t
+            val done = withContext(Dispatchers.IO) { runCatching { Parking.stopped(applicationContext, seen, out) }.getOrDefault(false) }
+            looked = stop.t; if (out) lookedOut = stop.t
             if (over) stopSelf() else if (done) parked = stop
         } finally { busy = false }
     }

@@ -4,6 +4,7 @@ import com.masterchief.v2.drive.RideRules
 import com.masterchief.v2.drive.RideRules.P
 import com.masterchief.v2.drive.RideRules.Verdict
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,5 +61,9 @@ class RideRulesTest {
         assertEquals("the middle of a big one", 0.0, RideRules.distance(50.0 + 100 * m, 0.0015, box), 0.0)
         assertEquals(30.0, RideRules.distance(50.0 - 30 * m, 0.0015, box), 0.5)
         assertEquals("a road isn't an area", 100.0, RideRules.distance(50.0 + 100 * m, 0.0015, box.dropLast(1).take(2) + listOf(50.0 + 200 * m to 0.003)), 1.0)
+    }
+
+    @Test fun outOfTheCarForAWhile() {
+        assertTrue(RideRules.out(120_000, 15)); assertFalse("sitting in it", RideRules.out(120_000, 3)); assertFalse("only just out", RideRules.out(60_000, 40))
     }
 }

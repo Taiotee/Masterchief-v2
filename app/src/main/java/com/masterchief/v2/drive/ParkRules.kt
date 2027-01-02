@@ -113,8 +113,10 @@ internal object ParkRules {
 
     /** Something with a name that people drive to. [meters]: 0 = the car stands on its grounds. [type]: the map's word for it. */
     data class Goal(val name: String, val type: String, val meters: Int)
+    /** Filling up isn't parking. */
+    const val FUEL = "fuel"
     private val BIG = setOf("supermarket", "mall", "department_store", "doityourself", "furniture", "garden_centre", "wholesale", "retail", "hospital", "clinic", "cinema", "theatre", "university", "college",
-        "library", "community_centre", "sports_centre", "fitness_centre", "stadium", "ice_rink", "swimming_pool", "water_park", "station", "attraction", "museum", "zoo", "theme_park", "gallery", "marketplace", "events_venue", "conference_centre")
+        "library", "community_centre", "sports_centre", "fitness_centre", "stadium", "ice_rink", "swimming_pool", "water_park", "station", "attraction", "museum", "zoo", "theme_park", "gallery", "marketplace", "events_venue", "conference_centre", FUEL)
     /** Named on the map, but nobody's reason to drive somewhere, or it says nothing about the parking. */
     private val NOT = setOf("parking", "parking_space", "parking_entrance", "post_box", "bench", "atm", "telephone", "charging_station", "bicycle_parking", "taxi", "bus_station", "recycling", "waste_basket",
         "information", "artwork", "garden", "track", "pitch", "playground", "crossing", "level_crossing", "switch", "signal", "rail", "platform", "residential", "farmland", "grass", "forest", "meadow")
@@ -152,6 +154,8 @@ internal object ParkRules {
     private val UNLIMITED = Regex("no (?:time|stay|maximum|parking time) (?:limit|restriction|stay)|\\bunlimited (?:free )?(?:parking|stay|time)|without (?:a |any )?time limit|as long as you (?:like|want)", RegexOption.IGNORE_CASE)
     const val SIGN = "the sign"
     /** There may still be a time limit nobody has told the user about, so they get a word later. */
+    /** Something may still run out without a time known for it: a limit nobody mentions, or a ticket. */
+    fun pending(r: Rules) = open(r) || r.kind == Kind.PAID
     fun open(r: Rules) = r.kind == Kind.UNKNOWN || r.kind == Kind.FREE && r.from != SIGN && r.note != NO_LIMIT
 
     // ---------------------------------------------------------------- telling
@@ -164,13 +168,13 @@ internal object ParkRules {
     }
 
     /** [later]: whether the check-in will come. */
-    fun tell(name: String, r: Rules, until: String?, later: Boolean = true): String {
+    fun tell(name: String, r: Rules, until: String?, later: Boolean = true, left: Int? = null): String {
         val at = if (name.isBlank()) "where you've parked" else name
         return when (r.kind) {
             Kind.FREE -> if (open(r)) "According to ${r.from}, it's free at $at${if (r.note == CUSTOMERS) " $CUSTOMERS" else ""}, but there's no mention of a time limit. Check the sign for one, and tell me if there is." + (if (later) " I'll check in with you too." else "")
                 else "It looks free at $at with no time limit, according to ${r.from}. Have a quick look at the sign to be sure."
-            Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at${if (r.note == CUSTOMERS) " $CUSTOMERS" else ""}, according to ${r.from}. I'm timing it${if (until != null) " until about $until" else ""}, and I'll warn you in time to walk back. Check the sign to be sure."
-            Kind.PAID -> "This is paid parking: $at, according to ${r.from}${if (r.price.isNotBlank()) " (${r.price})" else ""}${if (r.note.isNotBlank()) ", ${r.note}" else ""}. Once you've paid, tell me until when and I'll remind you."
+            Kind.LIMITED -> "Free for ${span(r.freeMin ?: 0)} at $at${if (r.note == CUSTOMERS) " $CUSTOMERS" else ""}, according to ${r.from}. ${if (until == null) "I'm timing it" else if (left != null && left > 0) "You have about ${span(left)} left, until about $until" else "That's until about $until"}. I'll remind you before it runs out, in time to walk back. Check the sign to be sure."
+            Kind.PAID -> "This is paid parking: $at, according to ${r.from}${if (r.price.isNotBlank()) " (${r.price})" else ""}${if (r.note.isNotBlank()) ", ${r.note}" else ""}. If your parking app or a text says until when, I'll time it from that. Otherwise tell me, and I'll remind you before it runs out."
             Kind.UNKNOWN -> "I can't confirm the rules at $at${if (r.note.isNotBlank()) " (${r.note})" else ""}, so have a glance at the sign." +
                 (if (r.freeMin != null && until != null) " To be safe I'm timing ${span(r.freeMin)}, until about $until, and I'll warn you in time to walk back." else if (later) " I'll check in with you in case there's a limit." else "")
         }
@@ -180,8 +184,11 @@ internal object ParkRules {
 
     /** When the rules or the time limit are unknown: before the shortest usual limit of an hour and a half is up. */
     const val ASK = 80 * MIN
-    fun ask(name: String, min: Int, walkMin: Int?, free: Boolean = false) = "You've been parked${if (name.isBlank()) "" else " at $name"} for about ${span(min)}. " +
-        (if (free) "It looked free, but I found no mention of a time limit, and many free car parks have one." else "I couldn't confirm the rules there, and many car parks have a time limit.") +
+    /** Paid, and nothing said until when: before the shortest usual ticket of an hour is up. */
+    const val ASK_PAID = 50 * MIN
+    fun askAfter(r: Rules) = if (r.kind == Kind.PAID) ASK_PAID else ASK
+    fun ask(name: String, min: Int, walkMin: Int?, free: Boolean = false, paid: Boolean = false) = "You've been parked${if (name.isBlank()) "" else " at $name"} for about ${span(min)}. " +
+        (if (paid) "It's paid parking, so check your time isn't running out." else if (free) "It looked free, but I found no mention of a time limit, and many free car parks have one." else "I couldn't confirm the rules there, and many car parks have a time limit.") +
         if (walkMin != null && walkMin > 1) " You're about $walkMin minutes' walk from the car." else ""
 
     /** Minutes on foot over [meters] as the crow flies: streets bend, and nobody strides the whole way. */
@@ -200,6 +207,23 @@ internal object ParkRules {
         if (left <= 0) return "Your $what$at has run out. ${if (walkMin != null && walkMin > 1) "You're about $walkMin minutes from the car." else "Time to move the car."}"
         val walk = if (walkMin == null || walkMin <= 1) "" else " You're about $walkMin minutes' walk from the car" + if (walkMin + 3 >= left) ", so go now." else "."
         return "About $left ${if (left == 1) "minute" else "minutes"} of $what left$at.$walk"
+    }
+
+    private val SELLER = Regex("ring ?go|pay ?by ?phone|just ?park|mi ?permit|apcoa|\\bsaba\\b|\\bncp\\b|your ?parking ?space|park ?mobile|easy ?park|connect ?cashless|\\bparking\\b", RegexOption.IGNORE_CASE)
+    private val ENDS = Regex("\\b(?:until|till|expires?|expiring|ends?|ending|valid to|finish(?:es)?)\\b[^\\n]{0,40}?\\b(\\d{1,2}):(\\d{2})(?::\\d{2})?\\s*(am|pm)?", RegexOption.IGNORE_CASE)
+    private val BOUGHT = Regex("session|ticket|confirm|booked|booking|paid|payment|expir", RegexOption.IGNORE_CASE)
+    fun seller(app: String) = SELLER.containsMatchIn(app)
+    /** Minutes from now until the time a parking app or its text says was paid for. Null: it doesn't say so. [minuteNow]: of the day. */
+    fun ticket(text: String, fromApp: Boolean, minuteNow: Int): Int? {
+        if (!BOUGHT.containsMatchIn(text) || !fromApp && !SELLER.containsMatchIn(text)) return null
+        val m = ENDS.find(text) ?: return null
+        var h = m.groupValues[1].toInt(); val min = m.groupValues[2].toInt(); val ap = m.groupValues[3].lowercase()
+        if (h > 23 || min > 59) return null
+        if (ap == "pm" && h < 12) h += 12
+        if (ap == "am" && h == 12) h = 0
+        // "2:30" in the afternoon; "02:30" is the night
+        if (ap.isEmpty() && m.groupValues[1].length == 1 && h * 60 + min <= minuteNow) h += 12
+        return ((h * 60 + min - minuteNow + 1440) % 1440).takeIf { it in 5..720 }
     }
 
     /** "until 4", "till 16:30": the next time the clock shows that. [minuteNow] and the answer are minutes of the day; the answer may run past midnight. */

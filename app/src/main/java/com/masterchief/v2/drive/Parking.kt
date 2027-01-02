@@ -113,6 +113,7 @@ internal object Parking {
         val s = spot(c)?.takeIf { it.left == 0L } ?: return
         if (s.end == 0L) { if (on(c) && s.name.isNotBlank() && now - s.at < 6 * 60 * ParkRules.MIN && quietPlaces(c).none { meters(it.first, it.second, s.lat, s.lon) < 150 }) askLater(c, s); return }
         if (s.end <= now) return
+        timing(c, s)
         if (p(c).getLong("warned", 0) != s.end) plan(c, s) else ParkRules.lastCall(now, s.end, 5)?.let { Alarms.exact(c, it, alarm(c, LAST, 9313)) }
     }
     @SuppressLint("MissingPermission")
@@ -195,15 +196,15 @@ internal object Parking {
         val r = Ride(ps.first().let { RideRules.Spot(it.t, it.lat, it.lon) }, s, RideRules.halts(ps), RideRules.moving(ps), true)
         val done = judge(c, r, ended)
         if (ended && done == null) { keep(c, r); work(c, "park_ride", "ride", false, net = true) }      // no connection: when there is one
-        return done == true
+        return done == true || ended && done == null
     }
 
     private fun came(c: Context, what: String): Boolean { p(c).edit().putString("lastRide", "${System.currentTimeMillis()}|$what").apply(); return true }
     /** What came of the last ride, for the settings. */
     fun lastRide(c: Context): Pair<Long, String>? = p(c).getString("lastRide", null)?.let { (it.substringBefore('|').toLongOrNull() ?: 0L) to it.substringAfter('|') }
 
-    /** Was it a car, and did it stop in a car park? Null: the map can't be reached now. */
-    private suspend fun judge(c: Context, r: Ride, ended: Boolean): Boolean? {
+    /** Was it a car, and where did it stop? Null: the map can't be reached now. [last]: no more waiting for it, the internet is asked without it. */
+    private suspend fun judge(c: Context, r: Ride, ended: Boolean, last: Boolean = false): Boolean? {
         val now = System.currentTimeMillis()
         val old = spot(c)
         if (old != null && meters(old.lat, old.lon, r.stop.lat, r.stop.lon) < 120) {
@@ -211,41 +212,40 @@ internal object Parking {
             if (!ended && old.left > 0 && now - old.left < 10 * ParkRules.MIN) return false            // queueing to get out
         }
         if (now - r.stop.t > 60 * ParkRules.MIN) return true
-        val found = around(r.stop.lat, r.stop.lon) ?: return null
+        val map = around(r.stop.lat, r.stop.lon)
+        if (map == null && !last) return null
+        val found = map ?: Found(null, null)
         val place = found.place
         if (!ended && place?.inside != true) return false
         val running = old?.takeIf { it.left == 0L && it.end > now }
         val fromCar = running != null && r.start != null && meters(running.lat, running.lon, r.start.lat, r.start.lon) < RideRules.NEAR
-        // the way there is only looked at when it matters
-        if (place == null && !fromCar) {
-            if ((old == null || old.left > 0 || !old.sure) && running == null) {
-                cancel(c)
-                val s = save(c, Spot(r.stop.lat, r.stop.lon, r.stop.t - ParkRules.EARLY, sure = false))
-                // a supermarket or a hospital has parking, drawn on the map or not: looked up, and only told if something certain is found
-                val goal = if (ended && r.followed && quietPlaces(c).none { meters(it.first, it.second, s.lat, s.lon) < 150 }) goal(s.lat, s.lon, big = true) else null
-                if (goal != null && verdict(r, false) == RideRules.Verdict.CAR) {
-                    val n = learn(c, save(c, s.copy(sure = true)), found, goal)
-                    if (n.rules.kind != Kind.UNKNOWN) announce(c, n)
-                    return came(c, "a car, near ${goal.name}, where the map shows no car park" + (if (n.rules.kind != Kind.UNKNOWN) "; the internet knew it" else "; I found nothing certain, so I kept quiet"))
-                }
-            }
-            return came(c, "stopped somewhere that isn't a car park on the map")
+        val v = if (!r.followed) RideRules.Verdict.UNSURE else verdict(r, place?.inside == true) ?: if (last) RideRules.Verdict.UNSURE else return null
+        // where they got out, for "where did I park?", without claiming it was their car
+        fun unsure(what: String): Boolean {
+            if (place == null && running == null && (old == null || old.left > 0 || !old.sure)) { cancel(c); save(c, Spot(r.stop.lat, r.stop.lon, r.stop.t - ParkRules.EARLY, sure = false)) }
+            return came(c, what)
         }
-        val v = if (!r.followed) RideRules.Verdict.UNSURE else verdict(r, place?.inside == true) ?: return null
-        if (v == RideRules.Verdict.PUBLIC) return came(c, "a bus or train, so I kept quiet")
+        if (v == RideRules.Verdict.PUBLIC) return unsure("a bus or train, so I kept quiet")
         val sure = v == RideRules.Verdict.CAR
-        if (place == null) {
-            if (sure && running != null) { gone(c); show(c, running, "🅿 You've driven off", "I've stopped timing your parking${if (running.name.isBlank()) "" else " at ${running.name}"}.", still = true) }
+        if (running != null && place == null) {
+            if (sure && fromCar) { gone(c); show(c, running, "🅿 You've driven off", "I've stopped timing your parking${if (running.name.isBlank()) "" else " at ${running.name}"}.", still = true) }
             return came(c, if (sure) "a car, not into a car park" else "I couldn't tell what it was")
         }
-        if (!sure && !place.inside) return came(c, "I couldn't tell whether it was a car")
+        // followed, but the map never answered: told all the same, with an "if"
+        val blind = last && map == null && r.followed
+        if (!sure && place?.inside != true && !blind) return unsure("I couldn't tell whether it was a car")
         if (running != null && !(sure && fromCar)) { moved(c, running); return came(c, "you got out near a car park while your car was parked elsewhere") }
+        val quiet = quietPlaces(c).any { meters(it.first, it.second, r.stop.lat, r.stop.lon) < 150 }
+        val goal = if (place == null && map != null && !quiet) goal(r.stop.lat, r.stop.lon, big = true) else null
+        if (goal?.type == ParkRules.FUEL) return came(c, "a petrol station, so I kept quiet")
         cancel(c)
         val s = save(c, Spot(r.stop.lat, r.stop.lon, r.stop.t - ParkRules.EARLY, sure))
-        came(c, "a car, into " + place.name.ifBlank { if (place.street) "a street with parking rules" else "a car park" })
-        if (quietPlaces(c).any { meters(it.first, it.second, s.lat, s.lon) < 150 }) return true
-        val n = learn(c, s, found)
-        if (n.rules.kind != Kind.UNKNOWN || !n.street) announce(c, n)
+        val into = if (place == null) goal?.let { "at ${it.name}, where the map shows no car park" } ?: "outside a car park" else "into " + place.name.ifBlank { if (place.street) "a street with parking rules" else "a car park" }
+        if (quiet) return came(c, "a car, $into, where you want me quiet")
+        // at the same kerb for the fourth time, as at home: nothing is looked up any more
+        if (place == null && told(c).optInt(key(s)) >= 3) return came(c, "a car, $into, where you park often, so I kept quiet")
+        came(c, "a car, $into")
+        announce(c, learn(c, s, found, goal, seen = map != null))
         return true
     }
 
@@ -280,13 +280,15 @@ internal object Parking {
             "look" -> {
                 val s = spot(c) ?: return true
                 if (s.left != 0L || System.currentTimeMillis() - s.at > 60 * ParkRules.MIN) return true
-                val n = learn(c, s, around(s.lat, s.lon) ?: return tries >= 4)
-                // a street nothing is known about isn't worth an alert; a car park is
-                if (n.rules.kind != Kind.UNKNOWN || (n.name.isNotBlank() && !n.street)) announce(c, n)
+                val found = around(s.lat, s.lon) ?: if (tries < 2) return false else Found(null, null)
+                if (found.place == null && told(c).optInt(key(s)) >= 3) return true
+                announce(c, learn(c, s, found))
             }
             "ride" -> {
+                if (RideService.going()) delay(6_000)      // it may only just be finishing
+                if (RideService.going()) { p(c).edit().remove("ride").apply(); return true }      // on the road again
                 val r = kept(c) ?: Where.find(c, 15_000, EXACT)?.takeIf { it.accuracy <= VAGUE }?.let { Ride(null, RideRules.Spot(System.currentTimeMillis(), it.latitude, it.longitude), emptyList(), emptyList(), false) } ?: return true
-                if (judge(c, r, ended = true) == null) return tries >= 4
+                if (judge(c, r, ended = true, last = tries >= 2) == null) return false
                 p(c).edit().remove("ride").apply()
             }
             "depart" -> {
@@ -306,7 +308,7 @@ internal object Parking {
     }
 
     /** Everything is being erased: where the car is, and the quiet places. */
-    fun forget(c: Context) { cancel(c); p(c).edit().remove("spot").remove("quiet").remove("ride").remove("lastRide").remove("told").remove("asked").remove("lastLook").remove("here").remove("again").apply() }
+    fun forget(c: Context) { cancel(c); p(c).edit().remove("spot").remove("quiet").remove("ride").remove("lastRide").remove("told").remove("asked").remove("lastLook").remove("here").remove("ticket").remove("again").apply() }
     fun gone(c: Context) { cancel(c); spot(c)?.let { save(c, it.copy(left = System.currentTimeMillis())) }; c.getSystemService(NotificationManager::class.java).cancel(NOTE) }
 
     // ---------------------------------------------------------------- finding out
@@ -315,18 +317,18 @@ internal object Parking {
     private data class Found(val place: Place?, val near: String?)
 
     /** The spot with its name, rules and end time filled in. */
-    private suspend fun learn(c: Context, s: Spot, found: Found, goal: ParkRules.Goal? = null): Spot {
+    private suspend fun learn(c: Context, s: Spot, found: Found, goal: ParkRules.Goal? = null, seen: Boolean = false): Spot {
+        paid(c, s)
         val (place, near) = found
         val address = withContext(Dispatchers.IO) { @Suppress("DEPRECATION") runCatching { android.location.Geocoder(c, Locale.UK).getFromLocation(s.lat, s.lon, 1)?.firstOrNull() }.getOrNull() }
         val town = address?.let { it.locality ?: it.subLocality ?: it.subAdminArea }
-        // they said themselves that they've parked here, so the street may be asked about too
-        val asked = p(c).getLong("here", 0) == s.at
-        val at = if (place != null) null else goal ?: if (asked) goal(s.lat, s.lon, big = false) else null
-        val name = if (place == null) at?.let { "the parking at ${it.name}" }.orEmpty() else place.name.ifBlank { near?.let { "the car park at $it" } ?: if (place.street) "this street" else "this car park" }
+        // the corner shop only counts when they say themselves that they've parked here: else it may be next to where they live
+        val at = if (place != null) null else goal ?: if (seen) null else goal(s.lat, s.lon, big = p(c).getLong("here", 0) != s.at)
+        val road = address?.thoroughfare
+        val name = if (place == null) at?.let { "the parking at ${it.name}" } ?: road.orEmpty() else place.name.ifBlank { near?.let { "the car park at $it" } ?: if (place.street) "this street" else "this car park" }
         val map = place?.let { ParkRules.fromMap(it) } ?: Rules(Kind.UNKNOWN)
-        // the street is only told when they're really in it: beside one, it could be where they live
-        val ask = if (place == null) { if (at != null || asked) ParkRules.describeSpot(at?.name, address?.thoroughfare?.takeIf { asked }, town) else null }
-            else if (place.street) { if (asked) ParkRules.describeSpot(null, place.name.ifBlank { address?.thoroughfare }, town) else null }
+        val ask = if (place == null) ParkRules.describeSpot(at?.name, road, town)
+            else if (place.street) ParkRules.describeSpot(null, place.name.ifBlank { road }, town)
             else ParkRules.describe(place.name, near, address?.thoroughfare?.takeIf { _ -> place.inside }, town, place.operator)
         val web = if (ask == null) null else withTimeoutOrNull(100_000) {
             try { online(c, ask, place?.website) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: com.masterchief.v2.ai.StoppedByUser) { throw e } catch (_: Exception) { null }
@@ -343,7 +345,7 @@ internal object Parking {
         val now = spot(c)?.takeIf { it.at == s.at } ?: return s
         return save(c, if (now.end > 0 && !now.byRules) now.copy(name = name, street = place?.street == true) else now.copy(name = name, rules = rules, end = end, free = rules.kind != Kind.UNKNOWN || rules.freeMin == null, street = place?.street == true)).also {
             if (it.end > 0) plan(c, it)
-            else if (place != null || asked) askLater(c, it)
+            else askLater(c, it)
         }
     }
 
@@ -502,17 +504,17 @@ internal object Parking {
 
     /** Sets the check-in, once for each time parked. */
     private fun askLater(c: Context, s: Spot) {
-        if (!ParkRules.open(s.rules) || p(c).getLong("asked", 0) == s.at) return
-        Alarms.exact(c, maxOf(System.currentTimeMillis() + ParkRules.MIN, s.at + ParkRules.EARLY + ParkRules.ASK), alarm(c, ASK, 9314))
+        if (!ParkRules.pending(s.rules) || p(c).getLong("asked", 0) == s.at) return
+        Alarms.exact(c, maxOf(System.currentTimeMillis() + ParkRules.MIN, s.at + ParkRules.EARLY + ParkRules.askAfter(s.rules)), alarm(c, ASK, 9314))
     }
 
     /** The rules or the time limit couldn't be found out: one word before a usual limit is up. */
     internal suspend fun checkIn(c: Context) {
-        val s = spot(c)?.takeIf { it.left == 0L && it.end == 0L && ParkRules.open(it.rules) } ?: return
+        val s = spot(c)?.takeIf { it.left == 0L && it.end == 0L && ParkRules.pending(it.rules) } ?: return
         if (often(c, s) || RideService.going()) return
         val away = Where.find(c, 3 * ParkRules.MIN)?.let { meters(s.lat, s.lon, it.latitude, it.longitude) }
         if (away != null && away > 5000) return      // surely driven off
-        val text = ParkRules.ask(s.name, ((System.currentTimeMillis() - s.at - ParkRules.EARLY) / ParkRules.MIN).toInt().coerceAtLeast(5), away?.let { ParkRules.walk(it) }, free = s.rules.kind == Kind.FREE)
+        val text = ParkRules.ask(s.name, ((System.currentTimeMillis() - s.at - ParkRules.EARLY) / ParkRules.MIN).toInt().coerceAtLeast(5), away?.let { ParkRules.walk(it) }, free = s.rules.kind == Kind.FREE, paid = s.rules.kind == Kind.PAID)
         p(c).edit().putLong("asked", s.at).apply()
         show(c, s, "🅿 Still parked?", text); note(text); Routines.say(text)
     }
@@ -545,19 +547,57 @@ internal object Parking {
     private suspend fun announce(c: Context, s: Spot) {
         p(c).edit().putString("told", told(c).let { it.put(key(s), it.optInt(key(s)) + 1) }.toString()).apply()
         if (often(c, s)) return
-        val text = (if (s.sure) "" else "If you've just parked: ") + ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) })
+        val left = ((s.end - System.currentTimeMillis()) / ParkRules.MIN).toInt()
+        // paid, or told by the user, before the rules were found
+        if (s.end > 0 && !s.byRules) { val t = timing(c, s, loud = true); if (s.sure) Routines.say(t); return }
+        val text = (if (s.sure) "" else "If you've just parked: ") + ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) }, left = left)
         show(c, s, if (s.rules.kind == Kind.PAID) "🅿 Paid parking" else if (s.rules.kind == Kind.LIMITED) "🅿 Free for ${ParkRules.span(s.rules.freeMin ?: 0)}" else "🅿 Parking here", text)
         note(text)
         if (s.sure) Routines.say(text)
     }
 
-    private fun show(c: Context, s: Spot, title: String, text: String, moved: Boolean = false, still: Boolean = false) {
+    /** The end is known from a ticket or the user: a silent note that counts down. */
+    private fun timing(c: Context, s: Spot, loud: Boolean = false): String {
+        val left = ((s.end - System.currentTimeMillis()) / ParkRules.MIN).toInt().coerceAtLeast(1)
+        val text = "You have about ${ParkRules.span(left)} of ${if (s.free) "free " else ""}parking left${if (s.name.isBlank()) "" else " at ${s.name}"}, until ${clock(s.end)}. I'll remind you before it runs out, in time to walk back."
+        show(c, s, "🅿 Parking until ${clock(s.end)}", text, silent = !loud)
+        if (loud) note(text)
+        return text
+    }
+
+    /** What a parking app or its text says was paid for: until when. Kept for a few minutes in case they paid before the stop was noticed. */
+    fun ticket(c: Context, pkg: String, app: String, text: String, at: Long) {
+        if (!on(c) || System.currentTimeMillis() - at > 10 * ParkRules.MIN) return
+        val seller = ParkRules.seller(app) || ParkRules.seller(pkg)
+        if (!seller && pkg != android.provider.Telephony.Sms.getDefaultSmsPackage(c)) return
+        val cal = Calendar.getInstance()
+        val left = ParkRules.ticket(text, seller, cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)) ?: return
+        val now = System.currentTimeMillis(); val end = (now / ParkRules.MIN + left) * ParkRules.MIN
+        p(c).edit().putString("ticket", "$now|$end").apply()
+        val s = spot(c)?.takeIf { it.left == 0L && now - it.at < 14 * 60 * ParkRules.MIN } ?: return
+        if (RideService.going() || s.end == end && !s.free) return
+        val n = save(c, s.copy(end = end, free = false, sure = true)); plan(c, n); timing(c, n)
+        note("Your parking is paid until ${clock(end)}, by what $app says. I'll remind you before it runs out.")
+    }
+    /** A ticket bought since this stop, before it was noticed. */
+    private fun paid(c: Context, s: Spot) {
+        val (at, end) = p(c).getString("ticket", null)?.split('|')?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 } ?: return
+        if (at < s.at || end <= System.currentTimeMillis()) return
+        val n = spot(c)?.takeIf { it.at == s.at && it.end == 0L } ?: return
+        plan(c, save(c, n.copy(end = end, free = false)))
+    }
+
+    private fun show(c: Context, s: Spot, title: String, text: String, moved: Boolean = false, still: Boolean = false, silent: Boolean = false) {
         if (!has(c, Manifest.permission.POST_NOTIFICATIONS) && Build.VERSION.SDK_INT >= 33) return
         val ch = com.masterchief.v2.sound.Tones.channel(c, "spartan_parking", "Parking", NotificationManager.IMPORTANCE_HIGH, com.masterchief.v2.sound.Sfx.REMINDER)
         val open = PendingIntent.getActivity(c, NOTE, Intent(Intent.ACTION_VIEW, Uri.parse(link(s))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = NotificationCompat.Builder(c, ch).setSmallIcon(R.drawable.ic_launcher_foreground).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open).setAutoCancel(true)
         if (still) { b.addAction(0, "No, it's still parked", alarm(c, STILL, 9325)); c.getSystemService(NotificationManager::class.java).notify(NOTE, b.build()); return }
+        // the time left, counting down in the notification until they've driven off
+        val now = System.currentTimeMillis()
+        if (s.end > now) b.setWhen(s.end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).setOngoing(true).setAutoCancel(false).setTimeoutAfter(s.end - now + 30 * ParkRules.MIN)
+        if (silent) b.setSilent(true)
         if (s.end == 0L) b.addAction(0, "Not at this place again", alarm(c, QUIET, 9322))
         if (s.end > 0) b.addAction(0, "I've left", alarm(c, GONE, 9323)) else if (!s.sure) b.addAction(0, "I didn't park", alarm(c, GONE, 9323))
         if (moved) b.addAction(0, "I drove here", alarm(c, DROVE, 9324))
@@ -583,7 +623,7 @@ internal object Parking {
         p(c).edit().putLong("here", new.at).apply()
         // the map may be out of reach or show nothing here: the internet is searched all the same
         val s = learn(c, new, around(new.lat, new.lon) ?: Found(null, null))
-        return ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) }, later = !often(c, s))
+        return if (s.end > 0 && !s.byRules) timing(c, s) else ParkRules.tell(s.name, s.rules, s.end.takeIf { it > 0 }?.let { clock(it) }, later = !often(c, s), left = ((s.end - now) / ParkRules.MIN).toInt())
     }
 
     /** "It's free for 2 hours", "I've paid until 4". The user's word goes above any source. */
@@ -599,7 +639,7 @@ internal object Parking {
         } ?: return "Tell me how long, like “free for 2 hours” or “paid until 4 pm”."
         if (end <= now) return "By my count that time is already over: you parked around ${clock(s.at + ParkRules.EARLY)}."
         val n = save(c, s.copy(end = end, free = !paid))
-        plan(c, n)
+        plan(c, n); timing(c, n)
         return "Set until ${clock(end)}${if (!paid && until.isNullOrBlank()) " (counted from when you drove in)" else ""}. I'll warn you in time to walk back."
     }
 
@@ -621,7 +661,7 @@ internal object Parking {
         // an unclear sign doesn't undo what the user said, and a paid one not what they've paid
         val keep = r.kind == Kind.UNKNOWN || r.kind == Kind.PAID && !s.free && !s.byRules
         val n = if (keep) s else save(c, s.copy(rules = r, end = if (r.kind == Kind.LIMITED) s.at + (r.freeMin ?: 0) * ParkRules.MIN else 0L, free = true))
-        if (!keep) { if (n.end > 0) plan(c, n) else cancel(c) }
+        if (!keep) { if (n.end > 0) { plan(c, n); timing(c, n) } else cancel(c) }
         return listOf(o.optString("said").take(240), when (r.kind) {
             Kind.LIMITED -> "I'm timing it until ${clock(n.end)}, and I'll warn you in time to walk back."
             Kind.PAID -> "So it's paid. Once you've paid, tell me until when."
@@ -647,7 +687,7 @@ internal object Parking {
     fun still(c: Context) {
         val s = spot(c)?.takeIf { it.left > 0 } ?: return
         c.getSystemService(NotificationManager::class.java).cancel(NOTE)
-        save(c, s.copy(left = 0)).let { if (it.end > System.currentTimeMillis()) plan(c, it) }
+        save(c, s.copy(left = 0)).let { if (it.end > System.currentTimeMillis()) { plan(c, it); timing(c, it) } }
     }
 
     /** Buttons that need longer than a tap is given. */
